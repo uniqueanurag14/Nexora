@@ -70,30 +70,30 @@ function formatBytes(bytes?: number | null): string {
 function severityColor(sev: string): string {
   switch (sev) {
     case 'CRITICAL':
-      return 'text-red-700 font-semibold';
+      return 'text-red-700 dark:text-red-300 font-semibold';
     case 'HIGH':
-      return 'text-rose-700 font-semibold';
+      return 'text-rose-700 dark:text-rose-300 font-semibold';
     case 'MEDIUM':
-      return 'text-amber-700 font-semibold';
+      return 'text-amber-700 dark:text-amber-300 font-semibold';
     case 'LOW':
-      return 'text-sky-700 font-medium';
+      return 'text-sky-700 dark:text-sky-300 font-medium';
     default:
-      return 'text-slate-600 font-medium';
+      return 'text-slate-600 dark:text-slate-300 font-medium';
   }
 }
 
 function statusTextColor(status: string): string {
   const s = (status || '').toUpperCase();
   if (['SUCCESS', 'ACTIVE', 'TRUSTED', 'COMPLETED', 'VERIFIED', 'PASSED'].includes(s)) {
-    return 'text-emerald-700 font-semibold';
+    return 'text-emerald-700 dark:text-emerald-300 font-semibold';
   }
   if (['FAILED', 'BLOCKED', 'BLOCKED_DEVICE', 'COMPROMISED', 'CRITICAL', 'DENIED'].includes(s)) {
-    return 'text-rose-700 font-semibold';
+    return 'text-rose-700 dark:text-rose-300 font-semibold';
   }
   if (['LOCKED', 'NEW', 'WARNING', 'IN_PROGRESS', 'RESTORED'].includes(s)) {
-    return 'text-amber-700 font-semibold';
+    return 'text-amber-700 dark:text-amber-300 font-semibold';
   }
-  return 'text-slate-600 font-medium';
+  return 'text-slate-600 dark:text-slate-300 font-medium';
 }
 
 export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
@@ -451,11 +451,11 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
   if (!isAdmin) {
     return (
       <div className="max-w-3xl mx-auto px-6 py-16 text-center">
-        <div className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-rose-50 text-rose-600 mb-4">
+        <div className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 mb-4">
           <Lock className="w-6 h-6" />
         </div>
-        <h1 className="text-xl font-bold text-slate-900">Restricted Security Administration Area</h1>
-        <p className="text-sm text-slate-600 mt-2">
+        <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Restricted Security Administration Area</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
           You need security administration permissions to access Nexora Security Center, audit logs, and encrypted database backups.
         </p>
       </div>
@@ -465,10 +465,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Nexora Security Center</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Nexora Security Center</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
             {branding.companyName ? `${branding.companyName} · ` : ''}Login & device telemetry, active session control, tamper-evident audit trail, and AES-256-GCM dual-storage backups (IST)
           </p>
         </div>
@@ -477,9 +477,9 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
             type="button"
             onClick={handleVerifyAuditChain}
             disabled={verifyingChain}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
-            <FileCheck2 className="w-4 h-4 text-[#0084CC]" />
+            <FileCheck2 className="w-4 h-4 text-[#0084CC] dark:text-sky-400" />
             {verifyingChain ? 'Verifying Chain...' : 'Verify Audit Chain'}
           </button>
           <button
@@ -495,7 +495,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       </div>
 
       {/* Navigation Tabs */}
-      <div className="border-b border-slate-200 overflow-x-auto">
+      <div className="border-b border-slate-200 dark:border-slate-800 overflow-x-auto">
         <nav className="flex items-center gap-1 -mb-px" aria-label="Security Center Sections">
           {tabs.map(t => {
             const Icon = t.icon;
@@ -507,8 +507,8 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                 onClick={() => switchTab(t.id)}
                 className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'border-[#0084CC] text-[#0084CC]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    ? 'border-[#0084CC] text-[#0084CC] dark:text-sky-400'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -520,7 +520,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-800 flex items-center justify-between gap-4">
+        <div className="p-4 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-sm text-rose-800 dark:text-rose-300 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
@@ -539,7 +539,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
           {loading && !overview ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {Array.from({ length: 9 }).map((_, idx) => (
-                <div key={idx} className="h-24 rounded-lg bg-white border border-slate-200 animate-pulse p-5" />
+                <div key={idx} className="h-24 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse p-5" />
               ))}
             </div>
           ) : overview ? (
@@ -619,44 +619,44 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
               {/* Audit Integrity + Dual-Storage Posture + Admin MFA */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Audit Chain & Policy Card */}
-                <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900">Audit Chain & Storage Protection</h2>
-                    <span className={overview.audit_integrity?.valid ? 'text-xs font-semibold text-emerald-700' : 'text-xs font-semibold text-rose-700'}>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Audit Chain & Storage Protection</h2>
+                    <span className={overview.audit_integrity?.valid ? 'text-xs font-semibold text-emerald-700 dark:text-emerald-300' : 'text-xs font-semibold text-rose-700 dark:text-rose-300'}>
                       {overview.audit_integrity?.valid ? 'Hash Chain Verified' : 'Integrity Warning'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     {overview.audit_integrity?.reason}
                   </p>
-                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                     <div>
-                      <div className="text-slate-500">PostgreSQL Dump Engine</div>
-                      <div className="font-mono text-slate-900 mt-0.5">
+                      <div className="text-slate-500 dark:text-slate-400">PostgreSQL Dump Engine</div>
+                      <div className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
                         {overview.backup_capabilities?.pg_dump_available
                           ? 'Native pg_dump (-Fc)'
                           : 'Pure-Node Logical Fallback'}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">JSON Store Snapshot</div>
-                      <div className="font-mono text-slate-900 mt-0.5">
+                      <div className="text-slate-500 dark:text-slate-400">JSON Store Snapshot</div>
+                      <div className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
                         {overview.backup_capabilities?.json_store_exists
                           ? `Active (${formatBytes(overview.backup_capabilities.json_store_size_bytes)})`
                           : 'Not found'}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">Encryption Key Source</div>
-                      <div className="font-mono text-slate-900 mt-0.5">
+                      <div className="text-slate-500 dark:text-slate-400">Encryption Key Source</div>
+                      <div className="font-mono text-slate-900 dark:text-slate-100 mt-0.5">
                         {overview.backup_capabilities?.encryption_key_configured
                           ? 'External .env (AES-256-GCM)'
                           : 'Dev Ephemeral (Set .env for Prod)'}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">Latest Audit Hash</div>
-                      <div className="font-mono text-slate-900 mt-0.5 truncate" title={overview.audit_integrity?.latest_hash}>
+                      <div className="text-slate-500 dark:text-slate-400">Latest Audit Hash</div>
+                      <div className="font-mono text-slate-900 dark:text-slate-100 mt-0.5 truncate" title={overview.audit_integrity?.latest_hash}>
                         {String(overview.audit_integrity?.latest_hash || '').slice(0, 18)}…
                       </div>
                     </div>
@@ -664,14 +664,14 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                 </div>
 
                 {/* Optional Administrator TOTP MFA Card */}
-                <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900">Administrator Two-Factor Authentication (TOTP)</h2>
-                    <span className={overview.current_user_mfa_enabled ? 'text-xs font-semibold text-emerald-700' : 'text-xs font-medium text-slate-500'}>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Administrator Two-Factor Authentication (TOTP)</h2>
+                    <span className={overview.current_user_mfa_enabled ? 'text-xs font-semibold text-emerald-700 dark:text-emerald-300' : 'text-xs font-medium text-slate-500 dark:text-slate-400'}>
                       {overview.current_user_mfa_enabled ? 'Enabled' : 'Optional · Not Enrolled'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     Protect your administrator account with standard RFC 6238 6-digit TOTP codes (Google Authenticator, Microsoft Authenticator, or Authy) plus single-use recovery codes.
                   </p>
 
@@ -680,7 +680,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                       type="button"
                       onClick={handleStartMfaSetup}
                       disabled={mfaBusy}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-[#101B32] rounded-lg hover:bg-slate-800 transition-colors"
+                      className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-[#101B32] dark:bg-[#0084CC] rounded-lg hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       Enroll Authenticator App
@@ -688,11 +688,11 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                   )}
 
                   {mfaSetup && (
-                    <div className="space-y-3 pt-2 border-t border-slate-100">
-                      <div className="text-xs text-slate-700">
+                    <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="text-xs text-slate-700 dark:text-slate-300">
                         Enter this manual key into your authenticator app:
                       </div>
-                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded font-mono text-xs text-slate-900 break-all select-all">
+                      <div className="p-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded font-mono text-xs text-slate-900 dark:text-slate-100 break-all select-all">
                         {mfaSetup.manual_secret}
                       </div>
                       <div className="flex items-center gap-2">
@@ -702,7 +702,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                           onChange={e => setMfaCodeInput(e.target.value)}
                           placeholder="Enter 6-digit code"
                           maxLength={6}
-                          className="w-40 px-3 py-1.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+                          className="w-40 px-3 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC] bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                         />
                         <button
                           type="button"
@@ -715,7 +715,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                         <button
                           type="button"
                           onClick={() => setMfaSetup(null)}
-                          className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900"
+                          className="px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200"
                         >
                           Cancel
                         </button>
@@ -724,13 +724,13 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                   )}
 
                   {mfaRecoveryCodes && (
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-2">
-                      <div className="text-xs font-semibold text-amber-900">
+                    <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg space-y-2">
+                      <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                         Save Your Single-Use Recovery Codes Now (Shown Once)
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-xs text-amber-950">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-xs text-amber-950 dark:text-amber-200">
                         {mfaRecoveryCodes.map(c => (
-                          <span key={c} className="bg-white px-2 py-1 rounded border border-amber-200 text-center">
+                          <span key={c} className="bg-white dark:bg-slate-900 px-2 py-1 rounded border border-amber-200 dark:border-amber-800/70 text-center">
                             {c}
                           </span>
                         ))}
@@ -739,20 +739,20 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                   )}
 
                   {overview.current_user_mfa_enabled && (
-                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                       <input
                         type="text"
                         value={mfaCodeInput}
                         onChange={e => setMfaCodeInput(e.target.value)}
                         placeholder="6-digit code to disable"
                         maxLength={6}
-                        className="w-44 px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+                        className="w-44 px-3 py-1.5 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC] bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                       />
                       <button
                         type="button"
                         onClick={handleDisableMfa}
                         disabled={mfaBusy}
-                        className="px-3 py-1.5 text-xs font-semibold text-rose-700 border border-rose-300 rounded-lg hover:bg-rose-50"
+                        className="px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800/70 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60"
                       >
                         Disable MFA
                       </button>
@@ -762,9 +762,9 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
               </div>
 
               {Array.isArray(overview.config_warnings) && overview.config_warnings.length > 0 && (
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-1">
-                  <div className="text-xs font-semibold text-amber-900">Environment Configuration Notices</div>
-                  <ul className="list-disc pl-5 text-xs text-amber-800 space-y-0.5">
+                <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg p-4 space-y-1">
+                  <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">Environment Configuration Notices</div>
+                  <ul className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-300 space-y-0.5">
                     {overview.config_warnings.map((w: string, i: number) => (
                       <li key={i}>{w}</li>
                     ))}
@@ -801,10 +801,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
             ]}
           />
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">Timestamp (IST)</th>
                     <th className="py-3 px-4 font-semibold">User</th>
@@ -814,33 +814,33 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold">Logout</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={6} />
                   ) : loginsData.items.length === 0 ? (
                     <TableEmptyRow cols={6} message="No login events match the current filter criteria." />
                   ) : (
                     loginsData.items.map((item: any) => (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(item.login_at)}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{item.email || item.username || 'Unknown'}</div>
-                          <div className="text-[11px] text-slate-500">{item.user_role || 'unauthenticated'}</div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{item.email || item.username || 'Unknown'}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{item.user_role || 'unauthenticated'}</div>
                         </td>
                         <td className="py-3 px-4">
                           <div className={statusTextColor(item.login_status)}>
                             {item.event_type} · {item.login_status}
                           </div>
                           {item.failure_reason && (
-                            <div className="text-[11px] text-slate-500 mt-0.5">{item.failure_reason}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{item.failure_reason}</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700">{item.ip_address}</td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300">{item.ip_address}</td>
                         <td className="py-3 px-4">
-                          <div className="text-slate-900">{item.device_name || 'Unknown client'}</div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-slate-900 dark:text-slate-100">{item.device_name || 'Unknown client'}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {item.device_type || 'Client'} ·{' '}
                             {item.client_source === 'verified_agent'
                               ? `Verified Agent (${item.verified_machine_name})`
@@ -848,7 +848,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                             {item.is_new_device ? ' · New Device' : ''}
                           </div>
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(item.logout_at)}
                         </td>
                       </tr>
@@ -887,10 +887,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
             ]}
           />
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">User</th>
                     <th className="py-3 px-4 font-semibold">Device · OS / Browser</th>
@@ -901,34 +901,34 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={7} />
                   ) : devicesData.items.length === 0 ? (
                     <TableEmptyRow cols={7} message="No client devices have been recorded yet." />
                   ) : (
                     devicesData.items.map((dev: any) => (
-                      <tr key={dev.id} className="hover:bg-slate-50/70">
+                      <tr key={dev.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{dev.user_email || `User #${dev.user_id}`}</div>
-                          <div className="text-[11px] font-mono text-slate-500">{String(dev.device_id).slice(0, 18)}</div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{dev.user_email || `User #${dev.user_id}`}</div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{String(dev.device_id).slice(0, 18)}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{dev.device_name}</div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{dev.device_name}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {dev.device_type} · {dev.os_name || 'Unknown OS'} · {dev.browser_name || 'Unknown Browser'}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-600">
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                           {dev.client_source === 'verified_agent' ? 'Verified Agent' : 'Browser Telemetry'}
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                           <div>{dev.last_ip_address || '—'}</div>
-                          <div className="text-[11px] text-slate-500">{dev.login_count} sign-in(s)</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{dev.login_count} sign-in(s)</div>
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           <div>{formatIst(dev.first_login_at)}</div>
-                          <div className="text-[11px] text-slate-500">{formatIst(dev.last_login_at)}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{formatIst(dev.last_login_at)}</div>
                         </td>
                         <td className="py-3 px-4">
                           <span className={statusTextColor(dev.trust_status)}>{dev.trust_status.toUpperCase()}</span>
@@ -950,7 +950,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                                   },
                                 })
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 border border-emerald-300 rounded hover:bg-emerald-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800/70 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/60"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" /> Unblock
                             </button>
@@ -971,7 +971,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                                   },
                                 })
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-700 border border-rose-300 rounded hover:bg-rose-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800/70 rounded hover:bg-rose-50 dark:hover:bg-rose-950/60"
                             >
                               <Ban className="w-3.5 h-3.5" /> Block
                             </button>
@@ -1013,10 +1013,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
             ]}
           />
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">User</th>
                     <th className="py-3 px-4 font-semibold">Device · IP</th>
@@ -1026,32 +1026,32 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold text-right">Control</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={6} />
                   ) : sessionsData.items.length === 0 ? (
                     <TableEmptyRow cols={6} message="No sessions found matching your filter." />
                   ) : (
                     sessionsData.items.map((sess: any) => (
-                      <tr key={sess.session_id} className="hover:bg-slate-50/70">
+                      <tr key={sess.session_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{sess.user_email || sess.username}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{sess.user_role} · {sess.session_id.slice(0, 14)}</div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{sess.user_email || sess.username}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{sess.user_role} · {sess.session_id.slice(0, 14)}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="text-slate-900">{sess.device_name || 'Unknown'}</div>
-                          <div className="text-[11px] font-mono text-slate-500">{sess.ip_address}</div>
+                          <div className="text-slate-900 dark:text-slate-100">{sess.device_name || 'Unknown'}</div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{sess.ip_address}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(sess.last_activity_at)}
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(sess.expires_at)}
                         </td>
                         <td className="py-3 px-4">
                           <div className={statusTextColor(sess.status)}>{sess.status.toUpperCase()}</div>
                           {sess.revoke_reason && (
-                            <div className="text-[11px] text-slate-500">{sess.revoke_reason}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">{sess.revoke_reason}</div>
                           )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
@@ -1073,7 +1073,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                                     },
                                   })
                                 }
-                                className="px-2.5 py-1 text-xs font-medium text-rose-700 border border-rose-300 rounded hover:bg-rose-50"
+                                className="px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800/70 rounded hover:bg-rose-50 dark:hover:bg-rose-950/60"
                               >
                                 Revoke
                               </button>
@@ -1093,7 +1093,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                                     },
                                   })
                                 }
-                                className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded hover:bg-slate-100"
+                                className="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                               >
                                 Revoke All
                               </button>
@@ -1173,16 +1173,16 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                   })
                   .catch(e => notify('error', e.message))
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 self-start lg:self-auto"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 whitespace-nowrap shrink-0 self-start lg:self-auto"
             >
               <Download className="w-4 h-4" /> Export XLSX
             </button>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">Timestamp (IST)</th>
                     <th className="py-3 px-4 font-semibold">Actor</th>
@@ -1192,32 +1192,32 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold text-right">Details</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={6} />
                   ) : activityData.items.length === 0 ? (
                     <TableEmptyRow cols={6} message="No audit log entries match the selected filters." />
                   ) : (
                     activityData.items.map((log: any) => (
-                      <tr key={log.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(log.created_at)}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{log.user_email || log.username || 'System'}</div>
-                          <div className="text-[11px] text-slate-500">{log.user_role || 'system'}</div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{log.user_email || log.username || 'System'}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{log.user_role || 'system'}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
                             {log.module_name} · <span className="font-mono text-[11px]">{log.action_type}</span>
                           </div>
                           {log.description && (
-                            <div className="text-[11px] text-slate-600 line-clamp-1 max-w-md">{log.description}</div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1 max-w-md">{log.description}</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-300">
                           <div className="truncate max-w-xs">{log.http_method ? `${log.http_method} ` : ''}{log.api_endpoint || '—'}</div>
-                          <div className="text-slate-500">{log.ip_address}</div>
+                          <div className="text-slate-500 dark:text-slate-400">{log.ip_address}</div>
                         </td>
                         <td className="py-3 px-4">
                           <span className={statusTextColor(log.status)}>{log.status}</span>
@@ -1226,7 +1226,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                           <button
                             type="button"
                             onClick={() => setInspectLog(log)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0084CC] hover:bg-sky-50 rounded"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0084CC] dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/60 rounded"
                           >
                             <Eye className="w-3.5 h-3.5" /> Inspect
                           </button>
@@ -1272,10 +1272,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
             ]}
           />
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">Timestamp (IST)</th>
                     <th className="py-3 px-4 font-semibold">Severity</th>
@@ -1285,31 +1285,31 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={6} />
                   ) : eventsData.items.length === 0 ? (
                     <TableEmptyRow cols={6} message="No security events recorded for this period." />
                   ) : (
                     eventsData.items.map((ev: any) => (
-                      <tr key={ev.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <tr key={ev.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatIst(ev.created_at)}
                         </td>
                         <td className="py-3 px-4">
                           <span className={severityColor(ev.severity)}>{ev.severity}</span>
                         </td>
                         <td className="py-3 px-4 max-w-md">
-                          <div className="font-semibold text-slate-900">{ev.title}</div>
-                          <div className="text-[11px] text-slate-600 mt-0.5">{ev.description}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{ev.title}</div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">{ev.description}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-700 dark:text-slate-300">
                           <div>{ev.user_email || ev.username || 'Anonymous'}</div>
-                          <div className="text-slate-500">{ev.ip_address}</div>
+                          <div className="text-slate-500 dark:text-slate-400">{ev.ip_address}</div>
                         </td>
-                        <td className="py-3 px-4 text-slate-600">
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                           <div>{ev.is_resolved ? 'Resolved' : 'Open'}</div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {ev.alert_email_sent ? 'Email Alert Sent' : 'Logged'}
                           </div>
                         </td>
@@ -1330,7 +1330,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                                   },
                                 })
                               }
-                              className="px-2.5 py-1 text-xs font-medium text-[#0084CC] border border-sky-300 rounded hover:bg-sky-50"
+                              className="px-2.5 py-1 text-xs font-medium text-[#0084CC] dark:text-sky-400 border border-sky-300 dark:border-sky-800/70 rounded hover:bg-sky-50 dark:hover:bg-sky-950/60"
                             >
                               Resolve
                             </button>
@@ -1358,21 +1358,21 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {activeTab === 'backups' && (
         <div className="space-y-5">
           {/* Backup Action & Schedule Strip */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900">Dual-Storage Encrypted Backup Engine (PostgreSQL + JSON Store)</h2>
-              <p className="text-xs text-slate-600">
-                Schedule: <span className="font-mono text-slate-900">{backupsData.capabilities?.schedule || '0 2 * * *'}</span> (Asia/Kolkata) ·
-                Retention: <span className="font-mono text-slate-900">{backupsData.capabilities?.retention_days || 30} days</span> ·
-                Encryption: <span className="font-mono text-slate-900">AES-256-GCM + SHA-256</span> ·
-                PG Engine: <span className="font-mono text-slate-900">{backupsData.capabilities?.pg_dump_available ? 'pg_dump' : 'node_pg_logical'}</span>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Dual-Storage Encrypted Backup Engine (PostgreSQL + JSON Store)</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Schedule: <span className="font-mono text-slate-900 dark:text-slate-100">{backupsData.capabilities?.schedule || '0 2 * * *'}</span> (Asia/Kolkata) ·
+                Retention: <span className="font-mono text-slate-900 dark:text-slate-100">{backupsData.capabilities?.retention_days || 30} days</span> ·
+                Encryption: <span className="font-mono text-slate-900 dark:text-slate-100">AES-256-GCM + SHA-256</span> ·
+                PG Engine: <span className="font-mono text-slate-900 dark:text-slate-100">{backupsData.capabilities?.pg_dump_available ? 'pg_dump' : 'node_pg_logical'}</span>
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={handleCleanupBackups}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Enforce Retention
               </button>
@@ -1390,8 +1390,8 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
 
           {/* Live Job Progress Bar */}
           {activeBackupJob && activeBackupJob.status !== 'completed' && (
-            <div className="bg-sky-50 border border-sky-200 rounded-lg p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs font-medium text-sky-900">
+            <div className="bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-medium text-sky-900 dark:text-sky-200">
                 <span className="flex items-center gap-2">
                   <Clock className="w-4 h-4 animate-spin" />
                   {activeBackupJob.stage}
@@ -1408,10 +1408,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
           )}
 
           {/* Backups History Table */}
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4 font-semibold">Timestamp (IST)</th>
                     <th className="py-3 px-4 font-semibold">Archive · Checksum</th>
@@ -1421,36 +1421,36 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                     <th className="py-3 px-4 font-semibold text-right">Operations</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {loading ? (
                     <TableSkeletonRows cols={6} />
                   ) : backupsData.items.length === 0 ? (
                     <TableEmptyRow cols={6} message="No encrypted backups recorded yet. Click 'Run Encrypted Backup Now' to create your first dual-storage snapshot." />
                   ) : (
                     backupsData.items.map((b: any) => (
-                      <tr key={b.backup_uid} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <tr key={b.backup_uid} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           <div>{formatIst(b.completed_at || b.started_at)}</div>
-                          <div className="text-[11px] text-slate-500">{b.trigger_type} · {b.initiated_by_email || 'system'}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{b.trigger_type} · {b.initiated_by_email || 'system'}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-mono text-slate-900">{b.file_name}</div>
-                          <div className="text-[11px] font-mono text-slate-500">
+                          <div className="font-mono text-slate-900 dark:text-slate-100">{b.file_name}</div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                             {b.encrypted ? 'AES-256-GCM' : 'Plain'} · SHA-256: {b.checksum_sha256 ? `${b.checksum_sha256.slice(0, 14)}…` : '—'}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700">
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
                           <div>PG: <span className="font-mono">{b.pg_status}</span>{b.pg_engine ? ` (${b.pg_engine})` : ''}</div>
                           <div>JSON Store: <span className="font-mono">{b.json_store_status}</span></div>
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           <div>{formatBytes(b.file_size_bytes)}</div>
-                          <div className="text-[11px] text-slate-500">{b.duration_ms ? `${b.duration_ms} ms` : '—'}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{b.duration_ms ? `${b.duration_ms} ms` : '—'}</div>
                         </td>
                         <td className="py-3 px-4">
                           <div className={statusTextColor(b.status)}>{b.status.toUpperCase()}</div>
                           {b.verification_status && (
-                            <div className="text-[11px] text-slate-500">Verify: {b.verification_status}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">Verify: {b.verification_status}</div>
                           )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
@@ -1459,23 +1459,23 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleVerifyBackup(b.backup_uid)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded hover:bg-slate-100"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                               >
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Verify
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Verify
                               </button>
                               <button
                                 type="button"
                                 onClick={() =>
                                   api.security.downloadBackup(b.backup_uid, b.file_name).catch(e => notify('error', e.message))
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded hover:bg-slate-100"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                               >
                                 <Download className="w-3.5 h-3.5" /> Download
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleStartRestoreFlow(b.backup_uid, b.file_name)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-amber-800 border border-amber-300 rounded hover:bg-amber-50"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/70 rounded hover:bg-amber-50 dark:hover:bg-amber-950/60"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" /> Restore
                               </button>
@@ -1502,49 +1502,49 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {/* MODAL 1: INSPECT AUDIT LOG BEFORE/AFTER REDACTED DIFF                 */}
       {/* ===================================================================== */}
       {inspectLog && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Audit Entry #{inspectLog.id} · {inspectLog.module_name} / {inspectLog.action_type}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
                   {formatIst(inspectLog.created_at)} IST · {inspectLog.ip_address}
                 </p>
               </div>
-              <button type="button" onClick={() => setInspectLog(null)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" onClick={() => setInspectLog(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 overflow-y-auto space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                <div><span className="text-slate-500">User:</span> <span className="font-medium text-slate-900">{inspectLog.user_email || 'System'}</span></div>
-                <div><span className="text-slate-500">Status:</span> <span className={statusTextColor(inspectLog.status)}>{inspectLog.status}</span></div>
-                <div><span className="text-slate-500">Device:</span> <span className="text-slate-900">{inspectLog.device_name || '—'}</span></div>
-                <div><span className="text-slate-500">Endpoint:</span> <span className="font-mono text-slate-900">{inspectLog.http_method} {inspectLog.api_endpoint || '—'}</span></div>
+              <div className="grid grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-950/60 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                <div><span className="text-slate-500 dark:text-slate-400">User:</span> <span className="font-medium text-slate-900 dark:text-slate-100">{inspectLog.user_email || 'System'}</span></div>
+                <div><span className="text-slate-500 dark:text-slate-400">Status:</span> <span className={statusTextColor(inspectLog.status)}>{inspectLog.status}</span></div>
+                <div><span className="text-slate-500 dark:text-slate-400">Device:</span> <span className="text-slate-900 dark:text-slate-100">{inspectLog.device_name || '—'}</span></div>
+                <div><span className="text-slate-500 dark:text-slate-400">Endpoint:</span> <span className="font-mono text-slate-900 dark:text-slate-100">{inspectLog.http_method} {inspectLog.api_endpoint || '—'}</span></div>
               </div>
               {inspectLog.description && (
                 <div>
-                  <div className="font-semibold text-slate-700 mb-1">Summary</div>
-                  <p className="text-slate-800 bg-slate-50 p-3 rounded border border-slate-200">{inspectLog.description}</p>
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">Summary</div>
+                  <p className="text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-950/60 p-3 rounded border border-slate-200 dark:border-slate-800">{inspectLog.description}</p>
                 </div>
               )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <div className="font-semibold text-slate-700 mb-1">Before Values (Redacted)</div>
-                  <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg overflow-x-auto text-[11px] font-mono max-h-56">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">Before Values (Redacted)</div>
+                  <pre className="p-3 bg-slate-900 dark:bg-slate-800 text-slate-100 rounded-lg overflow-x-auto text-[11px] font-mono max-h-56">
                     {inspectLog.before_values ? JSON.stringify(inspectLog.before_values, null, 2) : 'None'}
                   </pre>
                 </div>
                 <div>
-                  <div className="font-semibold text-slate-700 mb-1">After Values (Redacted)</div>
-                  <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg overflow-x-auto text-[11px] font-mono max-h-56">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">After Values (Redacted)</div>
+                  <pre className="p-3 bg-slate-900 dark:bg-slate-800 text-slate-100 rounded-lg overflow-x-auto text-[11px] font-mono max-h-56">
                     {inspectLog.after_values ? JSON.stringify(inspectLog.after_values, null, 2) : 'None'}
                   </pre>
                 </div>
               </div>
-              <div className="pt-2 border-t border-slate-200 font-mono text-[11px] text-slate-500 space-y-1 break-all">
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-500 dark:text-slate-400 space-y-1 break-all">
                 <div>Prev Hash: {inspectLog.prev_hash}</div>
                 <div>Entry Hash: {inspectLog.entry_hash}</div>
                 <div>HMAC Sig: {inspectLog.hmac_signature}</div>
@@ -1558,16 +1558,16 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {/* MODAL 2: GENERIC DESTRUCTIVE ACTION CONFIRMATION                      */}
       {/* ===================================================================== */}
       {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">{confirmAction.title}</h3>
-            <p className="text-sm text-slate-600">{confirmAction.description}</p>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{confirmAction.title}</h3>
+            <p className="text-sm text-slate-600 dark:text-slate-300">{confirmAction.description}</p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmAction(null)}
                 disabled={confirmBusy}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60"
               >
                 Cancel
               </button>
@@ -1598,38 +1598,38 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {/* MODAL 3: CONTROLLED TWO-STEP BACKUP RESTORATION                       */}
       {/* ===================================================================== */}
       {restoreModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-lg w-full p-5 space-y-4 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Controlled Production Restoration</h3>
-              <button type="button" onClick={() => setRestoreModal(null)} className="text-slate-400 hover:text-slate-700">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Controlled Production Restoration</h3>
+              <button type="button" onClick={() => setRestoreModal(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {restoreModal.step === 'preparing' ? (
-              <div className="py-6 text-center text-sm text-slate-600">
+              <div className="py-6 text-center text-sm text-slate-600 dark:text-slate-300">
                 Verifying SHA-256 checksum, AES-256-GCM authentication tag, and archive integrity...
               </div>
             ) : (
               <div className="space-y-4 text-xs">
                 {restoreModal.error && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 flex items-center gap-2">
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 rounded-lg text-rose-800 dark:text-rose-300 flex items-center gap-2">
                     <XCircle className="w-4 h-4 shrink-0" />
                     <span>{restoreModal.error}</span>
                   </div>
                 )}
 
                 {restoreModal.validation && (
-                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
-                    <div className="font-semibold text-emerald-700 flex items-center gap-1.5">
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5">
+                    <div className="font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" /> Pre-Restore Integrity Verification Passed
                     </div>
-                    <div className="text-slate-700">Archive: <span className="font-mono">{restoreModal.fileName}</span></div>
-                    <div className="text-slate-700">
+                    <div className="text-slate-700 dark:text-slate-300">Archive: <span className="font-mono">{restoreModal.fileName}</span></div>
+                    <div className="text-slate-700 dark:text-slate-300">
                       Captured (IST): <span className="font-mono">{restoreModal.validation.created_at_ist || '—'}</span>
                     </div>
-                    <div className="text-slate-700">
+                    <div className="text-slate-700 dark:text-slate-300">
                       PostgreSQL Included: <span className="font-mono">{restoreModal.validation.pg_included ? `Yes (${restoreModal.validation.pg_engine})` : 'No'}</span> ·
                       JSON Store Included: <span className="font-mono">{restoreModal.validation.json_store_included ? 'Yes' : 'No'}</span>
                     </div>
@@ -1638,10 +1638,10 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
 
                 {restoreModal.confirmPhrase && (
                   <div className="space-y-2">
-                    <p className="text-slate-700 leading-relaxed">
+                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                       A fresh <strong>pre-restore safety backup</strong> of your current live data will be created automatically before restoring. To proceed, type the exact confirmation phrase below:
                     </p>
-                    <div className="p-2 bg-amber-50 border border-amber-200 rounded font-mono text-amber-950 select-all">
+                    <div className="p-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded font-mono text-amber-950 dark:text-amber-200 select-all">
                       {restoreModal.confirmPhrase}
                     </div>
                     <input
@@ -1649,17 +1649,17 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
                       value={restoreModal.typedPhrase}
                       onChange={e => setRestoreModal(prev => (prev ? { ...prev, typedPhrase: e.target.value } : null))}
                       placeholder="Type confirmation phrase exactly"
-                      className="w-full px-3 py-2 font-mono text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      className="w-full px-3 py-2 font-mono text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setRestoreModal(null)}
                     disabled={restoreModal.step === 'executing'}
-                    className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+                    className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60"
                   >
                     Cancel
                   </button>
@@ -1710,11 +1710,11 @@ const MetricTile: React.FC<{
     <button
       type="button"
       onClick={onClick}
-      className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+      className="text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
     >
-      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
       <div className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${valClass}`}>{value}</div>
-      <div className="text-xs text-slate-500 mt-1.5 truncate">{meta}</div>
+      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 truncate">{meta}</div>
     </button>
   );
 };
@@ -1756,13 +1756,13 @@ const FilterToolbar: React.FC<{
         value={search}
         onChange={e => onSearchChange(e.target.value)}
         placeholder={searchPlaceholder}
-        className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+        className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC] text-slate-900 dark:text-slate-100"
       />
     </div>
     <select
       value={statusFilter}
       onChange={e => onStatusFilterChange(e.target.value)}
-      className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+      className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC] text-slate-900 dark:text-slate-100"
     >
       {statusOptions.map(o => (
         <option key={o.value} value={o.value}>{o.label}</option>
@@ -1772,7 +1772,7 @@ const FilterToolbar: React.FC<{
       <select
         value={extraSelect.value}
         onChange={e => extraSelect.onChange(e.target.value)}
-        className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+        className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0084CC] text-slate-900 dark:text-slate-100"
       >
         {extraSelect.options.map(o => (
           <option key={o.value} value={o.value}>{o.label}</option>
@@ -1785,7 +1785,7 @@ const FilterToolbar: React.FC<{
         value={dateFrom || ''}
         onChange={e => onDateFromChange(e.target.value)}
         aria-label="From date"
-        className="px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+        className="px-2.5 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#0084CC] text-slate-900 dark:text-slate-100"
       />
     )}
     {onDateToChange && (
@@ -1794,7 +1794,7 @@ const FilterToolbar: React.FC<{
         value={dateTo || ''}
         onChange={e => onDateToChange(e.target.value)}
         aria-label="To date"
-        className="px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#0084CC]"
+        className="px-2.5 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#0084CC] text-slate-900 dark:text-slate-100"
       />
     )}
   </div>
@@ -1806,7 +1806,7 @@ const TableSkeletonRows: React.FC<{ cols: number }> = ({ cols }) => (
       <tr key={r}>
         {Array.from({ length: cols }).map((__, c) => (
           <td key={c} className="py-3.5 px-4">
-            <div className="h-3.5 bg-slate-100 rounded animate-pulse w-3/4" />
+            <div className="h-3.5 bg-slate-100 dark:bg-slate-800 rounded animate-pulse w-3/4" />
           </td>
         ))}
       </tr>
@@ -1816,7 +1816,7 @@ const TableSkeletonRows: React.FC<{ cols: number }> = ({ cols }) => (
 
 const TableEmptyRow: React.FC<{ cols: number; message: string }> = ({ cols, message }) => (
   <tr>
-    <td colSpan={cols} className="py-12 px-4 text-center text-sm text-slate-500">
+    <td colSpan={cols} className="py-12 px-4 text-center text-sm text-slate-500 dark:text-slate-400">
       {message}
     </td>
   </tr>
@@ -1828,7 +1828,7 @@ const PaginationBar: React.FC<{
   total: number;
   onPageChange: (p: number) => void;
 }> = ({ page, totalPages, total, onPageChange }) => (
-  <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/50 text-xs text-slate-600">
+  <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 text-xs text-slate-600 dark:text-slate-300">
     <span className="font-mono tabular-nums">
       {total} record(s) · Page {page} of {Math.max(1, totalPages)}
     </span>
@@ -1837,7 +1837,7 @@ const PaginationBar: React.FC<{
         type="button"
         disabled={page <= 1}
         onClick={() => onPageChange(page - 1)}
-        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40"
+        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-40"
       >
         <ChevronLeft className="w-3.5 h-3.5" /> Prev
       </button>
@@ -1845,7 +1845,7 @@ const PaginationBar: React.FC<{
         type="button"
         disabled={page >= totalPages}
         onClick={() => onPageChange(page + 1)}
-        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40"
+        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-40"
       >
         Next <ChevronRight className="w-3.5 h-3.5" />
       </button>

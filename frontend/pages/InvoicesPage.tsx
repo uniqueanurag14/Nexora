@@ -275,7 +275,7 @@ export const InvoicesPage: React.FC = () => {
 
       {/* KPI Overview */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between shadow-lg">
+        <div className="p-5 rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
               Total Invoiced
@@ -289,7 +289,7 @@ export const InvoicesPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between shadow-lg">
+        <div className="p-5 rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
               Payments Collected
@@ -303,7 +303,7 @@ export const InvoicesPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between shadow-lg">
+        <div className="p-5 rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
               Outstanding Receivables
@@ -319,9 +319,9 @@ export const InvoicesPage: React.FC = () => {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 justify-between items-center bg-slate-900/60 p-4 rounded-xl border border-slate-800">
+      <div className="flex flex-col sm:flex-row gap-3 justify-between items-center bg-slate-900/60 dark:bg-slate-950/80 p-4 rounded-xl border border-slate-800">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500" />
+          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search invoice #, customer name, email..."
@@ -350,12 +350,12 @@ export const InvoicesPage: React.FC = () => {
       </div>
 
       {/* Invoices Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div className="bg-slate-900 dark:bg-slate-800 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         {filteredInvoices.length === 0 ? (
           <div className="p-12 text-center space-y-3">
-            <Receipt className="w-12 h-12 text-slate-600 mx-auto" />
+            <Receipt className="w-12 h-12 text-slate-600 dark:text-slate-300 mx-auto" />
             <h3 className="text-base font-bold text-white">No Invoices on Record</h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
               Create customer invoices linked to inventory items or custom line items to begin billing.
             </p>
             <button
@@ -397,12 +397,12 @@ export const InvoicesPage: React.FC = () => {
                   <td className="p-4">
                     <div className="font-semibold text-white">{inv.customer_name}</div>
                     {inv.customer_email && (
-                      <div className="text-xs text-slate-500">{inv.customer_email}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{inv.customer_email}</div>
                     )}
                   </td>
                   <td className="p-4 text-xs text-slate-300">
                     <div>Issued: {inv.issue_date}</div>
-                    <div className="text-slate-500">Due: {inv.due_date}</div>
+                    <div className="text-slate-500 dark:text-slate-400">Due: {inv.due_date}</div>
                   </td>
                   <td className="p-4 text-right font-mono font-bold text-white">
                     ${inv.total_amount.toFixed(2)}
@@ -411,7 +411,7 @@ export const InvoicesPage: React.FC = () => {
                     ${inv.amount_paid.toFixed(2)}
                   </td>
                   <td className="p-4 text-right font-mono font-bold text-xs">
-                    <span className={inv.balance_due > 0 ? 'text-amber-300' : 'text-slate-500'}>
+                    <span className={inv.balance_due > 0 ? 'text-amber-300' : 'text-slate-500 dark:text-slate-400'}>
                       ${inv.balance_due.toFixed(2)}
                     </span>
                   </td>
@@ -429,7 +429,7 @@ export const InvoicesPage: React.FC = () => {
                         <Send className="w-3 h-3" /> Sent
                       </span>
                     ) : inv.status === 'cancelled' ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-500">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-500 dark:text-slate-400">
                         Cancelled
                       </span>
                     ) : (
@@ -467,8 +467,8 @@ export const InvoicesPage: React.FC = () => {
 
       {/* CREATE INVOICE MODAL */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Receipt className="w-5 h-5 text-indigo-400" />
@@ -555,11 +555,11 @@ export const InvoicesPage: React.FC = () => {
                       className="p-3 rounded-xl bg-slate-950 border border-slate-800 grid grid-cols-12 gap-2 items-center"
                     >
                       <div className="col-span-12 sm:col-span-5">
-                        <label className="text-[10px] text-slate-500 block mb-0.5">Inventory Link / Custom</label>
+                        <label className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5">Inventory Link / Custom</label>
                         <select
                           value={item.item_id || ''}
                           onChange={(e) => handleLineItemChange(idx, 'item_id', e.target.value)}
-                          className="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-white text-xs mb-1"
+                          className="w-full px-2 py-1.5 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs mb-1"
                         >
                           <option value="">Custom Item Description</option>
                           {inventoryItems.map((inv) => (
@@ -574,24 +574,24 @@ export const InvoicesPage: React.FC = () => {
                           placeholder="Description..."
                           value={item.description}
                           onChange={(e) => handleLineItemChange(idx, 'description', e.target.value)}
-                          className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white text-xs"
+                          className="w-full px-2 py-1 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs"
                         />
                       </div>
 
                       <div className="col-span-4 sm:col-span-2">
-                        <label className="text-[10px] text-slate-500 block mb-0.5">Qty</label>
+                        <label className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5">Qty</label>
                         <input
                           type="number"
                           min="1"
                           required
                           value={item.quantity}
                           onChange={(e) => handleLineItemChange(idx, 'quantity', Number(e.target.value))}
-                          className="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
+                          className="w-full px-2 py-1.5 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs font-mono"
                         />
                       </div>
 
                       <div className="col-span-4 sm:col-span-2">
-                        <label className="text-[10px] text-slate-500 block mb-0.5">Price ($)</label>
+                        <label className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5">Price ($)</label>
                         <input
                           type="number"
                           step="0.01"
@@ -599,12 +599,12 @@ export const InvoicesPage: React.FC = () => {
                           required
                           value={item.unit_price}
                           onChange={(e) => handleLineItemChange(idx, 'unit_price', Number(e.target.value))}
-                          className="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
+                          className="w-full px-2 py-1.5 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs font-mono"
                         />
                       </div>
 
                       <div className="col-span-3 sm:col-span-2 text-right">
-                        <label className="text-[10px] text-slate-500 block mb-0.5">Subtotal</label>
+                        <label className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5">Subtotal</label>
                         <span className="font-mono text-xs font-bold text-white block mt-1">
                           ${((Number(item.quantity) || 0) * (Number(item.unit_price) || 0)).toFixed(2)}
                         </span>
@@ -614,7 +614,7 @@ export const InvoicesPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleRemoveLineItem(idx)}
-                          className="text-slate-500 hover:text-rose-400 p-1"
+                          className="text-slate-500 dark:text-slate-400 hover:text-rose-400 p-1"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -635,7 +635,7 @@ export const InvoicesPage: React.FC = () => {
                     step="0.1"
                     value={taxRate}
                     onChange={(e) => setTaxRate(Number(e.target.value))}
-                    className="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
+                    className="w-full px-3 py-1.5 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs font-mono"
                   />
                 </div>
                 <div>
@@ -646,7 +646,7 @@ export const InvoicesPage: React.FC = () => {
                     step="0.01"
                     value={discountAmount}
                     onChange={(e) => setDiscountAmount(Number(e.target.value))}
-                    className="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
+                    className="w-full px-3 py-1.5 rounded bg-slate-900 dark:bg-sky-600 border border-slate-700 text-white text-xs font-mono"
                   />
                 </div>
                 <div className="text-right flex flex-col justify-end">
@@ -679,8 +679,8 @@ export const InvoicesPage: React.FC = () => {
 
       {/* INVOICE DETAIL & PDF PREVIEW MODAL */}
       {selectedInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm print:p-0">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-6 print:border-none print:shadow-none print:bg-white print:text-black">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm print:p-0">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-6 print:border-none print:shadow-none print:bg-white print:text-black">
             {/* Action Bar (Hidden on print) */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-800 print:hidden">
               <div className="flex items-center gap-2">
@@ -733,14 +733,14 @@ export const InvoicesPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-4 text-xs pt-4 border-t border-slate-800">
                 <div>
-                  <span className="text-slate-500 uppercase font-semibold block mb-1">Billed To:</span>
+                  <span className="text-slate-500 dark:text-slate-400 uppercase font-semibold block mb-1">Billed To:</span>
                   <div className="font-bold text-white text-sm">{selectedInvoice.customer_name}</div>
                   {selectedInvoice.customer_email && <div>{selectedInvoice.customer_email}</div>}
                   {selectedInvoice.customer_phone && <div>{selectedInvoice.customer_phone}</div>}
                   {selectedInvoice.customer_address && <div className="mt-1 text-slate-400">{selectedInvoice.customer_address}</div>}
                 </div>
                 <div className="text-right">
-                  <span className="text-slate-500 uppercase font-semibold block mb-1">Payment Terms:</span>
+                  <span className="text-slate-500 dark:text-slate-400 uppercase font-semibold block mb-1">Payment Terms:</span>
                   <div className="font-bold text-white">{selectedInvoice.payment_terms}</div>
                 </div>
               </div>
@@ -811,12 +811,12 @@ export const InvoicesPage: React.FC = () => {
                     {selectedInvoice.payments.map((p) => (
                       <div
                         key={p.id}
-                        className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex justify-between items-center text-xs"
+                        className="p-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 border border-slate-800 flex justify-between items-center text-xs"
                       >
                         <div>
                           <span className="font-mono text-indigo-400 font-bold">{p.payment_number}</span>
                           <span className="text-slate-400 ml-2">via {p.payment_method} on {p.payment_date}</span>
-                          {p.reference_note && <span className="text-slate-500 block text-[11px] mt-0.5">{p.reference_note}</span>}
+                          {p.reference_note && <span className="text-slate-500 dark:text-slate-400 block text-[11px] mt-0.5">{p.reference_note}</span>}
                         </div>
                         <span className="font-mono font-bold text-emerald-400">+${p.amount.toFixed(2)}</span>
                       </div>
@@ -831,8 +831,8 @@ export const InvoicesPage: React.FC = () => {
 
       {/* RECORD PAYMENT MODAL */}
       {showPaymentModal && selectedInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <CreditCard className="w-5 h-5 text-emerald-400" />

@@ -25,29 +25,57 @@ interface KpiCardItem {
   label: string;
   value: string;
   subtext: string;
+  periodLabel: string;
   delta?: number | null;
   inverseDelta?: boolean;
-  status?: 'good' | 'warn' | 'critical' | 'neutral';
+  calloutText?: string;
+  calloutTone: 'good' | 'warn' | 'critical' | 'neutral';
+  iconBg: string;
   route: string;
   icon: React.ReactNode;
 }
 
-const DeltaIndicator: React.FC<{ delta?: number | null; inverse?: boolean }> = ({ delta, inverse }) => {
-  if (delta === null || delta === undefined) {
-    return <span className="text-[11px] text-slate-400 font-mono tabular-nums">No prior baseline</span>;
+const CALLOUT_BOX_STYLES: Record<KpiCardItem['calloutTone'], string> = {
+  good: 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  warn: 'border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  critical: 'border-rose-500/70 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  neutral: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+};
+
+const DeltaCalloutBox: React.FC<{
+  delta?: number | null;
+  inverse?: boolean;
+  fallbackLabel?: string;
+  tone: KpiCardItem['calloutTone'];
+}> = ({ delta, inverse, fallbackLabel, tone }) => {
+  if (delta !== null && delta !== undefined) {
+    const isPositive = delta > 0;
+    const isNeutral = delta === 0;
+    const good = inverse ? !isPositive : isPositive;
+    const resolvedTone: KpiCardItem['calloutTone'] = isNeutral ? 'neutral' : good ? 'good' : 'critical';
+
+    return (
+      <div
+        className={`px-2.5 py-2 rounded-xl border text-right shrink-0 min-w-[78px] flex flex-col items-end justify-center ${CALLOUT_BOX_STYLES[resolvedTone]}`}
+      >
+        <span className="inline-flex items-center gap-0.5 text-xs font-bold font-mono tabular-nums">
+          {!isNeutral &&
+            (isPositive ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />)}
+          {isPositive ? '+' : ''}
+          {delta}%
+        </span>
+        <span className="text-[10px] opacity-80 leading-tight mt-0.5">vs prior</span>
+      </div>
+    );
   }
-  const isPositive = delta > 0;
-  const isNeutral = delta === 0;
-  const good = inverse ? !isPositive : isPositive;
-  const tone = isNeutral ? 'text-slate-500' : good ? 'text-emerald-700' : 'text-rose-700';
 
   return (
-    <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold font-mono tabular-nums ${tone}`}>
-      {!isNeutral &&
-        (isPositive ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />)}
-      {isPositive ? '+' : ''}
-      {delta}% vs prev
-    </span>
+    <div
+      className={`px-2.5 py-2 rounded-xl border text-right shrink-0 min-w-[74px] flex flex-col items-end justify-center ${CALLOUT_BOX_STYLES[tone]}`}
+    >
+      <span className="text-[11px] font-bold font-mono tabular-nums">{fallbackLabel || 'Active'}</span>
+      <span className="text-[10px] opacity-80 leading-tight mt-0.5">status</span>
+    </div>
   );
 };
 
@@ -56,7 +84,10 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-32 rounded-xl border border-slate-200 bg-slate-50 animate-pulse" />
+          <div
+            key={i}
+            className="h-36 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900 animate-pulse"
+          />
         ))}
       </div>
     );
@@ -77,32 +108,40 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
         group: 'Workforce',
         label: 'Active Roster / Working',
         value: `${emp.active_working_employees} / ${emp.total_active_employees}`,
-        subtext: `${emp.period_label} • ${emp.employees_below_target} below 85% target`,
-        status: emp.employees_below_target > 0 ? 'warn' : 'good',
-        route: emp.drilldown_route || '/operations-performance?tab=reports',
-        icon: <Users className="w-4 h-4 text-sky-700" />,
+        periodLabel: emp.period_label || 'Selected Period',
+        subtext: `${emp.employees_below_target} below 85% target`,
+        calloutText: emp.employees_below_target > 0 ? `${emp.employees_below_target} low` : 'On Track',
+        calloutTone: emp.employees_below_target > 0 ? 'warn' : 'good',
+        iconBg: 'bg-sky-500/15 border-sky-500/30',
+        route: emp.drilldown_route || '/workforce/operations-engine',
+        icon: <Users className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
       },
       {
         id: 'emp-prod',
         group: 'Workforce',
-        label: 'Avg Standard-Time Productivity',
+        label: 'Standard-Time Productivity',
         value: `${emp.avg_productivity_pct}%`,
+        periodLabel: emp.period_label || 'Selected Period',
         subtext: emp.top_performer
           ? `Top: ${emp.top_performer.name} (${emp.top_performer.final_score})`
-          : `${emp.period_label} • No logged output`,
+          : 'No logged shift output yet',
         delta: emp.avg_productivity_delta_pct,
-        status: emp.avg_productivity_pct >= 95 ? 'good' : emp.avg_productivity_pct >= 80 ? 'warn' : 'neutral',
-        route: emp.drilldown_route || '/operations-performance?tab=reports',
-        icon: <Gauge className="w-4 h-4 text-sky-700" />,
+        calloutText: emp.avg_productivity_pct >= 95 ? 'Optimal' : emp.avg_productivity_pct >= 85 ? 'Nominal' : 'Monitor',
+        calloutTone: emp.avg_productivity_pct >= 95 ? 'good' : emp.avg_productivity_pct >= 85 ? 'neutral' : 'warn',
+        iconBg: 'bg-sky-500/15 border-sky-500/30',
+        route: emp.drilldown_route || '/workforce/operations-engine',
+        icon: <Gauge className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
       },
       {
         id: 'emp-qual',
-        group: 'Workforce',
+        group: 'Quality',
         label: 'First-Pass Quality Rate',
         value: emp.avg_quality_pct !== null ? `${emp.avg_quality_pct}%` : 'N/A',
-        subtext: `${emp.period_label} • Verified QC records only`,
+        periodLabel: emp.period_label || 'Selected Period',
+        subtext: 'Verified QC inspections only',
         delta: emp.avg_quality_delta_pct,
-        status:
+        calloutText: emp.avg_quality_pct === null ? 'Pending' : emp.avg_quality_pct >= 95 ? 'Pass' : 'Review',
+        calloutTone:
           emp.avg_quality_pct === null
             ? 'neutral'
             : emp.avg_quality_pct >= 95
@@ -110,8 +149,9 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
             : emp.avg_quality_pct >= 88
             ? 'warn'
             : 'critical',
-        route: '/operations-performance?tab=quality',
-        icon: <CheckCircle2 className="w-4 h-4 text-emerald-700" />,
+        iconBg: 'bg-emerald-500/15 border-emerald-500/30',
+        route: '/workforce/operations-engine/quality',
+        icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
       }
     );
   }
@@ -123,28 +163,39 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
         group: 'Production',
         label: 'Accepted / Submitted Output',
         value: `${prod.accepted_output_qty} / ${prod.submitted_output_qty}`,
-        subtext: `${prod.active_production_orders} active order(s) • ${prod.pending_quality_inspection_qty} pending QC`,
+        periodLabel: prod.period_label || 'Selected Period',
+        subtext: `${prod.active_production_orders} active order(s) · ${prod.pending_quality_inspection_qty} pending QC`,
         delta: prod.accepted_output_delta_pct,
-        status: prod.pending_quality_inspection_qty > 0 ? 'warn' : 'good',
-        route: prod.drilldown_route || '/operations-performance?tab=quality',
-        icon: <Factory className="w-4 h-4 text-sky-700" />,
+        calloutText: prod.pending_quality_inspection_qty > 0 ? `${prod.pending_quality_inspection_qty} QC` : 'Cleared',
+        calloutTone: prod.pending_quality_inspection_qty > 0 ? 'warn' : 'good',
+        iconBg: 'bg-sky-50 dark:bg-sky-950/60 border-sky-200/80 dark:border-sky-800/60',
+        route: prod.drilldown_route || '/workforce/operations-engine/quality',
+        icon: <Factory className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
       },
       {
         id: 'prod-rejection',
         group: 'Quality',
         label: 'Rejection & Rework Load',
         value: prod.rejection_rate_pct !== null ? `${prod.rejection_rate_pct}%` : '0%',
-        subtext: `${prod.rejected_qty} rejected • ${prod.rework_qty} rework units`,
+        periodLabel: prod.period_label || 'Selected Period',
+        subtext: `${prod.rejected_qty} rejected · ${prod.rework_qty} rework units`,
         delta: prod.rejection_rate_delta_pct,
         inverseDelta: true,
-        status:
+        calloutText:
+          prod.rejection_rate_pct !== null && prod.rejection_rate_pct > 10
+            ? 'High'
+            : prod.rework_qty > 0
+            ? 'Rework'
+            : 'Clean',
+        calloutTone:
           prod.rejection_rate_pct !== null && prod.rejection_rate_pct > 10
             ? 'critical'
             : prod.rework_qty > 0
             ? 'warn'
             : 'good',
-        route: '/operations-performance?tab=quality',
-        icon: <AlertTriangle className="w-4 h-4 text-amber-600" />,
+        iconBg: 'bg-amber-500/15 border-amber-500/30',
+        route: '/workforce/operations-engine/quality',
+        icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
       }
     );
   }
@@ -153,12 +204,15 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
     cards.push({
       id: 'fin-readiness',
       group: 'Finished Products',
-      label: 'Final Approved Finished Products',
+      label: 'Final Approved Products',
       value: `${fin.final_approved_finished_qty} / ${fin.target_finished_qty}`,
-      subtext: `${fin.finished_product_readiness_pct}% ready • ${fin.assembly_ready_sets_qty} assembly-ready sets • ${fin.awaiting_final_inspection_qty} awaiting final QC`,
-      status: fin.finished_product_readiness_pct >= 90 ? 'good' : fin.assembly_ready_sets_qty > 0 ? 'warn' : 'neutral',
-      route: fin.drilldown_route || '/operations-performance?tab=readiness',
-      icon: <PackageCheck className="w-4 h-4 text-teal-700" />,
+      periodLabel: fin.period_label || 'Active Orders',
+      subtext: `${fin.assembly_ready_sets_qty} assembly-ready sets · ${fin.awaiting_final_inspection_qty} awaiting final QC`,
+      calloutText: `${fin.finished_product_readiness_pct}%`,
+      calloutTone: fin.finished_product_readiness_pct >= 90 ? 'good' : fin.assembly_ready_sets_qty > 0 ? 'warn' : 'neutral',
+      iconBg: 'bg-teal-500/15 border-teal-500/30',
+      route: fin.drilldown_route || '/workforce/operations-engine/readiness',
+      icon: <PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />,
     });
   }
 
@@ -167,69 +221,93 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
       {
         id: 'fc-daily',
         group: 'Forecast (Estimate)',
-        label: 'Expected Daily / Weekly Finished',
+        label: 'Expected Daily / Weekly',
         value: `${fc.expected_daily_finished_qty} / ${fc.expected_weekly_finished_qty}`,
-        subtext: `Monthly est: ${fc.expected_monthly_finished_qty} • ${
-          fc.basis === 'historical_and_standards' ? 'History + Standards' : 'Standards-only Estimate'
-        }`,
-        status: fc.bottleneck_count > 0 ? 'warn' : 'good',
-        route: fc.drilldown_route || '/operations-performance?tab=forecasting',
-        icon: <TrendingUp className="w-4 h-4 text-indigo-700" />,
+        periodLabel: fc.basis === 'historical_and_standards' ? 'History + Std' : 'Standards Est.',
+        subtext: `Monthly est: ${fc.expected_monthly_finished_qty} finished units`,
+        calloutText: fc.bottleneck_count > 0 ? `${fc.bottleneck_count} limit` : 'Balanced',
+        calloutTone: fc.bottleneck_count > 0 ? 'warn' : 'good',
+        iconBg: 'bg-indigo-500/15 border-indigo-500/30',
+        route: fc.drilldown_route || '/workforce/operations-engine/forecasting',
+        icon: <TrendingUp className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
       },
       {
         id: 'fc-bottleneck',
-        group: 'Forecast (Estimate)',
+        group: 'Capacity Constraint',
         label: 'Primary Bottleneck Stage',
         value: fc.primary_bottleneck || 'None Detected',
+        periodLabel: 'Slowest Mandatory Stage',
         subtext:
           fc.additional_staff_recommended > 0
-            ? `Capacity gain available: +${fc.additional_staff_recommended} operator(s) recommended`
-            : 'Current capacity balanced or no active orders',
-        status: fc.additional_staff_recommended > 0 ? 'critical' : 'neutral',
-        route: fc.drilldown_route || '/operations-performance?tab=forecasting',
-        icon: <Activity className="w-4 h-4 text-rose-700" />,
+            ? `+${fc.additional_staff_recommended} operator(s) recommended for throughput gain`
+            : 'Balanced capacity or no active orders',
+        calloutText: fc.additional_staff_recommended > 0 ? `+${fc.additional_staff_recommended} staff` : 'Clear',
+        calloutTone: fc.additional_staff_recommended > 0 ? 'critical' : 'neutral',
+        iconBg: 'bg-rose-500/15 border-rose-500/30',
+        route: fc.drilldown_route || '/workforce/operations-engine/forecasting',
+        icon: <Activity className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
       }
     );
   }
 
   if (cards.length === 0) {
-    return (
-      <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
-        No KPI widgets are enabled for your current role permissions.
-      </div>
-    );
+    return null;
   }
 
+  const gridCols =
+    cards.length === 1
+      ? 'grid-cols-1'
+      : cards.length === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : cards.length === 3
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+
   return (
-    <section aria-label="Key Performance Indicators" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <section aria-label="Key Performance Indicators" className={`grid ${gridCols} gap-4`}>
       {cards.map((card) => (
         <button
           key={card.id}
           type="button"
           onClick={() => onNavigate(card.route)}
-          className="text-left bg-white border border-slate-200 hover:border-sky-400 rounded-xl p-4 transition-colors flex flex-col justify-between gap-3 group"
+          className="text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-400 rounded-2xl p-4 sm:p-5 transition-all duration-150 hover:-translate-y-0.5 motion-reduce:transform-none flex flex-col justify-between gap-3.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {card.group}
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-400">
+                {card.group} · {card.periodLabel}
               </span>
-              <h3 className="text-xs font-semibold text-slate-700 mt-0.5">{card.label}</h3>
+              <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5 leading-snug">
+                {card.label}
+              </h3>
             </div>
-            <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 shrink-0">{card.icon}</div>
+            <div className={`p-2 rounded-xl border shrink-0 ${card.iconBg}`}>{card.icon}</div>
           </div>
 
-          <div>
-            <div className="text-xl font-bold text-slate-900 font-mono tabular-nums truncate" title={card.value}>
-              {card.value}
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div
+                className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums truncate tracking-tight"
+                title={card.value}
+              >
+                {card.value}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                {card.subtext}
+              </p>
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{card.subtext}</p>
+            <DeltaCalloutBox
+              delta={card.delta}
+              inverse={card.inverseDelta}
+              fallbackLabel={card.calloutText}
+              tone={card.calloutTone}
+            />
           </div>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-            <DeltaIndicator delta={card.delta} inverse={card.inverseDelta} />
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 group-hover:translate-x-0.5 transition-transform">
-              Drill down <ArrowRight className="w-3 h-3" />
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">{card.periodLabel}</span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 group-hover:translate-x-0.5 transition-transform motion-reduce:transform-none shrink-0">
+              View report <ArrowRight className="w-3 h-3" />
             </span>
           </div>
         </button>

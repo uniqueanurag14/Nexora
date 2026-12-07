@@ -8,11 +8,11 @@ interface ProductionManagementPageProps {
 }
 
 const STATUS_BADGE: Record<string, string> = {
-  Planned: 'bg-slate-100 text-slate-700 border-slate-200',
-  'In Progress': 'bg-sky-50 text-sky-700 border-sky-200',
-  'On Hold': 'bg-amber-50 text-amber-700 border-amber-200',
-  Completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  Cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
+  Planned: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800',
+  'In Progress': 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/70',
+  'On Hold': 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/70',
+  Completed: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70',
+  Cancelled: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/70',
 };
 
 export const ProductionManagementPage: React.FC<ProductionManagementPageProps> = () => {
@@ -156,15 +156,15 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
 
   return (
     <div className="space-y-6 pb-8">
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center">
             <Factory className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-xs font-bold text-sky-600 uppercase tracking-wider">Manufacturing Execution</span>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Production Management &amp; Work Orders</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <span className="text-xs font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider">Manufacturing Execution</span>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">Production Management &amp; Work Orders</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Plan work orders against BOMs, track real-time floor output, and record production stage progress in PostgreSQL.
             </p>
           </div>
@@ -179,7 +179,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
           </button>
           <button
             onClick={loadData}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-semibold"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -195,8 +195,8 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
             onClick={() => setStatusFilter(st)}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
               statusFilter === st
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                ? 'bg-slate-900 dark:bg-sky-600 text-white border-slate-900'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
             }`}
           >
             {st === 'all' ? 'All Work Orders' : st}
@@ -205,11 +205,11 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
       </div>
 
       {/* Work Orders Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <tr className="bg-slate-50/80 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Work Order</th>
                 <th className="py-3 px-4">Product</th>
                 <th className="py-3 px-4">Team &amp; Priority</th>
@@ -218,7 +218,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400">Loading work orders...</td>
@@ -236,20 +236,20 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                       ? Math.min(100, Math.round((Number(wo.completed_qty || 0) / Number(wo.planned_qty)) * 100))
                       : 0;
                   return (
-                    <tr key={wo.id} className="hover:bg-slate-50/60">
+                    <tr key={wo.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60">
                       <td className="py-3 px-4">
-                        <div className="font-mono font-bold text-slate-900">{wo.work_order_number}</div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="font-mono font-bold text-slate-900 dark:text-slate-100">{wo.work_order_number}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
                           {wo.scheduled_start_date ? `Start: ${String(wo.scheduled_start_date).slice(0, 10)}` : 'Unscheduled'}
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{wo.product_name || `Product #${wo.product_id}`}</div>
-                        <div className="text-[11px] font-mono text-slate-500">{wo.product_code || ''}</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{wo.product_name || `Product #${wo.product_id}`}</div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{wo.product_code || ''}</div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-medium text-slate-800">{wo.assigned_team || 'Unassigned'}</div>
-                        <div className="text-[10px] font-bold text-slate-500 uppercase">{wo.priority} Priority</div>
+                        <div className="font-medium text-slate-800 dark:text-slate-200">{wo.assigned_team || 'Unassigned'}</div>
+                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">{wo.priority} Priority</div>
                       </td>
                       <td className="py-3 px-4 min-w-[180px]">
                         <div className="flex justify-between text-[11px] font-semibold mb-1">
@@ -258,14 +258,14 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                           </span>
                           <span>{pct}%</span>
                         </div>
-                        <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                           <div className="h-full bg-sky-600 rounded-full" style={{ width: `${pct}%` }} />
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            STATUS_BADGE[wo.status] || 'bg-slate-100 text-slate-700 border-slate-200'
+                            STATUS_BADGE[wo.status] || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                           }`}
                         >
                           {wo.status}
@@ -276,7 +276,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                           {wo.status === 'Planned' && (
                             <button
                               onClick={() => handleStatusChange(wo.id, 'In Progress')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 text-[11px] font-bold"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70 hover:bg-sky-100 dark:hover:bg-sky-950/60 text-[11px] font-bold"
                             >
                               <PlayCircle className="w-3 h-3" /> Start
                             </button>
@@ -288,13 +288,13 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                                   setProgressTarget(wo);
                                   setStageTeam(wo.assigned_team || '');
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-semibold"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold"
                               >
                                 <ClipboardList className="w-3 h-3" /> Log Progress
                               </button>
                               <button
                                 onClick={() => handleStatusChange(wo.id, 'Completed')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-bold"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-[11px] font-bold"
                               >
                                 <CheckCircle2 className="w-3 h-3" /> Complete
                               </button>
@@ -313,22 +313,22 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
 
       {/* Create Work Order Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-sm font-bold text-slate-900">Create Production Work Order</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Create Production Work Order</h3>
               <button onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleCreateWorkOrder} className="space-y-4">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Product *</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Product *</label>
                 <select
                   required
                   value={woProductId}
                   onChange={(e) => setWoProductId(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 >
                   <option value="">Select product...</option>
                   {products.map((p) => (
@@ -340,11 +340,11 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">BOM (Optional)</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">BOM (Optional)</label>
                   <select
                     value={woBomId}
                     onChange={(e) => setWoBomId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   >
                     <option value="">None</option>
                     {boms.map((b) => (
@@ -355,24 +355,24 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Planned Quantity *</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Planned Quantity *</label>
                   <input
                     type="number"
                     min="1"
                     required
                     value={woPlannedQty}
                     onChange={(e) => setWoPlannedQty(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Priority</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Priority</label>
                   <select
                     value={woPriority}
                     onChange={(e) => setWoPriority(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   >
                     <option value="Low">Low</option>
                     <option value="Medium">Medium</option>
@@ -381,11 +381,11 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Assigned Team</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Assigned Team</label>
                   <select
                     value={woTeam}
                     onChange={(e) => setWoTeam(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   >
                     <option value="">Select team...</option>
                     {teams.map((t) => (
@@ -398,38 +398,38 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Scheduled Start</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Scheduled Start</label>
                   <input
                     type="date"
                     value={woStartDate}
                     onChange={(e) => setWoStartDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Scheduled End</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Scheduled End</label>
                   <input
                     type="date"
                     value={woEndDate}
                     onChange={(e) => setWoEndDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Notes</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Notes</label>
                 <textarea
                   rows={2}
                   value={woNotes}
                   onChange={(e) => setWoNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>
@@ -448,10 +448,10 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
 
       {/* Log Progress Modal */}
       {progressTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-sm font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Log Progress — {progressTarget.work_order_number}
               </h3>
               <button onClick={() => setProgressTarget(null)} className="p-1 text-slate-400">
@@ -460,53 +460,53 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
             </div>
             <form onSubmit={handleLogProgress} className="space-y-4">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Production Stage *</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Production Stage *</label>
                 <input
                   type="text"
                   required
                   value={stageName}
                   onChange={(e) => setStageName(e.target.value)}
                   placeholder="e.g. Assembly, Stitching, Packaging"
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Produced Qty *</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Produced Qty *</label>
                   <input
                     type="number"
                     min="0"
                     required
                     value={producedQty}
                     onChange={(e) => setProducedQty(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Rejected Qty</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Rejected Qty</label>
                   <input
                     type="number"
                     min="0"
                     value={rejectedQty}
                     onChange={(e) => setRejectedQty(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Notes</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Notes</label>
                 <textarea
                   rows={2}
                   value={progressNotes}
                   onChange={(e) => setProgressNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setProgressTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>

@@ -23,7 +23,7 @@ export const FormField: React.FC<FormFieldProps> = ({
       <div className="flex items-center justify-between">
         <label
           htmlFor={id}
-          className="block text-xs font-semibold text-slate-700 uppercase tracking-wider"
+          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
         >
           {label} {required && <span className="text-rose-500">*</span>}
         </label>
@@ -37,9 +37,9 @@ export const FormField: React.FC<FormFieldProps> = ({
         <div
           id={`${id}-error`}
           role="alert"
-          className="flex items-center gap-1.5 mt-1 text-xs font-semibold text-rose-600 animate-in slide-in-from-top-1 duration-150"
+          className="flex items-center gap-1.5 mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400 animate-in slide-in-from-top-1 duration-150"
         >
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
           <span>{error}</span>
         </div>
       )}

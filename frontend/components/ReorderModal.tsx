@@ -79,8 +79,8 @@ export const ReorderModal: React.FC<ReorderModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700/80 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-800/40">
           <div className="flex items-center gap-3">
@@ -127,17 +127,17 @@ export const ReorderModal: React.FC<ReorderModalProps> = ({
 
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-left text-xs space-y-2 font-mono">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Supplier:</span>
+                  <span className="text-slate-500 dark:text-slate-400">Supplier:</span>
                   <span className="text-slate-200">{selectedSupplier?.name} ({selectedSupplier?.email})</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">SMTP Notification:</span>
+                  <span className="text-slate-500 dark:text-slate-400">SMTP Notification:</span>
                   <span className={successInfo.emailResult?.success ? 'text-emerald-400' : 'text-amber-400'}>
                     {successInfo.emailResult?.success ? 'Delivered via Gmail SSL' : `Queued: ${successInfo.emailResult?.error || 'Pending'}`}
                   </span>
                 </div>
                 <div className="pt-2 border-t border-slate-800">
-                  <span className="text-slate-500 block mb-1">Direct Secure Supplier Portal Link:</span>
+                  <span className="text-slate-500 dark:text-slate-400 block mb-1">Direct Secure Supplier Portal Link:</span>
                   <a
                     href={`/supplier/reorder/${successInfo.rawToken}`}
                     target="_blank"

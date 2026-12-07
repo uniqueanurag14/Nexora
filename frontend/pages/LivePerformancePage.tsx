@@ -231,12 +231,12 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Top Header & Action Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <div className="flex items-center gap-3">
             <button
               onClick={() => onNavigate('/dashboard')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 bg-white hover:bg-slate-100 hover:text-slate-900 font-semibold text-xs transition-colors shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 font-semibold text-xs transition-colors shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-500"
               title="Return to main dashboard"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -244,13 +244,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
             </button>
 
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-200">
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70">
                 Workforce & Monitoring
               </span>
               {branding.companyName && (
                 <>
                   <span className="text-slate-300">•</span>
-                  <span className="text-xs font-semibold text-slate-500">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     {branding.companyName}
                   </span>
                 </>
@@ -258,13 +258,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
             </div>
           </div>
 
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight mt-2 flex items-center gap-2.5">
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mt-2 flex items-center gap-2.5">
             <span>Live Workforce Performance</span>
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                 isLiveConnected
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70'
               }`}
               title={isLiveConnected ? 'Real-time Server-Sent Events sync active' : 'Connecting to live events...'}
             >
@@ -276,7 +276,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
               <span>{isLiveConnected ? 'Live Realtime Sync' : 'Reconnecting'}</span>
             </span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Real-time shop floor work-completion tracking across all registered personnel. Employees are dynamically sorted by their latest activity.
           </p>
         </div>
@@ -285,7 +285,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         <div className="flex items-center gap-2.5">
           <button
             onClick={handleOpenFullScreen}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-900 hover:bg-slate-800 text-white shadow-md hover:shadow-lg transition-all cursor-pointer active:scale-95 border border-slate-700"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white shadow-md hover:shadow-lg transition-all cursor-pointer active:scale-95 border border-slate-700"
             title="Open Workforce Roster & Activity Stream in dedicated full-screen view (or separate window)"
           >
             <Maximize2 className="w-4 h-4 text-sky-400" />
@@ -305,14 +305,14 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
 
       {/* Live Event Notification Banner */}
       {lastNotification && (
-        <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center justify-between gap-3 text-indigo-950 text-xs animate-in slide-in-from-top-1 duration-200">
+        <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 rounded-xl flex items-center justify-between gap-3 text-indigo-950 dark:text-indigo-200 text-xs animate-in slide-in-from-top-1 duration-200">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+            <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
             <span>
               <strong>Real-Time Update:</strong> {lastNotification.text} at {lastNotification.timestamp}
             </span>
           </div>
-          <span className="text-[10px] uppercase font-bold text-indigo-600 bg-indigo-100 px-2 py-0.5 rounded">
+          <span className="text-[10px] uppercase font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-950/60 px-2 py-0.5 rounded">
             Live Event
           </span>
         </div>
@@ -321,13 +321,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Eligible Employees */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Users className="w-6 h-6" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-500 truncate">Total Eligible Employees</div>
-            <div className="text-2xl font-extrabold text-slate-900">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Total Eligible Employees</div>
+            <div className="text-2xl font-extrabold text-slate-900 dark:text-slate-100">
               {summary ? summary.total_eligible_employees : employees.length}
             </div>
             <div className="text-[11px] text-slate-400">Nexora Active Directory</div>
@@ -335,13 +335,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         </div>
 
         {/* Today's Work Completion Events */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-500 truncate">Today's Work Completions</div>
-            <div className="text-2xl font-extrabold text-indigo-600">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Today's Work Completions</div>
+            <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
               {summary ? summary.today_work_events : 0}
             </div>
             <div className="text-[11px] text-slate-400">
@@ -351,13 +351,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         </div>
 
         {/* Active Contributing Personnel */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <TrendingUp className="w-6 h-6" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-500 truncate">Active Today</div>
-            <div className="text-2xl font-extrabold text-emerald-600">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Active Today</div>
+            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
               {summary ? summary.active_today_employees : 0}
             </div>
             <div className="text-[11px] text-slate-400">With recorded output</div>
@@ -365,20 +365,20 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         </div>
 
         {/* Most Recent Event Activity */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
             <Clock className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-500 truncate">Latest Recorded Event</div>
-            <div className="text-sm font-bold text-slate-900 truncate">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Latest Recorded Event</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
               {summary?.latest_event?.employee_name || 'No activity yet'}
             </div>
             <div className="text-[11px] text-slate-400 truncate">
               {summary?.latest_event ? (
                 <>
                   {formatRelativeTime(summary.latest_event.timestamp)} •{' '}
-                  <span className="uppercase font-semibold text-purple-600">
+                  <span className="uppercase font-semibold text-purple-600 dark:text-purple-400">
                     {summary.latest_event.source}
                   </span>
                 </>
@@ -391,7 +391,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
       </div>
 
       {/* Filter and Period Selection Bar */}
-      <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         {/* Left: Search input */}
         <div className="flex-1 relative max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -400,7 +400,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="Search by employee name, ID, or email..."
-            className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
           />
         </div>
 
@@ -412,7 +412,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
             <select
               value={departmentFilter}
               onChange={e => setDepartmentFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500"
+              className="text-xs py-1.5 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500"
             >
               <option value="all">All Departments</option>
               {departments.map(dept => (
@@ -424,7 +424,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
           </div>
 
           {/* Period Tabs */}
-          <div className="flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+          <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
             {[
               { id: 'today', label: 'Today' },
               { id: 'week', label: 'This Week' },
@@ -436,8 +436,8 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                 onClick={() => handlePeriodChange(tab.id)}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   period === tab.id
-                    ? 'bg-white text-slate-900 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 {tab.label}
@@ -447,7 +447,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
 
           <button
             onClick={() => fetchData()}
-            className="p-2 rounded-xl border border-slate-300 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+            className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
             title="Refresh employee data"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -456,25 +456,25 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
       </div>
 
       {/* Main Employee Performance Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Workforce Roster & Activity Stream
             </h2>
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
               ({filteredEmployees.length} {filteredEmployees.length === 1 ? 'employee' : 'employees'})
             </span>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="text-[11px] text-slate-500 font-medium hidden md:block">
-              Sorted by <strong className="text-slate-700">Most Recent Activity (Newest First)</strong>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium hidden md:block">
+              Sorted by <strong className="text-slate-700 dark:text-slate-300">Most Recent Activity (Newest First)</strong>
             </div>
 
             <button
               onClick={handleOpenFullScreen}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-900 hover:bg-slate-800 text-white shadow-2xs transition-all cursor-pointer active:scale-95 border border-slate-700"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white shadow-2xs transition-all cursor-pointer active:scale-95 border border-slate-700"
               title="Open Workforce Roster in full-screen view (or separate window)"
             >
               <Maximize2 className="w-3.5 h-3.5 text-sky-400" />
@@ -484,30 +484,30 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         </div>
 
         {/* Compact Performance Tier Legend */}
-        <div className="px-6 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-6 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-4">
-            <span className="text-slate-500 font-semibold flex items-center gap-1">
+            <span className="text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1">
               <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
               <span>Performance Legend:</span>
             </span>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
-              <span className="font-bold text-emerald-800">High Output</span>
+              <span className="font-bold text-emerald-800 dark:text-emerald-300">High Output</span>
               <span className="text-slate-400 text-[11px]">(≥ {currentTierConfig.highThreshold} units)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" />
-              <span className="font-bold text-amber-800">Medium Output</span>
+              <span className="font-bold text-amber-800 dark:text-amber-300">Medium Output</span>
               <span className="text-slate-400 text-[11px]">({currentTierConfig.mediumThreshold}-{currentTierConfig.highThreshold - 1} units)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-rose-500" />
-              <span className="font-bold text-rose-800">Low Output</span>
+              <span className="font-bold text-rose-800 dark:text-rose-300">Low Output</span>
               <span className="text-slate-400 text-[11px]">(1 unit)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-slate-400" />
-              <span className="font-bold text-slate-600">No Activity</span>
+              <span className="font-bold text-slate-600 dark:text-slate-300">No Activity</span>
               <span className="text-slate-400 text-[11px]">(0 units)</span>
             </div>
           </div>
@@ -516,13 +516,13 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
         {isLoading ? (
           <div className="py-16 text-center">
             <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-xs font-semibold text-slate-500">Loading workforce performance records from PostgreSQL...</p>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Loading workforce performance records from PostgreSQL...</p>
           </div>
         ) : employees.length === 0 ? (
-          <div className="py-16 text-center text-slate-500">
+          <div className="py-16 text-center text-slate-500 dark:text-slate-400">
             <Users className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-            <p className="text-sm font-bold text-slate-800">No Performance Employees Registered</p>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No Performance Employees Registered</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
               No personnel are currently in the performance roster. Register employees to start tracking floor activities.
             </p>
             <button
@@ -534,15 +534,15 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
             </button>
           </div>
         ) : filteredEmployees.length === 0 ? (
-          <div className="py-16 text-center text-slate-500">
+          <div className="py-16 text-center text-slate-500 dark:text-slate-400">
             <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-700">No matching employees found</p>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No matching employees found</p>
             <p className="text-xs text-slate-400 mt-1">Adjust your search parameters or filter criteria.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-100/90 text-slate-600 font-semibold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-100/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800 uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="py-3 px-4 w-12 text-center">#</th>
                   <th className="py-3 px-4">Employee</th>
@@ -556,7 +556,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                   <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredEmployees.map((emp, index) => {
                   const hasActivity = !!emp.last_event_timestamp;
                   const isHighlighted = highlightedEmpId === emp.id;
@@ -576,7 +576,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                       key={emp.id}
                       className={`transition-all duration-300 ${style.borderLeftClass} ${
                         isHighlighted
-                          ? 'bg-indigo-100/90 font-semibold ring-2 ring-indigo-400 ring-inset'
+                          ? 'bg-indigo-100/90 dark:bg-indigo-950/60 font-semibold ring-2 ring-indigo-400 ring-inset'
                           : `${style.rowClass} ${style.rowHoverClass}`
                       }`}
                     >
@@ -585,9 +585,9 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                         <span
                           className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold ${
                             index === 0 && hasActivity
-                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/70'
                               : index < 3 && hasActivity
-                              ? 'bg-slate-200 text-slate-800'
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
                               : 'text-slate-400'
                           }`}
                         >
@@ -598,11 +598,11 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                       {/* Employee Info */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                          <div className="w-8 h-8 rounded-full bg-slate-900 dark:bg-sky-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                             {(emp.first_name || emp.name || 'E').charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                               <span>{emp.name || emp.display_name}</span>
                               <span className="font-mono text-[10px] text-slate-400 font-normal">
                                 ({emp.emp_id || emp.employee_id})
@@ -614,8 +614,8 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                       </td>
 
                       {/* Department */}
-                      <td className="py-3 px-4 font-medium text-slate-700">
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px]">
+                      <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-[11px]">
                           {emp.department || '—'}
                         </span>
                       </td>
@@ -635,8 +635,8 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                         <span
                           className={`inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold ${
                             emp.period_count > 0
-                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                              : 'bg-slate-100 text-slate-400'
+                              ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
                           }`}
                         >
                           {emp.period_count} completions
@@ -647,7 +647,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                       <td className="py-3 px-4">
                         {hasActivity ? (
                           <div>
-                            <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                               <Clock className="w-3.5 h-3.5 text-indigo-500" />
                               <span>{formatRelativeTime(emp.last_event_timestamp)}</span>
                             </div>
@@ -668,14 +668,14 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                               emp.last_event_source === 'HARDWARE'
-                                ? 'bg-sky-50 text-sky-700 border border-sky-300'
-                                : 'bg-purple-50 text-purple-700 border border-purple-300'
+                                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-300 dark:border-sky-800/70'
+                                : 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800/70'
                             }`}
                           >
                             {emp.last_event_source === 'HARDWARE' ? (
-                              <Cpu className="w-3 h-3 text-sky-600" />
+                              <Cpu className="w-3 h-3 text-sky-600 dark:text-sky-400" />
                             ) : (
-                              <Zap className="w-3 h-3 text-purple-600" />
+                              <Zap className="w-3 h-3 text-purple-600 dark:text-purple-400" />
                             )}
                             <span>{emp.last_event_source || 'SIMULATED'}</span>
                           </span>
@@ -688,7 +688,7 @@ export const LivePerformancePage: React.FC<LivePerformancePageProps> = ({ onNavi
                       <td className="py-3 px-4 text-right">
                         <button
                           onClick={() => setIsTestModalOpen(true)}
-                          className="px-2.5 py-1 rounded-lg text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 border border-indigo-200 font-bold text-xs transition-colors"
+                          className="px-2.5 py-1 rounded-lg text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/70 font-bold text-xs transition-colors"
                           title="Open hardware test popup"
                         >
                           Trigger Event

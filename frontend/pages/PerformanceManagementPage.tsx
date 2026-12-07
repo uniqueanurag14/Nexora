@@ -277,27 +277,27 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Page Header with Prominent Back to Dashboard Button (Requirement 2 & 8) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-start sm:items-center gap-3">
           <button
             type="button"
             onClick={() => onNavigate ? onNavigate('/dashboard') : (window.location.href = '/dashboard')}
-            className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:text-slate-900 shadow-xs transition-colors flex items-center gap-2 cursor-pointer shrink-0"
+            className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200 shadow-xs transition-colors flex items-center gap-2 cursor-pointer shrink-0"
             title="Navigate back to executive dashboard"
           >
-            <ArrowLeft className="w-4 h-4 text-slate-500" />
+            <ArrowLeft className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             <span>Back to Dashboard</span>
           </button>
 
-          <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
+          <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block"></div>
 
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+              <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
                 {activeTab === 'live' ? 'Live Performance' : 'Performance Reports'}
               </h1>
               {activeTab === 'live' ? (
-                <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-800 rounded-full border border-emerald-200 flex items-center gap-1.5">
+                <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 rounded-full border border-emerald-200 dark:border-emerald-800/70 flex items-center gap-1.5">
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -305,12 +305,12 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                   <span>Live Stream</span>
                 </span>
               ) : (
-                <span className="px-2 py-0.5 text-[11px] font-semibold bg-sky-100 text-sky-800 rounded-full border border-sky-200">
+                <span className="px-2 py-0.5 text-[11px] font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 rounded-full border border-sky-200 dark:border-sky-800/70">
                   Audit & Analytics
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {activeTab === 'live'
                 ? 'Workstation button-press monitoring and real-time employee work completion stream'
                 : 'Verified employee metrics, department aggregates, and exportable audit records'}
@@ -324,9 +324,9 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="px-3.5 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>Export CSV</span>
             </button>
           )}
@@ -344,8 +344,8 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
       {/* Global Quick Alert Message */}
       {actionSuccessMsg && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2 animate-in fade-in duration-150">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in duration-150">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="font-semibold">{actionSuccessMsg}</span>
         </div>
       )}
@@ -356,12 +356,12 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
       {activeTab === 'live' && (
         <div className="space-y-6">
           {/* LATEST RECORDED ACTIVITY PROMINENT BANNER (SPEC SECTION 3 & 4) */}
-          <div className="p-5 rounded-xl border border-sky-200 bg-linear-to-r from-sky-50/90 via-white to-sky-50/50 shadow-xs relative overflow-hidden">
+          <div className="p-5 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-linear-to-r from-sky-50/90 via-white to-sky-50/50 shadow-xs relative overflow-hidden">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-bold uppercase tracking-wider">
-                    <Radio className="w-3 h-3 text-sky-600 animate-pulse" />
+                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 text-[10px] font-bold uppercase tracking-wider">
+                    <Radio className="w-3 h-3 text-sky-600 dark:text-sky-400 animate-pulse" />
                     <span>Latest Workstation Event</span>
                   </div>
                   <span className="text-[11px] text-slate-400">
@@ -371,28 +371,28 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
                 {liveData?.latest_event ? (
                   <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                    <span className="text-xl font-bold text-slate-900">
+                    <span className="text-xl font-bold text-slate-900 dark:text-slate-100">
                       {liveData.latest_event.employee_name}
                     </span>
-                    <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                    <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
                       {liveData.latest_event.employee_code}
                     </span>
-                    <span className="text-xs text-slate-500">
-                      Dept: <strong className="text-slate-800">{liveData.latest_event.employee_department}</strong>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Dept: <strong className="text-slate-800 dark:text-slate-200">{liveData.latest_event.employee_department}</strong>
                     </span>
-                    <span className="text-xs text-slate-500">
-                      Time: <strong className="text-slate-800 font-mono">{new Date(liveData.latest_event.event_timestamp).toLocaleTimeString()}</strong>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Time: <strong className="text-slate-800 dark:text-slate-200 font-mono">{new Date(liveData.latest_event.event_timestamp).toLocaleTimeString()}</strong>
                     </span>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
                       liveData.latest_event.event_source === 'HARDWARE'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/70'
                     }`}>
                       {liveData.latest_event.event_source}
                     </span>
                   </div>
                 ) : (
-                  <div className="text-sm text-slate-500 italic">
+                  <div className="text-sm text-slate-500 dark:text-slate-400 italic">
                     No work completion events recorded yet. Press "Test Hardware Button" to simulate an employee workstation trigger.
                   </div>
                 )}
@@ -401,7 +401,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
               {/* Status Indicator */}
               <div className="flex items-center gap-3">
                 <div className="text-right text-xs">
-                  <div className="font-semibold text-slate-700">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300">
                     {sseConnected ? 'Real-Time Stream Active' : 'Polling Sync Mode'}
                   </div>
                   <div className="text-[11px] text-slate-400">
@@ -412,7 +412,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                   type="button"
                   onClick={() => fetchLiveData()}
                   disabled={isLiveLoading}
-                  className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+                  className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                   title="Force Refresh Data"
                 >
                   <RefreshCw className={`w-4 h-4 ${isLiveLoading ? 'animate-spin' : ''}`} />
@@ -423,63 +423,63 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
           {/* Metric KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
                 <span>Today's Total Units</span>
-                <TrendingUp className="w-4 h-4 text-sky-600" />
+                <TrendingUp className="w-4 h-4 text-sky-600 dark:text-sky-400" />
               </div>
-              <div className="text-2xl font-bold text-slate-900">
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {liveData?.metrics.total_today_units || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Across {liveData?.metrics.total_today_events || 0} recorded button presses
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
                 <span>Active Employees Today</span>
-                <Users className="w-4 h-4 text-emerald-600" />
+                <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <div className="text-2xl font-bold text-slate-900">
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {liveData?.metrics.active_employees_today || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Out of {allEmployees.length} registered staff members
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
                 <span>Hardware Events</span>
-                <Cpu className="w-4 h-4 text-indigo-600" />
+                <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               </div>
-              <div className="text-2xl font-bold text-slate-900">
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {liveData?.metrics.hardware_events_today || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Triggered from physical workstation buttons
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
                 <span>Simulated Events</span>
-                <Radio className="w-4 h-4 text-amber-600" />
+                <Radio className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               </div>
-              <div className="text-2xl font-bold text-slate-900">
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {liveData?.metrics.simulated_events_today || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Software test verification clicks
               </div>
             </div>
           </div>
 
           {/* Live Employee Performance Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             {/* Filter Bar */}
-            <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50/50">
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-950/50">
               <div className="flex items-center gap-2 flex-1 max-w-md">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -488,19 +488,19 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     value={liveSearch}
                     onChange={e => setLiveSearch(e.target.value)}
                     placeholder="Search by employee name or ID (EMP-XXXX)..."
-                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full pl-9 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-2 text-xs">
-                  <Filter className="w-3.5 h-3.5 text-slate-500" />
-                  <span className="text-slate-600 font-medium">Department:</span>
+                  <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">Department:</span>
                   <select
                     value={liveDept}
                     onChange={e => setLiveDept(e.target.value)}
-                    className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="all">All Departments</option>
                     {availableDepartments.map(d => (
@@ -516,7 +516,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
             {/* Table */}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider text-[10px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase font-bold tracking-wider text-[10px]">
                   <tr>
                     <th className="py-3 px-4">Employee ID</th>
                     <th className="py-3 px-4">Employee Name</th>
@@ -527,7 +527,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     <th className="py-3 px-4 text-right">Test Button</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
                   {isLiveLoading ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-400">
@@ -536,9 +536,9 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     </tr>
                   ) : !liveData?.employee_stats || liveData.employee_stats.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500">
+                      <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
                         <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <div className="font-semibold text-slate-700">No employees found</div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">No employees found</div>
                         <p className="text-xs text-slate-400 mt-1">
                           No matching active employee records found in the database.
                         </p>
@@ -546,34 +546,34 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     </tr>
                   ) : (
                     liveData.employee_stats.map((emp) => (
-                      <tr key={emp.employee_id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-700 text-xs">
+                      <tr key={emp.employee_id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors">
+                        <td className="py-3 px-4 font-mono font-semibold text-slate-700 dark:text-slate-300 text-xs">
                           {emp.employee_code}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{emp.name}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{emp.name}</div>
                           <div className="text-[11px] text-slate-400 truncate max-w-[160px]">
                             {emp.email}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700 font-medium">
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-300 font-medium">
                           {emp.department}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-sm">
+                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
                           {emp.today_units > 0 ? (
-                            <span className="text-emerald-700 font-bold">+{emp.today_units}</span>
+                            <span className="text-emerald-700 dark:text-emerald-300 font-bold">+{emp.today_units}</span>
                           ) : (
                             <span className="text-slate-400">0</span>
                           )}
                           <div className="text-[10px] font-normal text-slate-400 font-sans">
-                            {emp.today_hardware_units > 0 && <span className="text-indigo-600">HW:{emp.today_hardware_units} </span>}
-                            {emp.today_simulated_units > 0 && <span className="text-amber-600">SIM:{emp.today_simulated_units}</span>}
+                            {emp.today_hardware_units > 0 && <span className="text-indigo-600 dark:text-indigo-400">HW:{emp.today_hardware_units} </span>}
+                            {emp.today_simulated_units > 0 && <span className="text-amber-600 dark:text-amber-400">SIM:{emp.today_simulated_units}</span>}
                           </div>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs">
                           {emp.last_activity_at ? (
                             <div>
-                              <div className="text-slate-800 font-semibold">
+                              <div className="text-slate-800 dark:text-slate-200 font-semibold">
                                 {new Date(emp.last_activity_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                               </div>
                               <div className="text-[10px] text-slate-400">
@@ -588,8 +588,8 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                           {emp.last_activity_source ? (
                             <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${
                               emp.last_activity_source === 'HARDWARE'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/70'
                             }`}>
                               {emp.last_activity_source}
                             </span>
@@ -602,10 +602,10 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                             type="button"
                             onClick={() => handleQuickSimulate(emp.employee_id, emp.name)}
                             disabled={quickSimulatingId === emp.employee_id}
-                            className="px-2.5 py-1 text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 hover:text-sky-900 disabled:opacity-50 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-md hover:bg-sky-100 dark:hover:bg-sky-950/60 hover:text-sky-900 dark:hover:text-sky-300 disabled:opacity-50 transition-colors inline-flex items-center gap-1 cursor-pointer"
                             title="Simulate 1 work completion button press for this employee"
                           >
-                            <Zap className="w-3 h-3 text-sky-600" />
+                            <Zap className="w-3 h-3 text-sky-600 dark:text-sky-400" />
                             <span>Test</span>
                           </button>
                         </td>
@@ -625,11 +625,11 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
       {activeTab === 'reports' && (
         <div className="space-y-6">
           {/* Filter & Period Controls Bar */}
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-4">
+          <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               {/* Period Selectors */}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider mr-1">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mr-1">
                   Period:
                 </span>
                 {(['daily', 'weekly', 'monthly', 'custom'] as const).map(p => (
@@ -643,7 +643,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     className={`px-3 py-1.5 text-xs font-semibold rounded-lg capitalize transition-colors ${
                       reportPeriod === p
                         ? 'bg-sky-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
                     {p === 'weekly' ? 'Weekly (Mon-Sun)' : p}
@@ -656,20 +656,20 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="px-4 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors flex items-center gap-2 shadow-xs"
+                  className="px-4 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center gap-2 shadow-xs"
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>Export CSV Report</span>
                 </button>
               </div>
             </div>
 
             {/* Custom Range & Filter Dropdowns */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               {reportPeriod === 'custom' && (
                 <>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       Start Date
                     </label>
                     <input
@@ -679,11 +679,11 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                         setReportStartDate(e.target.value);
                         setReportPage(1);
                       }}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                       End Date
                     </label>
                     <input
@@ -693,14 +693,14 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                         setReportEndDate(e.target.value);
                         setReportPage(1);
                       }}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 </>
               )}
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                   Department
                 </label>
                 <select
@@ -709,7 +709,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     setReportDept(e.target.value);
                     setReportPage(1);
                   }}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 >
                   <option value="all">All Departments</option>
                   {availableDepartments.map(d => (
@@ -721,7 +721,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                   Filter by Specific Employee
                 </label>
                 <select
@@ -730,7 +730,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     setReportEmployeeId(e.target.value ? Number(e.target.value) : undefined);
                     setReportPage(1);
                   }}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 >
                   <option value="">All Employees</option>
                   {allEmployees.map(e => (
@@ -743,7 +743,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
               {/* MANDATORY FILTER CONSTRAINT: Simulated test events checkbox */}
               <div className="flex items-center sm:col-span-2 lg:col-span-2 pt-4">
-                <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none p-2 rounded-lg hover:bg-slate-50 transition-colors">
+                <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors">
                   <input
                     type="checkbox"
                     checked={includeSimulated}
@@ -751,13 +751,13 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                       setIncludeSimulated(e.target.checked);
                       setReportPage(1);
                     }}
-                    className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-sky-600 dark:text-sky-400 focus:ring-sky-500"
                   />
                   <div>
-                    <span className="font-semibold text-slate-800">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
                       Include Simulated Test Events
                     </span>
-                    <span className="block text-[11px] text-slate-500">
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
                       (Excluded by default for official audit totals; enable for test verification)
                     </span>
                   </div>
@@ -768,48 +768,48 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
           {/* Report KPI Aggregates */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="text-xs font-medium text-slate-500">Period Total Units Completed</div>
-              <div className="text-2xl font-bold text-slate-900">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Period Total Units Completed</div>
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {reportData?.metrics.total_units || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Across {reportData?.metrics.total_events || 0} total work events
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="text-xs font-medium text-slate-500">Active Contributors</div>
-              <div className="text-2xl font-bold text-slate-900">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Contributors</div>
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {reportData?.metrics.active_employees || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Employees logging work in this range
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="text-xs font-medium text-slate-500">Avg Units / Active Employee</div>
-              <div className="text-2xl font-bold text-slate-900">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Avg Units / Active Employee</div>
+              <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {reportData?.metrics.average_units_per_active_employee || 0}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 Production velocity benchmark
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1">
-              <div className="text-xs font-medium text-slate-500">Event Source Breakdown</div>
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Event Source Breakdown</div>
               <div className="flex items-baseline gap-2">
-                <span className="text-lg font-bold text-indigo-700">
+                <span className="text-lg font-bold text-indigo-700 dark:text-indigo-300">
                   {reportData?.metrics.hardware_units || 0} HW
                 </span>
                 <span className="text-slate-300">•</span>
-                <span className="text-lg font-bold text-amber-700">
+                <span className="text-lg font-bold text-amber-700 dark:text-amber-300">
                   {reportData?.metrics.simulated_units || 0} SIM
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 {includeSimulated ? 'Both sources included in report' : 'Official hardware units only'}
               </div>
             </div>
@@ -817,13 +817,13 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
           {/* Activity Distribution Over Time (Visual Bar Trend) */}
           {reportData && reportData.time_series.length > 0 && (
-            <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-xs space-y-3">
+            <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     Activity Distribution Over Time
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Units completed across intervals ({reportPeriod.toUpperCase()})
                   </p>
                 </div>
@@ -843,7 +843,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                         <div key={idx} className="flex-1 min-w-[28px] flex flex-col items-center h-full justify-end group relative">
                           {/* Tooltip */}
                           <div className="absolute -top-8 hidden group-hover:flex flex-col items-center z-20">
-                            <span className="px-2 py-1 bg-slate-900 text-white text-[10px] rounded font-mono whitespace-nowrap shadow-md">
+                            <span className="px-2 py-1 bg-slate-900 dark:bg-sky-600 text-white text-[10px] rounded font-mono whitespace-nowrap shadow-md">
                               {point.label}: {point.total_units} units
                             </span>
                           </div>
@@ -854,7 +854,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                             className={`w-full rounded-t transition-all ${
                               point.total_units > 0
                                 ? 'bg-sky-500 hover:bg-sky-600'
-                                : 'bg-slate-100'
+                                : 'bg-slate-100 dark:bg-slate-800'
                             }`}
                           />
                           <span className="text-[9px] font-mono text-slate-400 mt-1 truncate max-w-full">
@@ -870,20 +870,20 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
           )}
 
           {/* Employee Performance Rankings Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/50">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Employee Performance Rankings</h3>
-                <p className="text-xs text-slate-500">Aggregated output by employee for selected period</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Employee Performance Rankings</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Aggregated output by employee for selected period</p>
               </div>
-              <span className="text-xs font-semibold px-2 py-1 rounded bg-slate-100 text-slate-700">
+              <span className="text-xs font-semibold px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                 {reportData?.employee_rankings.length || 0} Ranked
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider text-[10px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase font-bold tracking-wider text-[10px]">
                   <tr>
                     <th className="py-3 px-4 w-12 text-center">Rank</th>
                     <th className="py-3 px-4">Employee</th>
@@ -895,7 +895,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     <th className="py-3 px-4">Last Activity</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
                   {isReportLoading ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-slate-400">
@@ -904,9 +904,9 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     </tr>
                   ) : !reportData?.employee_rankings || reportData.employee_rankings.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-500">
+                      <td colSpan={8} className="py-12 text-center text-slate-500 dark:text-slate-400">
                         <BarChart2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <div className="font-semibold text-slate-700">No report events found</div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">No report events found</div>
                         <p className="text-xs text-slate-400 mt-1">
                           No work completion events recorded during this period matching your filter criteria.
                         </p>
@@ -914,30 +914,30 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     </tr>
                   ) : (
                     reportData.employee_rankings.map((emp, index) => (
-                      <tr key={emp.employee_id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-4 text-center font-bold text-slate-500">
+                      <tr key={emp.employee_id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors">
+                        <td className="py-3 px-4 text-center font-bold text-slate-500 dark:text-slate-400">
                           #{index + 1}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{emp.name}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{emp.employee_code}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{emp.name}</div>
+                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{emp.employee_code}</div>
                         </td>
-                        <td className="py-3 px-4 font-medium text-slate-700">
+                        <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">
                           {emp.department}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-sm">
+                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
                           {emp.total_units}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-indigo-700">
+                        <td className="py-3 px-4 text-right font-mono text-indigo-700 dark:text-indigo-300">
                           {emp.hardware_units}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-amber-700">
+                        <td className="py-3 px-4 text-right font-mono text-amber-700 dark:text-amber-300">
                           {emp.simulated_units}
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-2">
-                            <span className="font-mono font-semibold text-slate-700">{emp.share_percentage}%</span>
-                            <div className="w-16 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{emp.share_percentage}%</span>
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
                               <div
                                 className="bg-sky-600 h-full rounded-full"
                                 style={{ width: `${Math.min(100, emp.share_percentage)}%` }}
@@ -945,7 +945,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
+                        <td className="py-3 px-4 text-slate-500 dark:text-slate-400 font-mono text-[11px]">
                           {emp.last_activity_at
                             ? new Date(emp.last_activity_at).toLocaleString()
                             : 'N/A'}
@@ -960,16 +960,16 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
           {/* Department Breakdown Section */}
           {reportData && reportData.department_breakdown.length > 0 && (
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
-              <h3 className="text-sm font-bold text-slate-900">Department Performance Breakdown</h3>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs p-5 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Department Performance Breakdown</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {reportData.department_breakdown.map((dept, idx) => (
-                  <div key={idx} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-2">
+                  <div key={idx} className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900 text-xs">{dept.department}</span>
-                      <span className="text-xs font-mono font-semibold text-sky-700">{dept.percentage}% of total</span>
+                      <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{dept.department}</span>
+                      <span className="text-xs font-mono font-semibold text-sky-700 dark:text-sky-300">{dept.percentage}% of total</span>
                     </div>
-                    <div className="flex items-baseline justify-between text-xs text-slate-600">
+                    <div className="flex items-baseline justify-between text-xs text-slate-600 dark:text-slate-300">
                       <span>Total Units: <strong>{dept.total_units}</strong></span>
                       <span>{dept.employee_count} Active Staff</span>
                     </div>
@@ -980,20 +980,20 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
           )}
 
           {/* Detailed Event Log Table with Pagination */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/50">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Detailed Event Log</h3>
-                <p className="text-xs text-slate-500">Raw work completion records and workstation audits</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Detailed Event Log</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Raw work completion records and workstation audits</p>
               </div>
-              <span className="text-xs text-slate-500 font-mono">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                 Page {reportData?.pagination.page || 1} of {reportData?.pagination.total_pages || 1}
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider text-[10px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase font-bold tracking-wider text-[10px]">
                   <tr>
                     <th className="py-3 px-4">Event ID / UUID</th>
                     <th className="py-3 px-4">Timestamp</th>
@@ -1004,7 +1004,7 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     <th className="py-3 px-4 text-right">Units</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700 font-mono text-[11px]">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]">
                   {!reportData?.events || reportData.events.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-400 font-sans">
@@ -1013,38 +1013,38 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     </tr>
                   ) : (
                     reportData.events.map(ev => (
-                      <tr key={ev.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={ev.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors">
                         <td className="py-3 px-4">
-                          <span className="font-bold text-slate-900">#{ev.id}</span>
+                          <span className="font-bold text-slate-900 dark:text-slate-100">#{ev.id}</span>
                           <span className="text-slate-400 text-[10px] block truncate max-w-[120px] font-mono">
                             {ev.event_uuid}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-slate-600">
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                           {new Date(ev.event_timestamp).toLocaleString()}
                         </td>
-                        <td className="py-3 px-4 font-sans font-semibold text-slate-900">
+                        <td className="py-3 px-4 font-sans font-semibold text-slate-900 dark:text-slate-100">
                           {ev.employee_name}
-                          <span className="block font-mono text-[10px] text-slate-500 font-normal">
+                          <span className="block font-mono text-[10px] text-slate-500 dark:text-slate-400 font-normal">
                             {ev.employee_code}
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-sans text-slate-700">
+                        <td className="py-3 px-4 font-sans text-slate-700 dark:text-slate-300">
                           {ev.employee_department}
                         </td>
                         <td className="py-3 px-4 font-sans">
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                             ev.event_source === 'HARDWARE'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                           }`}>
                             {ev.event_source}
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-sans text-slate-600">
+                        <td className="py-3 px-4 font-sans text-slate-600 dark:text-slate-300">
                           {ev.workstation_name || 'Terminal'}
                         </td>
-                        <td className="py-3 px-4 text-right font-bold text-slate-900 font-sans">
+                        <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-slate-100 font-sans">
                           +{ev.units_completed}
                         </td>
                       </tr>
@@ -1056,8 +1056,8 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
             {/* Pagination Controls */}
             {reportData && reportData.pagination.total_pages > 1 && (
-              <div className="p-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/50">
-                <span className="text-xs text-slate-500">
+              <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/50">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   Showing records {(reportData.pagination.page - 1) * reportData.pagination.limit + 1} to{' '}
                   {Math.min(
                     reportData.pagination.page * reportData.pagination.limit,
@@ -1071,18 +1071,18 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     type="button"
                     onClick={() => setReportPage(prev => Math.max(1, prev - 1))}
                     disabled={reportData.pagination.page <= 1}
-                    className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                    className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-50 transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-xs font-semibold px-2 text-slate-700">
+                  <span className="text-xs font-semibold px-2 text-slate-700 dark:text-slate-300">
                     {reportData.pagination.page} / {reportData.pagination.total_pages}
                   </span>
                   <button
                     type="button"
                     onClick={() => setReportPage(prev => Math.min(reportData.pagination.total_pages, prev + 1))}
                     disabled={reportData.pagination.page >= reportData.pagination.total_pages}
-                    className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                    className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-50 transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>

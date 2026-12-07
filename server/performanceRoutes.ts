@@ -605,14 +605,69 @@ router.get('/live/stream', handleSseStream);
 // (NO name or full_name column)
 // ==========================================
 
-// GET /api/performance/options - Active Departments & Roles + Employee Type enum
-router.get('/options', async (_req: Request, res: Response) => {
+// GET /api/performance/options - Active Departments & Roles + Employee Type enum + Latest saved defaults from PostgreSQL
+router.get('/options', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await resolvePerfDb();
-    const [departments, roles] = await Promise.all([
+    const deptScope = resolveUserDepartmentScope(req);
+    const [allDepartments, roles] = await Promise.all([
       fetchActiveDepartments(db),
       fetchActiveRoles(db),
     ]);
+
+    const departments =
+      deptScope.restricted && deptScope.departmentName
+        ? allDepartments.filter(
+            (d) => d.name.trim().toLowerCase() === deptScope.departmentName!.trim().toLowerCase()
+          )
+        : allDepartments;
+
+    // Fetch latest saved performance employee defaults directly from PostgreSQL (never fabricated)
+    let latestDefaults: {
+      employee_type: PerformanceEmployeeType | null;
+      department_id: number | null;
+      role_id: number | null;
+    } = {
+      employee_type: null,
+      department_id: null,
+      role_id: null,
+    };
+
+    try {
+      const latestParams: any[] = [];
+      let latestSql = `
+        SELECT p.employee_type, p.department_id, p.role_id
+        FROM performance_employees p
+        LEFT JOIN departments d ON p.department_id = d.id
+      `;
+      if (deptScope.restricted && deptScope.departmentName) {
+        latestParams.push(deptScope.departmentName);
+        latestSql += ` WHERE LOWER(COALESCE(d.name, p.department, '')) = LOWER($1)`;
+      }
+      latestSql += ` ORDER BY p.created_at DESC NULLS LAST, p.id DESC LIMIT 1`;
+
+      const latestRes = await db.query(latestSql, latestParams);
+      const latestRow = latestRes.rows?.[0];
+      if (latestRow) {
+        const activeDeptIds = new Set(departments.map((d) => Number(d.id)));
+        const activeRoleIds = new Set(roles.map((r) => Number(r.id)));
+        const parsedType = normalizeEmployeeType(latestRow.employee_type);
+        const parsedDeptId = latestRow.department_id ? Number(latestRow.department_id) : null;
+        const parsedRoleId = latestRow.role_id ? Number(latestRow.role_id) : null;
+
+        latestDefaults = {
+          employee_type: parsedType,
+          department_id: parsedDeptId && activeDeptIds.has(parsedDeptId) ? parsedDeptId : null,
+          role_id: parsedRoleId && activeRoleIds.has(parsedRoleId) ? parsedRoleId : null,
+        };
+      }
+    } catch (latestErr: any) {
+      // Gracefully tolerate legacy schemas without department_id/role_id/employee_type columns
+      if (latestErr?.code !== '42703' && latestErr?.code !== '42P01') {
+        console.warn('[PerformanceOptions] Could not read latest registration defaults:', latestErr?.message);
+      }
+    }
+
     res.json({
       success: true,
       data: {
@@ -622,6 +677,7 @@ router.get('/options', async (_req: Request, res: Response) => {
           value,
           label: EMPLOYEE_TYPE_LABELS[value],
         })),
+        latest_defaults: latestDefaults,
       },
     });
   } catch (err: any) {
@@ -997,10 +1053,42 @@ router.post('/roster', async (req: AuthenticatedRequest, res: Response) => {
         ]
       );
 
-      await client.query('COMMIT');
-
       const inserted = insertRes.rows[0];
       const displayName = `${cleanFirst} ${cleanLast}`.trim();
+
+      // Record relational employee edit history (best-effort with SAVEPOINT)
+      try {
+        await client.query(`SAVEPOINT sp_emp_hist_create`);
+        await client.query(
+          `INSERT INTO employee_edit_history
+           (employee_id, emp_id, action, changed_fields, before_values, after_values, changed_by, ip_address, created_at)
+           VALUES ($1, $2, 'created', $3::jsonb, NULL, $4::jsonb, $5, $6, NOW())`,
+          [
+            inserted.id,
+            inserted.emp_id,
+            JSON.stringify(['first_name', 'last_name', 'hardware_id', 'employee_type', 'department_id', 'role_id']),
+            JSON.stringify({
+              first_name: inserted.first_name,
+              last_name: inserted.last_name,
+              hardware_id: inserted.hardware_id,
+              employee_type: inserted.employee_type,
+              department_id: dept.id,
+              department: dept.name,
+              role_id: role.id,
+              role_name: role.name,
+              is_active: true,
+            }),
+            createdBy,
+            req.ip || '127.0.0.1',
+          ]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_emp_hist_create`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_emp_hist_create`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_emp_hist_create`).catch(() => {});
+      }
+
+      await client.query('COMMIT');
 
       store.logAudit({
         user_id: req.user?.id || null,
@@ -1263,10 +1351,66 @@ router.put('/roster/:id', async (req: AuthenticatedRequest, res: Response) => {
         ]
       );
 
-      await client.query('COMMIT');
-
       const updated = updateRes.rows[0];
       const displayName = `${updated.first_name} ${updated.last_name}`.trim();
+
+      // Diff changed fields and log into employee_edit_history
+      const beforeSnapshot = {
+        first_name: current.first_name,
+        last_name: current.last_name,
+        hardware_id: current.hardware_id,
+        employee_type: current.employee_type,
+        department_id: current.department_id,
+        department: current.department,
+        role_id: current.role_id,
+        designation: current.designation,
+        is_active: Boolean(current.is_active),
+      };
+      const afterSnapshot = {
+        first_name: updated.first_name,
+        last_name: updated.last_name,
+        hardware_id: updated.hardware_id,
+        employee_type: updated.employee_type,
+        department_id: updated.department_id,
+        department: updated.department,
+        role_id: updated.role_id,
+        designation: updated.designation,
+        is_active: Boolean(updated.is_active),
+      };
+      const changedFields = Object.keys(afterSnapshot).filter(
+        (k) => String((beforeSnapshot as any)[k] ?? '') !== String((afterSnapshot as any)[k] ?? '')
+      );
+      const histAction =
+        nextActive !== Boolean(current.is_active)
+          ? nextActive
+            ? 'activated'
+            : 'deactivated'
+          : 'updated';
+
+      try {
+        await client.query(`SAVEPOINT sp_emp_hist_update`);
+        await client.query(
+          `INSERT INTO employee_edit_history
+           (employee_id, emp_id, action, changed_fields, before_values, after_values, changed_by, ip_address, created_at)
+           VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, NOW())`,
+          [
+            current.id,
+            current.emp_id,
+            histAction,
+            JSON.stringify(changedFields),
+            JSON.stringify(beforeSnapshot),
+            JSON.stringify(afterSnapshot),
+            req.user?.email || 'system',
+            req.ip || '127.0.0.1',
+          ]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_emp_hist_update`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_emp_hist_update`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_emp_hist_update`).catch(() => {});
+      }
+
+      await client.query('COMMIT');
 
       store.logAudit({
         user_id: req.user?.id || null,
@@ -1310,6 +1454,418 @@ router.put('/roster/:id', async (req: AuthenticatedRequest, res: Response) => {
   } catch (err: any) {
     console.error('Error updating performance employee:', err);
     sendRouteError(res, err, 'Failed to update employee');
+  }
+});
+
+// GET /api/performance/roster/:id/history - Employee edit history & operation assignment history
+router.get('/roster/:id/history', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const db = await resolvePerfDb();
+    const idParam = req.params.id;
+    const numericId = Number(idParam);
+    const deptScope = resolveUserDepartmentScope(req);
+
+    const empRes = await db.query(
+      `SELECT p.*, COALESCE(d.name, p.department) AS department_name, COALESCE(r.name, p.designation) AS role_name
+       FROM performance_employees p
+       LEFT JOIN departments d ON p.department_id = d.id
+       LEFT JOIN roles r ON p.role_id = r.id
+       WHERE p.id = $1 OR UPPER(TRIM(p.emp_id)) = UPPER(TRIM($2))
+       LIMIT 1`,
+      [Number.isInteger(numericId) ? numericId : -1, String(idParam)]
+    );
+
+    if (!empRes.rows || empRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Performance employee not found.' });
+    }
+    const employee = empRes.rows[0];
+
+    if (
+      deptScope.restricted &&
+      deptScope.departmentName &&
+      String(employee.department_name || employee.department || '').trim().toLowerCase() !==
+        deptScope.departmentName.trim().toLowerCase()
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You are only authorized to view history for employees in your department.',
+      });
+    }
+
+    const editHistoryRes = await db
+      .query(
+        `SELECT id, employee_id, emp_id, action, changed_fields, before_values, after_values, changed_by, ip_address, created_at
+         FROM employee_edit_history
+         WHERE employee_id = $1 OR emp_id = $2
+         ORDER BY created_at DESC, id DESC
+         LIMIT 100`,
+        [employee.id, employee.emp_id]
+      )
+      .catch(() => ({ rows: [] }));
+
+    const assignmentHistoryRes = await db
+      .query(
+        `SELECT a.id, a.employee_id, a.operation_id, mo.operation_code, mo.name AS operation_name,
+                a.product_id, pr.sku AS product_sku, pr.name AS product_name,
+                a.production_order_id, a.shift_id, ms.name AS shift_name,
+                a.workstation_code, a.daily_target_qty, a.status, a.start_at, a.end_at,
+                a.assigned_by, a.notes, a.created_at, a.updated_at
+         FROM employee_operation_assignments a
+         LEFT JOIN manufacturing_operations mo ON mo.id = a.operation_id
+         LEFT JOIN products pr ON pr.id = a.product_id
+         LEFT JOIN manufacturing_shifts ms ON ms.id = a.shift_id
+         WHERE a.employee_id = $1
+         ORDER BY COALESCE(a.start_at, a.created_at) DESC, a.id DESC
+         LIMIT 100`,
+        [employee.id]
+      )
+      .catch(() => ({ rows: [] }));
+
+    res.json({
+      success: true,
+      data: {
+        employee: {
+          id: employee.id,
+          emp_id: employee.emp_id,
+          first_name: employee.first_name,
+          last_name: employee.last_name,
+          display_name: `${employee.first_name || ''} ${employee.last_name || ''}`.trim(),
+          hardware_id: employee.hardware_id,
+          employee_type: employee.employee_type,
+          department: employee.department_name || employee.department || '',
+          role_name: employee.role_name || employee.designation || '',
+          is_active: Boolean(employee.is_active),
+          created_at: employee.created_at,
+          updated_at: employee.updated_at,
+        },
+        edit_history: editHistoryRes.rows || [],
+        assignment_history: assignmentHistoryRes.rows || [],
+      },
+    });
+  } catch (err: any) {
+    sendRouteError(res, err, 'Failed to fetch employee history');
+  }
+});
+
+function parseCsvRows(csvText: string): Array<Record<string, string>> {
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length < 2) return [];
+
+  const splitCsvLine = (line: string): string[] => {
+    const out: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    out.push(current.trim());
+    return out;
+  };
+
+  const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/[\s-]+/g, '_'));
+  const parsed: Array<Record<string, string>> = [];
+  for (let i = 1; i < lines.length; i++) {
+    const values = splitCsvLine(lines[i]);
+    const rowObj: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      rowObj[h] = values[idx] ?? '';
+    });
+    parsed.push(rowObj);
+  }
+  return parsed;
+}
+
+// POST /api/performance/roster/bulk-import - Bulk import & bulk update employees with per-row validation
+router.post('/roster/bulk-import', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const mode: 'create_only' | 'upsert' = body.mode === 'upsert' ? 'upsert' : 'create_only';
+    const rawRows: any[] = Array.isArray(body.rows)
+      ? body.rows
+      : typeof body.csv_text === 'string'
+      ? parseCsvRows(body.csv_text)
+      : [];
+
+    if (!rawRows || rawRows.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Provide at least one employee row via "rows" array or "csv_text" CSV payload.',
+      });
+    }
+    if (rawRows.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message: 'Maximum 500 rows allowed per bulk import batch.',
+      });
+    }
+
+    const db = await resolvePerfDb();
+    const deptScope = resolveUserDepartmentScope(req);
+    const [activeDepts, activeRoles] = await Promise.all([
+      fetchActiveDepartments(db),
+      fetchActiveRoles(db),
+    ]);
+
+    const deptByKey = new Map<string, { id: number; code: string; name: string }>();
+    for (const d of activeDepts) {
+      deptByKey.set(String(d.id), d);
+      if (d.code) deptByKey.set(d.code.trim().toLowerCase(), d);
+      if (d.name) deptByKey.set(d.name.trim().toLowerCase(), d);
+    }
+
+    const roleByKey = new Map<string, { id: number; code: string; name: string }>();
+    for (const r of activeRoles) {
+      roleByKey.set(String(r.id), r);
+      if (r.code) roleByKey.set(r.code.trim().toLowerCase(), r);
+      if (r.name) roleByKey.set(r.name.trim().toLowerCase(), r);
+    }
+
+    const client = await db.connect();
+    const createdRecords: any[] = [];
+    const updatedRecords: any[] = [];
+    const rowErrors: Array<{ row: number; field: string; message: string }> = [];
+    const seenBatchHardwareIds = new Set<string>();
+    const seenBatchEmpIds = new Set<string>();
+    const actorEmail = req.user?.email || 'system';
+
+    try {
+      await client.query('BEGIN');
+
+      for (let idx = 0; idx < rawRows.length; idx++) {
+        const rowNum = idx + 1;
+        const r = rawRows[idx] || {};
+        const firstName = String(r.first_name ?? r.firstname ?? '').trim();
+        const lastName = String(r.last_name ?? r.lastname ?? '').trim();
+        const rawHw = r.hardware_id ?? r.hardwareid ?? r.device_id ?? '';
+        const rawType = r.employee_type ?? r.type ?? 'full_time';
+        const rawDept = String(r.department_id ?? r.department_code ?? r.department ?? '').trim();
+        const rawRole = String(r.role_id ?? r.role_code ?? r.role ?? r.designation ?? '').trim();
+        const rawEmpId = String(r.emp_id ?? r.employee_id ?? '').trim().toUpperCase();
+        const rawActive = r.is_active !== undefined && r.is_active !== '' ? String(r.is_active).toLowerCase() !== 'false' && String(r.is_active) !== '0' : true;
+
+        const errsForRow: Array<{ field: string; message: string }> = [];
+        if (!firstName) errsForRow.push({ field: 'first_name', message: 'First name is required.' });
+        if (!lastName) errsForRow.push({ field: 'last_name', message: 'Last name is required.' });
+
+        const hwCheck = validateHardwareId(rawHw);
+        if (!hwCheck.valid) {
+          errsForRow.push({ field: 'hardware_id', message: hwCheck.error || 'Valid Hardware ID is required.' });
+        } else if (seenBatchHardwareIds.has(hwCheck.value)) {
+          errsForRow.push({ field: 'hardware_id', message: `Duplicate Hardware ID "${hwCheck.value}" inside import batch.` });
+        }
+
+        if (rawEmpId && seenBatchEmpIds.has(rawEmpId)) {
+          errsForRow.push({ field: 'emp_id', message: `Duplicate Employee ID "${rawEmpId}" inside import batch.` });
+        }
+
+        const empType = normalizeEmployeeType(rawType);
+        if (!empType) {
+          errsForRow.push({ field: 'employee_type', message: 'Employee Type must be full_time, training, or third_party.' });
+        }
+
+        const matchedDept = deptByKey.get(rawDept.toLowerCase()) || deptByKey.get(rawDept);
+        if (!matchedDept) {
+          errsForRow.push({ field: 'department', message: `Active department "${rawDept || '(empty)'}" not found.` });
+        } else if (
+          deptScope.restricted &&
+          deptScope.departmentName &&
+          matchedDept.name.trim().toLowerCase() !== deptScope.departmentName.trim().toLowerCase()
+        ) {
+          errsForRow.push({ field: 'department', message: `Department "${matchedDept.name}" is outside your authorized scope.` });
+        }
+
+        const matchedRole = roleByKey.get(rawRole.toLowerCase()) || roleByKey.get(rawRole);
+        if (!matchedRole) {
+          errsForRow.push({ field: 'role', message: `Active role "${rawRole || '(empty)'}" not found.` });
+        }
+
+        if (errsForRow.length > 0) {
+          errsForRow.forEach((e) => rowErrors.push({ row: rowNum, ...e }));
+          continue;
+        }
+
+        const spName = `sp_bulk_row_${rowNum}`;
+        await client.query(`SAVEPOINT ${spName}`);
+        try {
+          const dept = await resolveAndSyncActiveDepartment(client, matchedDept!.id);
+          const role = await resolveAndSyncActiveRole(client, matchedRole!.id);
+          if (!dept || !role) {
+            await client.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+            await client.query(`RELEASE SAVEPOINT ${spName}`);
+            rowErrors.push({ row: rowNum, field: !dept ? 'department' : 'role', message: 'Department or Role is inactive in database.' });
+            continue;
+          }
+
+          let existingEmp: any = null;
+          if (rawEmpId) {
+            const empLookup = await client.query(
+              `SELECT * FROM performance_employees WHERE UPPER(TRIM(emp_id)) = UPPER($1) LIMIT 1`,
+              [rawEmpId]
+            );
+            existingEmp = empLookup.rows?.[0] || null;
+          }
+
+          if (existingEmp && mode === 'create_only') {
+            await client.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+            await client.query(`RELEASE SAVEPOINT ${spName}`);
+            rowErrors.push({
+              row: rowNum,
+              field: 'emp_id',
+              message: `Employee ID "${rawEmpId}" already exists (switch to Upsert mode to update existing employees).`,
+            });
+            continue;
+          }
+
+          // Check hardware ID conflict against other active employees
+          const hwConflict = await client.query(
+            `SELECT id, emp_id FROM performance_employees
+             WHERE UPPER(TRIM(hardware_id)) = UPPER($1) AND is_active = TRUE AND id <> $2
+             LIMIT 1`,
+            [hwCheck.value, existingEmp ? existingEmp.id : -1]
+          );
+          if (hwConflict.rows && hwConflict.rows.length > 0) {
+            await client.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+            await client.query(`RELEASE SAVEPOINT ${spName}`);
+            rowErrors.push({
+              row: rowNum,
+              field: 'hardware_id',
+              message: `Hardware ID "${hwCheck.value}" is already assigned to active employee ${hwConflict.rows[0].emp_id}.`,
+            });
+            continue;
+          }
+
+          if (existingEmp && mode === 'upsert') {
+            const upd = await client.query(
+              `UPDATE performance_employees
+               SET first_name = $1, last_name = $2, hardware_id = $3, employee_type = $4,
+                   department_id = $5, department = $6, role_id = $7, designation = $8,
+                   is_active = $9, updated_at = NOW()
+               WHERE id = $10
+               RETURNING *`,
+              [firstName, lastName, hwCheck.value, empType, dept.id, dept.name, role.id, role.name, rawActive, existingEmp.id]
+            );
+            const rowSaved = upd.rows[0];
+            await client.query(`SAVEPOINT sp_hist_${rowNum}`);
+            await client
+              .query(
+                `INSERT INTO employee_edit_history
+                 (employee_id, emp_id, action, changed_fields, before_values, after_values, changed_by, ip_address, created_at)
+                 VALUES ($1, $2, 'bulk_updated', $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, NOW())`,
+                [
+                  rowSaved.id,
+                  rowSaved.emp_id,
+                  JSON.stringify(['first_name', 'last_name', 'hardware_id', 'employee_type', 'department_id', 'role_id', 'is_active']),
+                  JSON.stringify({ first_name: existingEmp.first_name, last_name: existingEmp.last_name, hardware_id: existingEmp.hardware_id, department: existingEmp.department, designation: existingEmp.designation }),
+                  JSON.stringify({ first_name: firstName, last_name: lastName, hardware_id: hwCheck.value, department: dept.name, designation: role.name }),
+                  actorEmail,
+                  req.ip || '127.0.0.1',
+                ]
+              )
+              .then(() => client.query(`RELEASE SAVEPOINT sp_hist_${rowNum}`))
+              .catch(async () => {
+                await client.query(`ROLLBACK TO SAVEPOINT sp_hist_${rowNum}`).catch(() => {});
+                await client.query(`RELEASE SAVEPOINT sp_hist_${rowNum}`).catch(() => {});
+              });
+            await client.query(`RELEASE SAVEPOINT ${spName}`);
+            seenBatchHardwareIds.add(hwCheck.value);
+            seenBatchEmpIds.add(rowSaved.emp_id);
+            updatedRecords.push(rowSaved);
+          } else {
+            const generated = await generateNextPerformanceEmployeeId(client);
+            const ins = await client.query(
+              `INSERT INTO performance_employees
+               (emp_id, first_name, last_name, hardware_id, employee_type, department_id, department, role_id, designation, password_hash, login_enabled, is_active, created_at, updated_at, created_by)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, FALSE, $10, NOW(), NOW(), $11)
+               RETURNING *`,
+              [generated.next_emp_id, firstName, lastName, hwCheck.value, empType, dept.id, dept.name, role.id, role.name, rawActive, actorEmail]
+            );
+            const rowSaved = ins.rows[0];
+            await client.query(`SAVEPOINT sp_hist_${rowNum}`);
+            await client
+              .query(
+                `INSERT INTO employee_edit_history
+                 (employee_id, emp_id, action, changed_fields, before_values, after_values, changed_by, ip_address, created_at)
+                 VALUES ($1, $2, 'bulk_created', $3::jsonb, NULL, $4::jsonb, $5, $6, NOW())`,
+                [
+                  rowSaved.id,
+                  rowSaved.emp_id,
+                  JSON.stringify(['first_name', 'last_name', 'hardware_id', 'employee_type', 'department_id', 'role_id']),
+                  JSON.stringify({ first_name: firstName, last_name: lastName, hardware_id: hwCheck.value, department: dept.name, designation: role.name }),
+                  actorEmail,
+                  req.ip || '127.0.0.1',
+                ]
+              )
+              .then(() => client.query(`RELEASE SAVEPOINT sp_hist_${rowNum}`))
+              .catch(async () => {
+                await client.query(`ROLLBACK TO SAVEPOINT sp_hist_${rowNum}`).catch(() => {});
+                await client.query(`RELEASE SAVEPOINT sp_hist_${rowNum}`).catch(() => {});
+              });
+            await client.query(`RELEASE SAVEPOINT ${spName}`);
+            seenBatchHardwareIds.add(hwCheck.value);
+            seenBatchEmpIds.add(rowSaved.emp_id);
+            createdRecords.push(rowSaved);
+          }
+        } catch (rowErr: any) {
+          await client.query(`ROLLBACK TO SAVEPOINT ${spName}`).catch(() => {});
+          await client.query(`RELEASE SAVEPOINT ${spName}`).catch(() => {});
+          rowErrors.push({
+            row: rowNum,
+            field: rowErr?.code === '23505' ? 'hardware_id' : 'row',
+            message: rowErr?.message || 'Database error saving employee row.',
+          });
+        }
+      }
+
+      await client.query('COMMIT');
+
+      store.logAudit({
+        user_id: req.user?.id || null,
+        user_email: actorEmail,
+        action: 'PERFORMANCE_EMPLOYEES_BULK_IMPORT',
+        module: 'Performance',
+        details: `Bulk import (${mode}): ${createdRecords.length} created, ${updatedRecords.length} updated, ${rowErrors.length} row errors out of ${rawRows.length} rows.`,
+        ip_address: req.ip || '127.0.0.1',
+      });
+
+      return res.status(createdRecords.length + updatedRecords.length > 0 ? 200 : 400).json({
+        success: createdRecords.length + updatedRecords.length > 0,
+        message: `Processed ${rawRows.length} row(s): ${createdRecords.length} created, ${updatedRecords.length} updated, ${rowErrors.length} error(s).`,
+        data: {
+          total_rows: rawRows.length,
+          created: createdRecords.length,
+          updated: updatedRecords.length,
+          failed: rowErrors.length,
+          created_employees: createdRecords,
+          updated_employees: updatedRecords,
+          errors: rowErrors,
+        },
+      });
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
+  } catch (err: any) {
+    sendRouteError(res, err, 'Failed to process bulk employee import');
   }
 });
 

@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from '../frontend/context/AuthContext';
+import { ThemeProvider } from '../frontend/context/ThemeContext';
 import { apiConfig } from '../frontend/config/apiConfig';
 import { Sidebar } from '../frontend/components/Sidebar';
 import { Header } from '../frontend/components/Header';
@@ -21,7 +22,6 @@ import { RolesManagementPage } from '../frontend/pages/RolesManagementPage';
 import { PermissionsCatalogPage } from '../frontend/pages/PermissionsCatalogPage';
 import { DepartmentsManagementPage } from '../frontend/pages/DepartmentsManagementPage';
 import { SystemStatusPage } from '../frontend/pages/SystemStatusPage';
-import { PlannedModulePage } from '../frontend/pages/PlannedModulePage';
 import { SuppliersPage } from '../frontend/pages/SuppliersPage';
 import { InventoryPage } from '../frontend/pages/InventoryPage';
 import { SupplierPortalPage } from '../frontend/pages/SupplierPortalPage';
@@ -37,15 +37,69 @@ import { ProductManagementPage } from '../frontend/pages/ProductManagementPage';
 import { ProductionManagementPage } from '../frontend/pages/ProductionManagementPage';
 import { ProductReadinessPage } from '../frontend/pages/ProductReadinessPage';
 import { ReportsAnalyticsPage } from '../frontend/pages/ReportsAnalyticsPage';
-import { OperationPerformanceEnginePage } from '../frontend/pages/OperationPerformanceEnginePage';
+import {
+  OperationPerformanceEnginePage,
+  OperationsEngineTab,
+} from '../frontend/pages/OperationPerformanceEnginePage';
+import { isRouteAuthorizedForPermissions } from '../shared/rbacNavigation';
+import { ShieldAlert, ArrowLeft } from 'lucide-react';
+
+const AccessDeniedView: React.FC<{ route: string; onBack: () => void }> = ({ route, onBack }) => (
+  <div className="max-w-xl mx-auto px-6 py-16">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+      <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
+        <ShieldAlert className="w-6 h-6" />
+      </div>
+      <div>
+        <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">Access Restricted</h1>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+          Your account role does not include permission to access{' '}
+          <span className="font-mono text-slate-700 dark:text-slate-300">{route}</span>. Contact your administrator if you require access.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold transition-colors"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        Return to Dashboard
+      </button>
+    </div>
+  </div>
+);
+
+/**
+ * Normalize legacy or alias paths cleanly so direct URL access, refresh, and Back/Forward
+ * always resolve to canonical existing routes.
+ */
+function normalizeRoute(raw: string): string {
+  const clean = (raw.startsWith('/') ? raw : `/${raw}`).split('?')[0].replace(/\/+$/, '') || '/dashboard';
+  if (clean === '/settings' || clean === '/settings/overview' || clean === '/admin/settings') {
+    return '/settings/general';
+  }
+  if (clean === '/performance/registration') {
+    return '/workforce/performance/registration';
+  }
+  if (clean === '/operations-performance') {
+    return '/workforce/operations-engine';
+  }
+  return clean;
+}
 
 const AppContent: React.FC = () => {
-  const { isAuthenticated, isLoading, logout, branding } = useAuth();
+  const { isAuthenticated, isLoading, logout, branding, hasPermission } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>('/dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [resetToken, setResetToken] = useState<string>('');
   const [supplierToken, setSupplierToken] = useState<string>('');
+
+  const hasAnyPermission = (codes: string[]) => codes.some((code) => hasPermission(code));
+
+  const isRouteAuthorized = (route: string): boolean => {
+    return isRouteAuthorizedForPermissions(route, hasAnyPermission);
+  };
 
   // Handle URL parameters or initial route
   useEffect(() => {
@@ -71,9 +125,9 @@ const AppContent: React.FC = () => {
     } else if (pathname === '/login' || routeParam === 'login' || routeParam === '/login') {
       setCurrentRoute('/login');
     } else if (routeParam) {
-      setCurrentRoute(routeParam.startsWith('/') ? routeParam : `/${routeParam}`);
+      setCurrentRoute(normalizeRoute(routeParam));
     } else if (pathname && pathname !== '/' && pathname !== '/index.html') {
-      setCurrentRoute(pathname);
+      setCurrentRoute(normalizeRoute(pathname));
     }
   }, []);
 
@@ -83,29 +137,47 @@ const AppContent: React.FC = () => {
       const pathname = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
       const routeParam = params.get('route') || params.get('view');
-      const target = routeParam || (pathname !== '/' && pathname !== '/index.html' ? pathname : '/dashboard');
-      setCurrentRoute(target);
+      const rawTarget = routeParam || (pathname !== '/' && pathname !== '/index.html' ? pathname : '/dashboard');
+      setCurrentRoute(normalizeRoute(rawTarget));
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Sync route with URL query param and pushState without hard reload
+  // Sync route with URL cleanly (preserving query params separately without mangling pathname)
   const navigate = (route: string) => {
     if (route === 'logout') {
       logout();
       return;
     }
-    let target = route.startsWith('/') ? route : `/${route}`;
-    if (target === '/settings' || target === '/settings/overview') {
-      target = '/settings/general';
+    const [rawPath, rawSearch] = route.split('?');
+    let target = normalizeRoute(rawPath);
+
+    // Support legacy ?tab= query routing cleanly if invoked anywhere
+    if (target === '/workforce/operations-engine' && rawSearch) {
+      const q = new URLSearchParams(rawSearch);
+      const tab = q.get('tab');
+      if (tab === 'assignments') target = '/workforce/operations-engine/assignments';
+      else if (tab === 'quality') target = '/workforce/operations-engine/quality';
+      else if (tab === 'readiness') target = '/workforce/operations-engine/readiness';
+      else if (tab === 'forecasting') target = '/workforce/operations-engine/forecasting';
+      else if (tab === 'rewards') target = '/workforce/operations-engine/rewards';
+      else if (tab === 'operations') target = '/workforce/operations-engine/operations';
     }
+
     setCurrentRoute(target);
     try {
       const url = new URL(window.location.href);
       url.pathname = target;
+      url.search = '';
       url.searchParams.set('route', target);
+      if (rawSearch) {
+        const extra = new URLSearchParams(rawSearch);
+        extra.forEach((v, k) => {
+          if (k !== 'route' && k !== 'tab') url.searchParams.set(k, v);
+        });
+      }
       window.history.pushState({}, '', url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : ''));
     } catch {
       try {
@@ -120,7 +192,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!isLoading) {
       const publicRoutes = ['/login', '/forgot-password', '/reset-password', '/status', '/supplier-portal'];
-      const isPublic = publicRoutes.some(p => currentRoute.startsWith(p));
+      const isPublic = publicRoutes.some((p) => currentRoute.startsWith(p));
       if (!isAuthenticated && !isPublic) {
         setCurrentRoute('/login');
       } else if (isAuthenticated && (currentRoute === '/login' || currentRoute === '/' || currentRoute === '')) {
@@ -131,10 +203,10 @@ const AppContent: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="flex flex-col items-center gap-3">
           <div className="w-8 h-8 border-3 border-sky-600 border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs font-semibold text-slate-500 tracking-wider uppercase">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wider uppercase">
             Loading Nexora Platform...
           </span>
         </div>
@@ -161,6 +233,11 @@ const AppContent: React.FC = () => {
       return <LoginPage onNavigate={navigate} />;
     }
 
+    // Frontend RBAC direct-URL guard (backed by server-side 403 enforcement on every API)
+    if (!isRouteAuthorized(currentRoute)) {
+      return <AccessDeniedView route={currentRoute} onBack={() => navigate('/dashboard')} />;
+    }
+
     // Authenticated Views
     if (currentRoute === '/dashboard') {
       return <DashboardPage onNavigate={navigate} />;
@@ -181,7 +258,10 @@ const AppContent: React.FC = () => {
       return <UsersDirectoryPage onNavigate={navigate} />;
     }
     if (currentRoute === '/roles' || currentRoute === '/administration/roles' || currentRoute === '/admin/roles') {
-      return <RolesManagementPage onNavigate={navigate} />;
+      return <RolesManagementPage onNavigate={navigate} focusSection="roles" />;
+    }
+    if (currentRoute === '/access-management' || currentRoute === '/administration/access') {
+      return <RolesManagementPage onNavigate={navigate} focusSection="access-matrix" />;
     }
     if (currentRoute === '/permissions' || currentRoute === '/administration/permissions' || currentRoute === '/admin/permissions') {
       return <PermissionsCatalogPage onNavigate={navigate} />;
@@ -199,33 +279,36 @@ const AppContent: React.FC = () => {
     // Workforce & Performance Monitoring (Module 5)
     if (
       currentRoute === '/workforce/performance/registration' ||
-      currentRoute.startsWith('/workforce/performance/registration') ||
+      currentRoute.startsWith('/workforce/performance/registration/') ||
       currentRoute === '/workforce/performance/roster' ||
       currentRoute === '/workforce/performance/employees'
     ) {
       return <EmployeeRegistrationPage onNavigate={navigate} />;
     }
-    if (currentRoute === '/workforce/performance/reports' || currentRoute.startsWith('/workforce/performance/reports') || currentRoute === '/workforce/reports') {
+    if (currentRoute === '/workforce/performance/reports' || currentRoute.startsWith('/workforce/performance/reports/') || currentRoute === '/workforce/reports') {
       return <PerformanceReportsPage onNavigate={navigate} />;
     }
     if (
       currentRoute === '/workforce/performance/live/fullscreen' ||
-      currentRoute.startsWith('/workforce/performance/live/fullscreen') ||
+      currentRoute.startsWith('/workforce/performance/live/fullscreen/') ||
       currentRoute === '/workforce/performance/fullscreen' ||
       currentRoute === '/workforce/fullscreen'
     ) {
       return <WorkforceRosterFullScreenPage onNavigate={navigate} />;
     }
     if (currentRoute.startsWith('/workforce/operations-engine')) {
-      let tab: 'performance' | 'readiness' | 'forecasting' | 'rewards' = 'performance';
-      if (currentRoute.startsWith('/workforce/operations-engine/readiness')) tab = 'readiness';
+      let tab: OperationsEngineTab = 'performance';
+      if (currentRoute.startsWith('/workforce/operations-engine/operations')) tab = 'operations';
+      else if (currentRoute.startsWith('/workforce/operations-engine/assignments')) tab = 'assignments';
+      else if (currentRoute.startsWith('/workforce/operations-engine/quality')) tab = 'quality';
+      else if (currentRoute.startsWith('/workforce/operations-engine/readiness')) tab = 'readiness';
       else if (currentRoute.startsWith('/workforce/operations-engine/forecasting')) tab = 'forecasting';
       else if (currentRoute.startsWith('/workforce/operations-engine/rewards')) tab = 'rewards';
       return <OperationPerformanceEnginePage initialTab={tab} onNavigate={navigate} />;
     }
     if (
       currentRoute === '/workforce/performance/live' ||
-      currentRoute.startsWith('/workforce/performance/live') ||
+      currentRoute.startsWith('/workforce/performance/live/') ||
       currentRoute === '/workforce/live' ||
       currentRoute === '/workforce/performance' ||
       currentRoute === '/workforce'
@@ -241,9 +324,9 @@ const AppContent: React.FC = () => {
     // Module 7: Supplier & Procurement Management (Fully Implemented)
     if (currentRoute.startsWith('/suppliers')) {
       let tab: 'directory' | 'purchase-requests' | 'approvals' | 'conversations' = 'directory';
-      if (currentRoute === '/suppliers/purchase-requests' || currentRoute.startsWith('/suppliers/purchase-requests')) tab = 'purchase-requests';
-      else if (currentRoute === '/suppliers/approvals' || currentRoute.startsWith('/suppliers/approvals')) tab = 'approvals';
-      else if (currentRoute === '/suppliers/conversations' || currentRoute.startsWith('/suppliers/conversations')) tab = 'conversations';
+      if (currentRoute === '/suppliers/purchase-requests' || currentRoute.startsWith('/suppliers/purchase-requests/')) tab = 'purchase-requests';
+      else if (currentRoute === '/suppliers/approvals' || currentRoute.startsWith('/suppliers/approvals/')) tab = 'approvals';
+      else if (currentRoute === '/suppliers/conversations' || currentRoute.startsWith('/suppliers/conversations/')) tab = 'conversations';
       return <SuppliersPage initialTab={tab} onNavigate={navigate} />;
     }
 
@@ -270,10 +353,10 @@ const AppContent: React.FC = () => {
     // Module 8: Warehouse Management (Fully Implemented)
     if (currentRoute.startsWith('/warehouses')) {
       let tab: 'dashboard' | 'directory' | 'stock' | 'transfers' | 'stock-verification' = 'dashboard';
-      if (currentRoute === '/warehouses/directory' || currentRoute.startsWith('/warehouses/directory')) tab = 'directory';
-      else if (currentRoute === '/warehouses/stock' || currentRoute.startsWith('/warehouses/stock')) tab = 'stock';
-      else if (currentRoute === '/warehouses/transfers' || currentRoute.startsWith('/warehouses/transfers')) tab = 'transfers';
-      else if (currentRoute === '/warehouses/stock-verification' || currentRoute.startsWith('/warehouses/stock-verification')) tab = 'stock-verification';
+      if (currentRoute === '/warehouses/directory' || currentRoute.startsWith('/warehouses/directory/')) tab = 'directory';
+      else if (currentRoute === '/warehouses/stock' || currentRoute.startsWith('/warehouses/stock/')) tab = 'stock';
+      else if (currentRoute === '/warehouses/transfers' || currentRoute.startsWith('/warehouses/transfers/')) tab = 'transfers';
+      else if (currentRoute === '/warehouses/stock-verification' || currentRoute.startsWith('/warehouses/stock-verification/')) tab = 'stock-verification';
       return <WarehouseManagementPage initialTab={tab} onNavigate={navigate} />;
     }
 
@@ -287,7 +370,7 @@ const AppContent: React.FC = () => {
 
   const isFullScreenRoute =
     currentRoute === '/workforce/performance/live/fullscreen' ||
-    currentRoute.startsWith('/workforce/performance/live/fullscreen') ||
+    currentRoute.startsWith('/workforce/performance/live/fullscreen/') ||
     currentRoute === '/workforce/performance/fullscreen' ||
     currentRoute === '/workforce/fullscreen';
 
@@ -300,7 +383,7 @@ const AppContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900 font-sans antialiased relative">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased relative">
       {/* WCAG 2.2 AA: Skip to main content link */}
       <a
         href="#main-content"
@@ -318,7 +401,7 @@ const AppContent: React.FC = () => {
           currentRoute={currentRoute}
           onNavigate={navigate}
           isCollapsed={isSidebarCollapsed}
-          onToggleCollapse={() => setIsSidebarCollapsed(prev => !prev)}
+          onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
         />
@@ -338,7 +421,7 @@ const AppContent: React.FC = () => {
           currentRoute={currentRoute}
           onNavigate={navigate}
           onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          onToggleSidebarCollapse={() => setIsSidebarCollapsed(prev => !prev)}
+          onToggleSidebarCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
           isSidebarCollapsed={isSidebarCollapsed}
           isMobileSidebarOpen={isMobileSidebarOpen}
         />
@@ -347,19 +430,23 @@ const AppContent: React.FC = () => {
           {renderView()}
         </main>
 
-        <footer className="border-t border-slate-200/80 bg-white py-4 px-6 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 py-4 px-6 text-xs text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-slate-900">{branding.appName || apiConfig.appName}</span>
+            <span className="font-bold text-slate-900 dark:text-slate-100">
+              {branding.appName || apiConfig.appName}
+            </span>
             {branding.companyName && (
               <>
                 <span>•</span>
-                <span className="font-semibold text-slate-700">{branding.companyName}</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">{branding.companyName}</span>
               </>
             )}
             <span>•</span>
-            <span>Performance & Workforce Monitoring</span>
+            <span>Performance &amp; Workforce Intelligence</span>
           </div>
-          <div>Granular RBAC Enforced • PostgreSQL Live Persistence</div>
+          <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+            Granular RBAC • PostgreSQL Single Source of Truth
+          </div>
         </footer>
       </div>
 
@@ -370,8 +457,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

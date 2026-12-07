@@ -41,6 +41,11 @@ import { createErpRouter } from './server/erpRoutes';
 import { createOperationsPerformanceRouter } from './server/operationsPerformanceRoutes';
 import { createDashboardRouter } from './server/dashboardRoutes';
 import {
+  buildPrioritizedNavigationTree,
+  buildFlattenedMenuCatalog,
+  resolveDashboardPersona,
+} from './shared/rbacNavigation';
+import {
   httpsEnforcementMiddleware,
   requestLoggingMiddleware,
   securityHeadersMiddleware,
@@ -1678,69 +1683,19 @@ app.post('/api/auth/change-password', authenticateToken, async (req: Authenticat
   });
 });
 
-// --- Database-Driven Navigation Menu API ---
+// --- Database-Driven Priority Navigation Menu API ---
 app.get('/api/navigation/menu', authenticateToken, (req: AuthenticatedRequest, res) => {
   const user = store.findUserById(req.user!.id);
-  const isSuper = req.user!.role === 'super_admin' || (user && user.roles && user.roles.includes('super_admin'));
+  const isSuper =
+    req.user!.role === 'super_admin' || Boolean(user && user.roles && user.roles.includes('super_admin'));
   const allMenus = store.getNavigationMenus();
-  const perms = isSuper ? ['*'] : (user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(req.user!.role));
+  const perms = isSuper
+    ? ['*']
+    : user
+    ? store.getUserEffectivePermissions(user)
+    : store.getRolePermissions(req.user!.role);
 
-  const checkPerm = (permCode?: string) => {
-    if (isSuper) return true;
-    if (!permCode) return true;
-    return (
-      perms.includes('*') ||
-      perms.includes(permCode) ||
-      (permCode.startsWith('settings.') && permCode.endsWith('.view') && (perms.includes('settings.view') || perms.includes('menu.settings'))) ||
-      (permCode.endsWith('.edit') && perms.includes(permCode.replace('.edit', '.update'))) ||
-      (permCode.endsWith('.update') && perms.includes(permCode.replace('.update', '.edit')))
-    );
-  };
-
-  const buildSubmenu = (parentId: number): any[] => {
-    const children = allMenus.filter(m => m.parent_id === parentId);
-    const authChildren = isSuper ? children : children.filter(c => checkPerm(c.required_permission));
-    return authChildren.map(c => {
-      const grandChildren = buildSubmenu(c.id);
-      return {
-        id: c.id,
-        label: c.label,
-        icon: c.icon,
-        route: c.route,
-        is_implemented: c.is_implemented,
-        module_tag: c.module_tag,
-        children: grandChildren.length > 0 ? grandChildren : undefined,
-      };
-    });
-  };
-
-  const parents = allMenus.filter(m => m.parent_id === null);
-  const tree = [];
-
-  for (const parent of parents) {
-    const children = buildSubmenu(parent.id);
-    const hasChildren = children.length > 0;
-
-    if (hasChildren) {
-      if (!isSuper && children.length === 0) {
-        continue;
-      }
-    } else {
-      if (!checkPerm(parent.required_permission)) {
-        continue;
-      }
-    }
-
-    tree.push({
-      id: parent.id,
-      label: parent.label,
-      icon: parent.icon,
-      route: parent.route,
-      is_implemented: parent.is_implemented,
-      module_tag: parent.module_tag,
-      children,
-    });
-  }
+  const tree = buildPrioritizedNavigationTree(allMenus, perms, isSuper);
 
   res.json({
     success: true,
@@ -3273,71 +3228,171 @@ app.get('/api/permissions', authenticateToken, requirePermission('permissions.vi
 
 // 9. Menu Items Catalog for Permission Matrix (Section 8)
 app.get('/api/navigation/menu-items', authenticateToken, requirePermission('roles.view'), (req: AuthenticatedRequest, res) => {
-  const allMenus = store.getNavigationMenus();
+  const prioritized = buildFlattenedMenuCatalog();
+  const stored = store.getNavigationMenus();
+  const byId = new Map(stored.map(m => [m.id, m]));
+  const merged = prioritized.map(p => ({
+    ...p,
+    is_active: byId.get(p.id)?.is_active ?? p.is_active,
+    required_permission: byId.get(p.id)?.required_permission ?? p.required_permission,
+  }));
   res.json({
     success: true,
     message: 'Menu items retrieved for matrix mapping.',
-    data: allMenus,
+    data: merged,
   });
 });
 
-// --- Role-Specific Dashboard Data API ---
-app.get('/api/dashboard/widgets', authenticateToken, async (req: AuthenticatedRequest, res) => {
-  const role = req.user!.role;
-  const users = store.getAllUsers();
-  const recentAudit = store.getAuditTrail().slice(0, 5);
-  const activeSessionCount = store.getUserSessions(req.user!.id).filter(s => !s.is_revoked).length;
-  const pgHealth = await checkPostgresHealth();
+// --- Role-Specific Platform & Governance Dashboard Data API ---
+app.get('/api/dashboard/widgets', authenticateToken, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const user = store.findUserById(req.user!.id);
+    const roles = user?.roles?.length ? user.roles : [req.user!.role];
+    const isSuper = req.user!.role === 'super_admin' || roles.includes('super_admin');
+    const perms = isSuper
+      ? ['*']
+      : user
+      ? store.getUserEffectivePermissions(user)
+      : store.getRolePermissions(req.user!.role);
+    const hasPerm = (code: string) => isSuper || perms.includes('*') || perms.includes(code);
 
-  const summaryCards = [
-    {
-      id: 'active_sessions',
-      title: 'Active Sessions',
-      value: activeSessionCount,
-      status: 'normal',
-      description: 'Your authenticated session tokens',
-      permission: 'menu.dashboard',
-    },
-    {
-      id: 'registered_accounts',
-      title: 'Total Accounts',
-      value: users.length,
-      status: 'normal',
-      description: 'Persistent user accounts in database',
-      permission: 'action.users_view',
-    },
-    {
-      id: 'system_roles',
-      title: 'Configured Roles',
-      value: store.getRoles().filter(r => r.is_active).length,
-      status: 'success',
-      description: 'Active RBAC role definitions in database',
-      permission: 'menu.dashboard',
-    },
-  ];
+    const users = store.getAllUsers();
+    const activeUsersCount = users.filter(u => u.is_active).length;
+    const departments = store.getDepartments();
+    const activeDepartmentsCount = departments.length;
+    const activeRoles = store.getRoles().filter(r => r.is_active);
+    const activeSessionsAll = store.getAllSessions({ status: 'active' });
+    const securityMetrics = securityStore.getOverviewMetrics();
+    const totalActiveSessions = Math.max(activeSessionsAll.length, securityMetrics.active_sessions_count || 0);
+    const ownActiveSessionCount = store.getUserSessions(req.user!.id).filter(s => !s.is_revoked).length;
+    const pgHealth = await checkPostgresHealth();
+    const personaMeta = resolveDashboardPersona(req.user!.role, roles);
 
-  const filteredCards = role === 'super_admin' ? summaryCards : summaryCards.filter(c => c.permission === 'menu.dashboard');
+    const allAudit = store.getAuditTrail();
+    const visibleAudit = hasPerm('settings.audit.view') || hasPerm('security.view') || hasPerm('settings.view')
+      ? allAudit.slice(0, 8)
+      : allAudit.filter(a => a.user_email.toLowerCase() === req.user!.email.toLowerCase()).slice(0, 5);
 
-  res.json({
-    success: true,
-    message: 'Dashboard data retrieved',
-    data: {
-      summaryCards: filteredCards,
-      recentActivity: recentAudit.map(a => ({
-        id: a.id,
-        action: a.action,
-        module: a.module,
-        details: a.details,
-        user_email: a.user_email,
-        timestamp: a.timestamp,
-      })),
-      systemReadiness: {
-        database: pgHealth.connected ? 'connected' : 'unavailable',
-        rbac: 'enforced',
-        navigation: 'database_driven',
+    const summaryCards: Array<{
+      id: string;
+      title: string;
+      value: string | number;
+      status: string;
+      description: string;
+      route: string;
+      permission: string;
+    }> = [];
+
+    if (hasPerm('users.view') || hasPerm('action.users_view')) {
+      summaryCards.push({
+        id: 'registered_accounts',
+        title: 'Total Users',
+        value: users.length,
+        status: 'normal',
+        description: `${activeUsersCount} active user account${activeUsersCount === 1 ? '' : 's'}`,
+        route: '/users',
+        permission: 'users.view',
+      });
+    }
+
+    if (hasPerm('departments.view')) {
+      summaryCards.push({
+        id: 'departments_count',
+        title: 'Departments',
+        value: activeDepartmentsCount,
+        status: 'normal',
+        description: `${departments.length} total configured department${departments.length === 1 ? '' : 's'}`,
+        route: '/administration/departments',
+        permission: 'departments.view',
+      });
+    }
+
+    if (hasPerm('roles.view')) {
+      summaryCards.push({
+        id: 'system_roles',
+        title: 'Configured Roles',
+        value: activeRoles.length,
+        status: 'success',
+        description: 'Active RBAC roles in access matrix',
+        route: '/roles',
+        permission: 'roles.view',
+      });
+    }
+
+    if (hasPerm('settings.sessions.view') || hasPerm('security.view')) {
+      summaryCards.push({
+        id: 'active_sessions',
+        title: 'Active Sessions',
+        value: totalActiveSessions,
+        status: 'normal',
+        description: `${ownActiveSessionCount} on your current account`,
+        route: '/security-center',
+        permission: 'settings.sessions.view',
+      });
+    } else {
+      summaryCards.push({
+        id: 'active_sessions',
+        title: 'Your Sessions',
+        value: ownActiveSessionCount,
+        status: 'normal',
+        description: 'Active authenticated sessions',
+        route: '/profile',
+        permission: 'menu.dashboard',
+      });
+    }
+
+    const securityEvents24h = allAudit.filter(a => {
+      const t = new Date(a.timestamp).getTime();
+      return Number.isFinite(t) && Date.now() - t <= 86400000;
+    }).length;
+
+    const canViewGovernance =
+      isSuper ||
+      hasPerm('users.view') ||
+      hasPerm('roles.view') ||
+      hasPerm('security.view') ||
+      hasPerm('settings.audit.view') ||
+      hasPerm('settings.view');
+
+    res.json({
+      success: true,
+      message: 'Dashboard data retrieved',
+      data: {
+        persona: personaMeta,
+        summaryCards,
+        governanceOverview: canViewGovernance
+          ? {
+              total_users: users.length,
+              active_users: activeUsersCount,
+              inactive_users: Math.max(0, users.length - activeUsersCount),
+              total_departments: departments.length,
+              active_departments: activeDepartmentsCount,
+              active_roles: activeRoles.length,
+              active_sessions: totalActiveSessions,
+              audit_events_24h: securityEvents24h,
+              audit_total: allAudit.length,
+            }
+          : null,
+        recentActivity: visibleAudit.map(a => ({
+          id: `audit-${a.id}`,
+          action: a.action,
+          module: a.module,
+          details: a.details,
+          actor: a.user_email,
+          user_email: a.user_email,
+          timestamp: a.timestamp,
+        })),
+        systemReadiness: {
+          database: pgHealth.connected ? 'connected' : 'unavailable',
+          database_error: pgHealth.connected ? null : 'PostgreSQL database connection unavailable',
+          rbac: 'enforced',
+          navigation: 'priority_ordered',
+        },
       },
-    },
-  });
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // --- Unified Settings & Configuration Governance APIs ---

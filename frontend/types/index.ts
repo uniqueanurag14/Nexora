@@ -93,6 +93,10 @@ export interface MenuItem {
   module_badge?: string;
   is_implemented: boolean;
   module_tag?: string;
+  section_key?: string;
+  section_title?: string;
+  section_order?: number;
+  priority_rank?: number;
   children?: MenuItem[];
 }
 

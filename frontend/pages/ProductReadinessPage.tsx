@@ -133,15 +133,15 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
 
   return (
     <div className="space-y-6 pb-8">
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <CheckSquare className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-xs font-bold text-emerald-600 uppercase tracking-wider">Completion Tracking</span>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Product Readiness &amp; Team Completion</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Completion Tracking</span>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">Product Readiness &amp; Team Completion</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Track team-wise and product-wise completion milestones directly from PostgreSQL.
             </p>
           </div>
@@ -149,7 +149,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowTeamModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-bold"
           >
             <Users className="w-3.5 h-3.5" /> Add Team
           </button>
@@ -161,7 +161,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
           </button>
           <button
             onClick={loadData}
-            className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+            className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -170,8 +170,8 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
 
       {/* Team-Wise & Product-Wise Completion Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-900 mb-3">Team-Wise Completion</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mb-3">Team-Wise Completion</h2>
           {teamSummary.length === 0 ? (
             <p className="text-xs text-slate-400 py-6 text-center">No team completion data available.</p>
           ) : (
@@ -179,10 +179,10 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
               {teamSummary.map((t) => (
                 <div key={t.team_id} className="space-y-1">
                   <div className="flex justify-between text-xs font-semibold">
-                    <span className="text-slate-800">{t.team_name}</span>
-                    <span className="font-mono text-emerald-700">{Number(t.avg_completion_percent || 0).toFixed(1)}%</span>
+                    <span className="text-slate-800 dark:text-slate-200">{t.team_name}</span>
+                    <span className="font-mono text-emerald-700 dark:text-emerald-300">{Number(t.avg_completion_percent || 0).toFixed(1)}%</span>
                   </div>
-                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-500 rounded-full"
                       style={{ width: `${Math.min(100, Number(t.avg_completion_percent || 0))}%` }}
@@ -194,8 +194,8 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-900 mb-3">Product-Wise Readiness</h2>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mb-3">Product-Wise Readiness</h2>
           {productSummary.length === 0 ? (
             <p className="text-xs text-slate-400 py-6 text-center">No product readiness data available.</p>
           ) : (
@@ -203,10 +203,10 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
               {productSummary.map((p) => (
                 <div key={p.product_id} className="space-y-1">
                   <div className="flex justify-between text-xs font-semibold">
-                    <span className="text-slate-800">{p.product_name}</span>
-                    <span className="font-mono text-sky-700">{Number(p.avg_completion_percent || 0).toFixed(1)}%</span>
+                    <span className="text-slate-800 dark:text-slate-200">{p.product_name}</span>
+                    <span className="font-mono text-sky-700 dark:text-sky-300">{Number(p.avg_completion_percent || 0).toFixed(1)}%</span>
                   </div>
-                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-sky-500 rounded-full"
                       style={{ width: `${Math.min(100, Number(p.avg_completion_percent || 0))}%` }}
@@ -220,11 +220,11 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
       </div>
 
       {/* Readiness Matrix Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <tr className="bg-slate-50/80 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Product</th>
                 <th className="py-3 px-4">Team</th>
                 <th className="py-3 px-4">Stage</th>
@@ -233,7 +233,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {entries.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-slate-400">
@@ -242,15 +242,15 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 </tr>
               ) : (
                 entries.map((e) => (
-                  <tr key={e.id} className="hover:bg-slate-50/60">
-                    <td className="py-3 px-4 font-bold text-slate-900">{e.product_name}</td>
-                    <td className="py-3 px-4 font-medium text-slate-700">{e.team_name}</td>
+                  <tr key={e.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60">
+                    <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100">{e.product_name}</td>
+                    <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">{e.team_name}</td>
                     <td className="py-3 px-4">{e.stage_name}</td>
-                    <td className="py-3 px-4 font-mono font-bold text-slate-800">
+                    <td className="py-3 px-4 font-mono font-bold text-slate-800 dark:text-slate-200">
                       {Number(e.completed_qty)} / {Number(e.target_qty)} ({Number(e.completion_percent || 0).toFixed(0)}%)
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold">
                         {e.status}
                       </span>
                     </td>
@@ -259,14 +259,14 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                         {e.status !== 'Ready' && (
                           <button
                             onClick={() => handleQuickComplete(e)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 text-[11px] font-bold"
                           >
                             Mark Ready
                           </button>
                         )}
                         <button
                           onClick={() => handleDeleteEntry(e.id)}
-                          className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                          className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -282,10 +282,10 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
 
       {/* Add Team Modal */}
       {showTeamModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-sm font-bold text-slate-900">Create Production Team</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Create Production Team</h3>
               <button onClick={() => setShowTeamModal(false)} className="p-1 text-slate-400">
                 <X className="w-4 h-4" />
               </button>
@@ -297,7 +297,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 placeholder="Team Code (e.g. TEAM-ASM)"
                 value={teamCode}
                 onChange={(e) => setTeamCode(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
@@ -305,25 +305,25 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 placeholder="Team Name (e.g. Assembly Line A)"
                 value={teamName}
                 onChange={(e) => setTeamName(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 placeholder="Department (Optional)"
                 value={teamDept}
                 onChange={(e) => setTeamDept(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 placeholder="Team Lead (Optional)"
                 value={teamLead}
                 onChange={(e) => setTeamLead(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               />
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowTeamModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancel</button>
-                <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Save Team</button>
+                <button type="button" onClick={() => setShowTeamModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold">Cancel</button>
+                <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-bold">Save Team</button>
               </div>
             </form>
           </div>
@@ -332,10 +332,10 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
 
       {/* Add Readiness Stage Modal */}
       {showEntryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="text-sm font-bold text-slate-900">Track Product Readiness Stage</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Track Product Readiness Stage</h3>
               <button onClick={() => setShowEntryModal(false)} className="p-1 text-slate-400">
                 <X className="w-4 h-4" />
               </button>
@@ -345,7 +345,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 required
                 value={entryProductId}
                 onChange={(e) => setEntryProductId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               >
                 <option value="">Select Product *</option>
                 {products.map((p) => (
@@ -356,7 +356,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 required
                 value={entryTeamId}
                 onChange={(e) => setEntryTeamId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               >
                 <option value="">Select Team *</option>
                 {teams.map((t) => (
@@ -366,7 +366,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
               <select
                 value={entryWoId}
                 onChange={(e) => setEntryWoId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               >
                 <option value="">Work Order (Optional)</option>
                 {workOrders.map((w) => (
@@ -379,7 +379,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                 placeholder="Stage Name (e.g. Cutting, Stitching, QC, Packing)"
                 value={entryStage}
                 onChange={(e) => setEntryStage(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
               />
               <div className="grid grid-cols-2 gap-3">
                 <input
@@ -389,7 +389,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                   placeholder="Target Qty"
                   value={entryTarget}
                   onChange={(e) => setEntryTarget(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="number"
@@ -397,11 +397,11 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                   placeholder="Completed Qty"
                   value={entryCompleted}
                   onChange={(e) => setEntryCompleted(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowEntryModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancel</button>
+                <button type="button" onClick={() => setShowEntryModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold">Cancel</button>
                 <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Save Stage</button>
               </div>
             </form>

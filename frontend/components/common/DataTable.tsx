@@ -89,9 +89,9 @@ export function DataTable<T extends Record<string, any>>({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
       {searchable && (
-        <div className="p-4 border-b border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-4">
+        <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 flex items-center justify-between gap-4">
           <div className="relative flex-1 max-w-sm">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -102,10 +102,10 @@ export function DataTable<T extends Record<string, any>>({
                 setCurrentPage(1);
               }}
               placeholder={searchPlaceholder}
-              className="w-full pl-9 pr-3.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
+              className="w-full pl-9 pr-3.5 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
             />
           </div>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             {sortedData.length} total result(s)
           </span>
         </div>
@@ -123,13 +123,13 @@ export function DataTable<T extends Record<string, any>>({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200/80 text-slate-600 font-bold uppercase tracking-wider">
+              <tr className="bg-slate-50/80 dark:bg-slate-950/50 border-b border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-bold uppercase tracking-wider">
                 {columns.map((col) => (
                   <th
                     key={col.key}
                     scope="col"
                     className={`py-3.5 px-4 ${col.className || ''} ${
-                      col.sortable ? 'cursor-pointer select-none hover:bg-slate-100/70 transition-colors' : ''
+                      col.sortable ? 'cursor-pointer select-none hover:bg-slate-100/70 dark:hover:bg-slate-800 transition-colors' : ''
                     }`}
                     onClick={() => col.sortable && handleSort(col.key)}
                   >
@@ -139,9 +139,9 @@ export function DataTable<T extends Record<string, any>>({
                         <span className="text-slate-400">
                           {sortKey === col.key ? (
                             sortDirection === 'asc' ? (
-                              <ChevronUp className="w-3.5 h-3.5 text-sky-600" />
+                              <ChevronUp className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                             ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-sky-600" />
+                              <ChevronDown className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                             )
                           ) : (
                             <ArrowUpDown className="w-3.5 h-3.5 opacity-60" />
@@ -153,16 +153,16 @@ export function DataTable<T extends Record<string, any>>({
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {paginatedData.map((row) => (
                 <tr
                   key={keyExtractor(row)}
-                  className="hover:bg-slate-50/60 transition-colors"
+                  className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
                 >
                   {columns.map((col) => (
                     <td
                       key={col.key}
-                      className={`py-3.5 px-4 text-slate-700 ${col.className || ''}`}
+                      className={`py-3.5 px-4 text-slate-700 dark:text-slate-300 ${col.className || ''}`}
                     >
                       {col.render ? col.render(row) : String(row[col.key] ?? '')}
                     </td>
@@ -176,24 +176,24 @@ export function DataTable<T extends Record<string, any>>({
 
       {/* Pagination Bar */}
       {!isLoading && sortedData.length > itemsPerPage && (
-        <div className="p-4 border-t border-slate-200/80 bg-slate-50/30 flex items-center justify-between text-xs text-slate-500">
+        <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-950/50 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>
-            Page <strong className="text-slate-800">{currentPage}</strong> of{' '}
-            <strong className="text-slate-800">{totalPages}</strong>
+            Page <strong className="text-slate-800 dark:text-slate-200">{currentPage}</strong> of{' '}
+            <strong className="text-slate-800 dark:text-slate-200">{totalPages}</strong>
           </span>
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
               disabled={currentPage === 1}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               Previous
             </button>
             <button
               onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
               disabled={currentPage === totalPages}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               Next
             </button>

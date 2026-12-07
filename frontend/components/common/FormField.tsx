@@ -24,7 +24,7 @@ export const FormField: React.FC<FormFieldProps> = ({
     <div className={`space-y-1.5 ${className}`}>
       <label
         htmlFor={id}
-        className="block text-xs font-semibold uppercase tracking-wider text-slate-700"
+        className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300"
       >
         {label}
         {required && <span className="text-rose-500 ml-1">*</span>}
@@ -36,7 +36,7 @@ export const FormField: React.FC<FormFieldProps> = ({
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-1.5 text-xs text-rose-600 font-medium pt-0.5 animate-fadeIn"
+          className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 font-medium pt-0.5 animate-fadeIn"
         >
           <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
           <span>{error}</span>

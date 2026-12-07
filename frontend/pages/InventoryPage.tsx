@@ -855,13 +855,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Module Title & Tab Navigation */}
-      <div className="border-b border-slate-200 pb-4">
+      <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               Inventory Management
             </h1>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Multi-warehouse tracking, atomic ledger movements, low-stock threshold triggers, and online supplier reordering
             </p>
           </div>
@@ -879,7 +879,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
             <button
               onClick={() => fetchDataForTab()}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
               title="Refresh Current View"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
@@ -893,8 +893,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('dashboard')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'dashboard'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <LayoutDashboard className="w-3.5 h-3.5" />
@@ -905,8 +905,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('items')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'items'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <Package className="w-3.5 h-3.5" />
@@ -917,8 +917,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('operations')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'operations'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -929,8 +929,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('movements')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'movements'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
@@ -941,8 +941,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('alerts')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'alerts'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <AlertTriangle className="w-3.5 h-3.5" />
@@ -953,8 +953,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('reorders')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'reorders'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <ShoppingCart className="w-3.5 h-3.5" />
@@ -965,8 +965,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('categories')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'categories'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <FolderTree className="w-3.5 h-3.5" />
@@ -977,8 +977,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             onClick={() => setActiveTab('import-export')}
             className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
               activeTab === 'import-export'
-                ? 'bg-sky-50 text-sky-700 border border-sky-200'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -989,24 +989,24 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
       {/* Global Alerts */}
       {errorMsg && (
-        <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             <span>{errorMsg}</span>
           </div>
-          <button onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-700">
+          <button onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-300">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {successMsg && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-700">
+          <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -1019,38 +1019,38 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
         <div className="space-y-6">
           {/* Key Metric Strips */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-medium text-slate-500">Active Items</span>
-              <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Items</span>
+              <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 {dashboardData?.total_active_items || 0}
               </p>
               <span className="text-[11px] text-slate-400 mt-1 block">Catalog active records</span>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-medium text-amber-600">Low Stock Items</span>
-              <p className="text-2xl font-bold text-amber-700 mt-1 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Low Stock Items</span>
+              <p className="text-2xl font-bold text-amber-700 dark:text-amber-300 mt-1 tabular-nums">
                 {dashboardData?.low_stock_items_count || 0}
               </p>
               <button
                 onClick={() => setActiveTab('alerts')}
-                className="text-[11px] text-sky-600 hover:underline mt-1 block"
+                className="text-[11px] text-sky-600 dark:text-sky-400 hover:underline mt-1 block"
               >
                 Review reorder alerts →
               </button>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-medium text-rose-600">Out of Stock</span>
-              <p className="text-2xl font-bold text-rose-700 mt-1 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <span className="text-xs font-medium text-rose-600 dark:text-rose-400">Out of Stock</span>
+              <p className="text-2xl font-bold text-rose-700 dark:text-rose-300 mt-1 tabular-nums">
                 {dashboardData?.out_of_stock_items_count || 0}
               </p>
               <span className="text-[11px] text-slate-400 mt-1 block">Zero inventory on hand</span>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-medium text-slate-500">Inventory Valuation</span>
-              <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Inventory Valuation</span>
+              <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
                 ₹{(dashboardData?.inventory_valuation || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
               </p>
               <span className="text-[11px] text-slate-400 mt-1 block">Aggregated cost basis</span>
@@ -1059,81 +1059,81 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
           {/* Reorders & Stock Operations Summary */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
+            <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Supplier Reorder Pipelines
                 </h3>
                 <button
                   onClick={() => setActiveTab('reorders')}
-                  className="text-xs text-sky-600 font-semibold hover:underline"
+                  className="text-xs text-sky-600 dark:text-sky-400 font-semibold hover:underline"
                 >
                   View All
                 </button>
               </div>
 
               <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-3.5 rounded-lg bg-sky-50/70 border border-sky-100">
-                  <span className="text-xs text-sky-700 block">Pending Response</span>
-                  <p className="text-xl font-extrabold text-sky-900 mt-1 tabular-nums">
+                <div className="p-3.5 rounded-lg bg-sky-50/70 dark:bg-sky-950/40 border border-sky-100 dark:border-sky-800/70">
+                  <span className="text-xs text-sky-700 dark:text-sky-300 block">Pending Response</span>
+                  <p className="text-xl font-extrabold text-sky-900 dark:text-sky-200 mt-1 tabular-nums">
                     {dashboardData?.pending_reorders_count || 0}
                   </p>
-                  <span className="text-[10px] text-sky-600 mt-0.5 block">Dispatched to suppliers</span>
+                  <span className="text-[10px] text-sky-600 dark:text-sky-400 mt-0.5 block">Dispatched to suppliers</span>
                 </div>
 
-                <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-100">
-                  <span className="text-xs text-amber-700 block">Counteroffers Awaiting Review</span>
-                  <p className="text-xl font-extrabold text-amber-900 mt-1 tabular-nums">
+                <div className="p-3.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-800/70">
+                  <span className="text-xs text-amber-700 dark:text-amber-300 block">Counteroffers Awaiting Review</span>
+                  <p className="text-xl font-extrabold text-amber-900 dark:text-amber-200 mt-1 tabular-nums">
                     {dashboardData?.counteroffers_count || 0}
                   </p>
-                  <span className="text-[10px] text-amber-600 mt-0.5 block">Supplier price / qty adjustments</span>
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 block">Supplier price / qty adjustments</span>
                 </div>
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
+            <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Recent Movement Volumes
                 </h3>
                 <button
                   onClick={() => setActiveTab('movements')}
-                  className="text-xs text-sky-600 font-semibold hover:underline"
+                  className="text-xs text-sky-600 dark:text-sky-400 font-semibold hover:underline"
                 >
                   Ledger History
                 </button>
               </div>
 
               <div className="grid grid-cols-4 gap-2 pt-2 text-center text-xs">
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-500 block">Receipts</span>
-                  <p className="font-bold text-slate-800 mt-1 tabular-nums">{dashboardData?.recent_receipts_count || 0}</p>
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Receipts</span>
+                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-1 tabular-nums">{dashboardData?.recent_receipts_count || 0}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-500 block">Issues</span>
-                  <p className="font-bold text-slate-800 mt-1 tabular-nums">{dashboardData?.recent_issues_count || 0}</p>
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Issues</span>
+                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-1 tabular-nums">{dashboardData?.recent_issues_count || 0}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-500 block">Adjustments</span>
-                  <p className="font-bold text-slate-800 mt-1 tabular-nums">{dashboardData?.recent_adjustments_count || 0}</p>
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Adjustments</span>
+                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-1 tabular-nums">{dashboardData?.recent_adjustments_count || 0}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-500 block">Transfers</span>
-                  <p className="font-bold text-slate-800 mt-1 tabular-nums">{dashboardData?.recent_transfers_count || 0}</p>
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Transfers</span>
+                  <p className="font-bold text-slate-800 dark:text-slate-200 mt-1 tabular-nums">{dashboardData?.recent_transfers_count || 0}</p>
                 </div>
               </div>
             </div>
           </div>
 
           {/* Warehouse Location Breakdown */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                 Current Stock by Location
               </h3>
               <button
                 onClick={() => setActiveTab('operations')}
-                className="text-xs text-sky-600 font-semibold hover:underline inline-flex items-center gap-1"
+                className="text-xs text-sky-600 dark:text-sky-400 font-semibold hover:underline inline-flex items-center gap-1"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
                 Transfer Stock
@@ -1142,7 +1142,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-4">Warehouse Code</th>
                     <th className="py-2.5 px-4">Facility / Location Name</th>
@@ -1150,7 +1150,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     <th className="py-2.5 px-4 text-right">Total Units on Hand</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {(!dashboardData?.stock_by_location || dashboardData.stock_by_location.length === 0) ? (
                     <tr>
                       <td colSpan={4} className="py-8 text-center text-slate-400">
@@ -1159,11 +1159,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </tr>
                   ) : (
                     dashboardData.stock_by_location.map((loc) => (
-                      <tr key={loc.warehouse_id} className="hover:bg-slate-50/50">
-                        <td className="py-2.5 px-4 font-mono font-medium text-slate-800">{loc.warehouse_code}</td>
-                        <td className="py-2.5 px-4 font-semibold text-slate-900">{loc.warehouse_name}</td>
-                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">{loc.items_count}</td>
-                        <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
+                      <tr key={loc.warehouse_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/60">
+                        <td className="py-2.5 px-4 font-mono font-medium text-slate-800 dark:text-slate-200">{loc.warehouse_code}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-slate-100">{loc.warehouse_name}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700 dark:text-slate-300">{loc.items_count}</td>
+                        <td className="py-2.5 px-4 text-right font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                           {loc.total_quantity.toLocaleString()}
                         </td>
                       </tr>
@@ -1182,7 +1182,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {activeTab === 'items' && (
         <div className="space-y-4">
           {/* Controls Bar */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1197,7 +1197,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 placeholder="Search items by SKU, name, or barcode..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </form>
 
@@ -1208,7 +1208,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   setCategoryFilter(e.target.value);
                   setItemPage(1);
                 }}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
               >
                 <option value="">All Categories</option>
                 {categories.map((c) => (
@@ -1224,7 +1224,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   setStatusFilter(e.target.value);
                   setItemPage(1);
                 }}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active</option>
@@ -1233,7 +1233,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               <button
                 onClick={handleExportItems}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                 title="Export items to Excel"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1242,7 +1242,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               <button
                 onClick={() => setIsImportOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                 title="Import items from Excel"
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -1252,10 +1252,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
           </div>
 
           {/* Items Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Item Code / SKU</th>
                     <th className="py-3 px-4">Item Name</th>
@@ -1268,7 +1268,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {isLoading ? (
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-slate-400">
@@ -1280,7 +1280,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       <td colSpan={9} className="py-16 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Package className="w-10 h-10 text-slate-300 stroke-1" />
-                          <p className="text-sm font-medium text-slate-600">No inventory items found</p>
+                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">No inventory items found</p>
                           <p className="text-xs text-slate-400 max-w-sm">
                             Add products to your catalog or import from Excel to track balances and configure reorder rules.
                           </p>
@@ -1302,37 +1302,37 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       const isOut = it.total_on_hand === 0;
 
                       return (
-                        <tr key={it.id} className="hover:bg-slate-50/60 transition-colors">
-                          <td className="py-3 px-4 font-mono font-medium text-slate-800">
+                        <tr key={it.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors">
+                          <td className="py-3 px-4 font-mono font-medium text-slate-800 dark:text-slate-200">
                             {it.code}
                           </td>
                           <td className="py-3 px-4">
-                            <span className="font-semibold text-slate-900 block">{it.name}</span>
+                            <span className="font-semibold text-slate-900 dark:text-slate-100 block">{it.name}</span>
                             {it.description && (
                               <span className="text-[11px] text-slate-400 truncate max-w-xs block">
                                 {it.description}
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-slate-600">
+                          <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                             {it.category_name || 'Uncategorized'}
                           </td>
                           <td className="py-3 px-4 text-right font-bold tabular-nums">
-                            <span className={isOut ? 'text-rose-600' : isLowStock ? 'text-amber-600' : 'text-slate-900'}>
+                            <span className={isOut ? 'text-rose-600 dark:text-rose-400' : isLowStock ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'}>
                               {it.total_on_hand} {it.uom_symbol || ''}
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-600">
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">
                             {it.min_stock_level}
                           </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-600">
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">
                             {it.reorder_quantity}
                           </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-700">
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             ₹{it.cost_price?.toFixed(2)}
                           </td>
                           <td className="py-3 px-4">
-                            <span className={`text-xs font-medium ${it.status === 'active' ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            <span className={`text-xs font-medium ${it.status === 'active' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-400'}`}>
                               {it.status === 'active' ? 'Active' : 'Disabled'}
                             </span>
                           </td>
@@ -1352,7 +1352,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                               <button
                                 onClick={() => setViewItem(it)}
-                                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                                className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 title="View Details & Warehouse Stock"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -1378,7 +1378,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                                       initial_quantity: '0',
                                     });
                                   }}
-                                  className="p-1.5 rounded-md text-slate-500 hover:text-sky-600 hover:bg-sky-50"
+                                  className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/60"
                                   title="Edit Item Master"
                                 >
                                   <Edit2 className="w-3.5 h-3.5" />
@@ -1388,7 +1388,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                               {hasPermission('inventory.delete') && (
                                 <button
                                   onClick={() => setDeleteItemTarget(it)}
-                                  className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                                  className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60"
                                   title="Delete or Disable"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1405,27 +1405,27 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             </div>
 
             {/* Pagination */}
-            <div className="border-t border-slate-200 px-4 py-3 bg-white flex items-center justify-between text-xs text-slate-500">
+            <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3 bg-white dark:bg-slate-900 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <div>
-                Showing <span className="font-semibold text-slate-800 tabular-nums">{items.length > 0 ? (itemPage - 1) * 10 + 1 : 0}</span> to{' '}
-                <span className="font-semibold text-slate-800 tabular-nums">{Math.min(itemPage * 10, totalItems)}</span> of{' '}
-                <span className="font-semibold text-slate-800 tabular-nums">{totalItems}</span> items
+                Showing <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{items.length > 0 ? (itemPage - 1) * 10 + 1 : 0}</span> to{' '}
+                <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{Math.min(itemPage * 10, totalItems)}</span> of{' '}
+                <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{totalItems}</span> items
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   onClick={() => setItemPage(p => Math.max(1, p - 1))}
                   disabled={itemPage <= 1}
-                  className="p-1.5 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <span className="px-2 font-medium text-slate-700 tabular-nums">
+                <span className="px-2 font-medium text-slate-700 dark:text-slate-300 tabular-nums">
                   Page {itemPage} of {itemTotalPages}
                 </span>
                 <button
                   onClick={() => setItemPage(p => Math.min(itemTotalPages, p + 1))}
                   disabled={itemPage >= itemTotalPages}
-                  className="p-1.5 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1440,16 +1440,16 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {activeTab === 'operations' && (
         <div className="max-w-3xl mx-auto space-y-6">
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 overflow-hidden">
             {/* Operation Type Selector */}
-            <div className="grid grid-cols-4 border-b border-slate-200 text-xs font-semibold">
+            <div className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setOperationType('receive')}
                 className={`py-3 text-center border-b-2 transition-colors ${
                   operationType === 'receive'
-                    ? 'border-sky-600 text-sky-700 bg-sky-50/50'
-                    : 'border-transparent text-slate-600 hover:bg-slate-50'
+                    ? 'border-sky-600 text-sky-700 dark:text-sky-300 bg-sky-50/50 dark:bg-sky-950/40'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 Receive Stock (+)
@@ -1460,8 +1460,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={() => setOperationType('issue')}
                 className={`py-3 text-center border-b-2 transition-colors ${
                   operationType === 'issue'
-                    ? 'border-rose-600 text-rose-700 bg-rose-50/50'
-                    : 'border-transparent text-slate-600 hover:bg-slate-50'
+                    ? 'border-rose-600 text-rose-700 dark:text-rose-300 bg-rose-50/50 dark:bg-rose-950/40'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 Issue Stock (-)
@@ -1472,8 +1472,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={() => setOperationType('adjust')}
                 className={`py-3 text-center border-b-2 transition-colors ${
                   operationType === 'adjust'
-                    ? 'border-amber-600 text-amber-700 bg-amber-50/50'
-                    : 'border-transparent text-slate-600 hover:bg-slate-50'
+                    ? 'border-amber-600 text-amber-700 dark:text-amber-300 bg-amber-50/50 dark:bg-amber-950/40'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 Stock Adjustment (±)
@@ -1484,8 +1484,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={() => setOperationType('transfer')}
                 className={`py-3 text-center border-b-2 transition-colors ${
                   operationType === 'transfer'
-                    ? 'border-indigo-600 text-indigo-700 bg-indigo-50/50'
-                    : 'border-transparent text-slate-600 hover:bg-slate-50'
+                    ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300 bg-indigo-50/50 dark:bg-indigo-950/40'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 Warehouse Transfer (⇄)
@@ -1493,7 +1493,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             </div>
 
             <form onSubmit={handleStockOperationSubmit} className="p-6 space-y-4 text-xs">
-              <div className="p-3 bg-slate-50 rounded-lg text-slate-600 border border-slate-200">
+              <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-lg text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
                 {operationType === 'receive' && (
                   <p>Inbound intake: increases warehouse stock balance upon recording verified delivery.</p>
                 )}
@@ -1510,7 +1510,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Reference Document / PO Number <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -1519,19 +1519,19 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     value={opReference}
                     onChange={(e) => setOpReference(e.target.value)}
                     placeholder="e.g. REC-2026-001 or ISS-883"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Select Inventory Item <span className="text-rose-500">*</span>
                   </label>
                   <select
                     required
                     value={opItemId}
                     onChange={(e) => setOpItemId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Choose Item --</option>
                     {items.map((it) => (
@@ -1543,7 +1543,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     {operationType === 'transfer' ? 'Source Warehouse' : 'Warehouse Location'}{' '}
                     <span className="text-rose-500">*</span>
                   </label>
@@ -1551,7 +1551,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     required
                     value={opWarehouseId}
                     onChange={(e) => setOpWarehouseId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Choose Warehouse --</option>
                     {warehouses.map((w) => (
@@ -1564,14 +1564,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                 {operationType === 'transfer' && (
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Destination Warehouse <span className="text-rose-500">*</span>
                     </label>
                     <select
                       required
                       value={opDestWarehouseId}
                       onChange={(e) => setOpDestWarehouseId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-slate-100"
                     >
                       <option value="">-- Choose Destination --</option>
                       {warehouses.filter(w => w.id.toString() !== opWarehouseId).map((w) => (
@@ -1585,11 +1585,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                 {operationType === 'receive' && (
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Supplier</label>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier</label>
                     <select
                       value={opSupplierId}
                       onChange={(e) => setOpSupplierId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     >
                       <option value="">-- Optional Supplier --</option>
                       {suppliers.map((s) => (
@@ -1602,7 +1602,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 )}
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     {operationType === 'adjust' ? 'Counted Actual Quantity' : 'Quantity'}{' '}
                     <span className="text-rose-500">*</span>
                   </label>
@@ -1613,27 +1613,27 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     value={opQuantity}
                     onChange={(e) => setOpQuantity(e.target.value)}
                     placeholder="0.00"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 {operationType === 'receive' && (
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Unit Cost (₹)</label>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Unit Cost (₹)</label>
                     <input
                       type="number"
                       step="0.01"
                       value={opUnitCost}
                       onChange={(e) => setOpUnitCost(e.target.value)}
                       placeholder="0.00"
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 )}
 
                 {(operationType === 'issue' || operationType === 'adjust') && (
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold text-slate-700 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Reason / Authorization <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -1642,24 +1642,24 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       value={opReason}
                       onChange={(e) => setOpReason(e.target.value)}
                       placeholder={operationType === 'issue' ? 'Production dispatch, damaged scrap, warranty return' : 'Quarterly stock count variance, write-off'}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 )}
 
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">Audit Notes</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Audit Notes</label>
                   <textarea
                     rows={2}
                     value={opNotes}
                     onChange={(e) => setOpNotes(e.target.value)}
                     placeholder="Optional logistics notes or handling instructions"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end pt-3 border-t border-slate-200">
+              <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="submit"
                   disabled={isSubmittingOp}
@@ -1678,13 +1678,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {activeTab === 'movements' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-500 font-semibold">Filter Type:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-semibold">Filter Type:</span>
               <select
                 value={movementTypeFilter}
                 onChange={(e) => setMovementTypeFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-sky-500 text-xs"
+                className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-sky-500 text-xs text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Movements</option>
                 <option value="receipt">Receipts (+)</option>
@@ -1696,16 +1696,16 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
             <button
               onClick={() => fetchDataForTab()}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-4">Ref No</th>
                     <th className="py-2.5 px-4">Type</th>
@@ -1716,7 +1716,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     <th className="py-2.5 px-4">Timestamp</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {movements.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-12 text-center text-slate-400">
@@ -1725,23 +1725,23 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </tr>
                   ) : (
                     movements.map((tx) => (
-                      <tr key={tx.id} className="hover:bg-slate-50/50">
-                        <td className="py-2.5 px-4 font-mono font-medium text-slate-800">{tx.reference_no}</td>
+                      <tr key={tx.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/60">
+                        <td className="py-2.5 px-4 font-mono font-medium text-slate-800 dark:text-slate-200">{tx.reference_no}</td>
                         <td className="py-2.5 px-4">
                           <span className={`font-semibold capitalize text-xs ${
                             tx.transaction_type === 'receipt'
-                              ? 'text-emerald-700'
+                              ? 'text-emerald-700 dark:text-emerald-300'
                               : tx.transaction_type === 'issue'
-                              ? 'text-rose-700'
+                              ? 'text-rose-700 dark:text-rose-300'
                               : tx.transaction_type === 'adjustment'
-                              ? 'text-amber-700'
-                              : 'text-indigo-700'
+                              ? 'text-amber-700 dark:text-amber-300'
+                              : 'text-indigo-700 dark:text-indigo-300'
                           }`}>
                             {tx.transaction_type}
                           </span>
                         </td>
                         <td className="py-2.5 px-4">
-                          <span className="font-semibold text-slate-900">{tx.item_name}</span>
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">{tx.item_name}</span>
                           <span className="text-[10px] text-slate-400 font-mono block">{tx.item_code}</span>
                         </td>
                         <td className="py-2.5 px-4 text-right font-bold tabular-nums">
@@ -1750,12 +1750,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                           {tx.transaction_type === 'adjustment' && (tx.quantity > 0 ? `+${tx.quantity}` : tx.quantity)}
                           {tx.transaction_type === 'transfer' && tx.quantity}
                         </td>
-                        <td className="py-2.5 px-4 text-slate-600">
+                        <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
                           {tx.transaction_type === 'transfer'
                             ? `${tx.source_warehouse_name || 'Src'} → ${tx.destination_warehouse_name || 'Dest'}`
                             : tx.destination_warehouse_name || tx.source_warehouse_name || '—'}
                         </td>
-                        <td className="py-2.5 px-4 text-slate-600 max-w-xs truncate">
+                        <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300 max-w-xs truncate">
                           {tx.reason ? `${tx.reason} ${tx.notes ? `(${tx.notes})` : ''}` : tx.notes || '—'}
                         </td>
                         <td className="py-2.5 px-4 text-slate-400 tabular-nums">
@@ -1776,19 +1776,19 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {activeTab === 'alerts' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Automated Low Stock & Out-of-Stock Alert Triggers
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Items where Available Stock ≤ Configured Minimum Threshold
                 </p>
               </div>
               <button
                 onClick={() => fetchDataForTab()}
-                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900"
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -1796,7 +1796,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Item Code</th>
                     <th className="py-3 px-4">Item Name</th>
@@ -1808,12 +1808,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {alerts.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-16 text-center text-slate-400">
                         <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
-                        <p className="font-semibold text-slate-800 text-sm">All Stock Thresholds Nominal</p>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm">All Stock Thresholds Nominal</p>
                         <p className="text-xs text-slate-400 mt-1">No items currently below configured minimum levels.</p>
                       </td>
                     </tr>
@@ -1821,17 +1821,17 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     alerts.map((al) => {
                       const fullItem = items.find(i => i.id === al.item_id);
                       return (
-                        <tr key={al.item_id} className="hover:bg-slate-50/60">
-                          <td className="py-3 px-4 font-mono font-medium text-slate-800">{al.item_code}</td>
-                          <td className="py-3 px-4 font-semibold text-slate-900">{al.item_name}</td>
-                          <td className="py-3 px-4 text-slate-600">{al.category_name || 'General'}</td>
-                          <td className="py-3 px-4 text-right font-extrabold tabular-nums text-rose-700">
+                        <tr key={al.item_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60">
+                          <td className="py-3 px-4 font-mono font-medium text-slate-800 dark:text-slate-200">{al.item_code}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">{al.item_name}</td>
+                          <td className="py-3 px-4 text-slate-600 dark:text-slate-300">{al.category_name || 'General'}</td>
+                          <td className="py-3 px-4 text-right font-extrabold tabular-nums text-rose-700 dark:text-rose-300">
                             {al.quantity_on_hand} {al.uom_symbol || ''}
                           </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-600">{al.min_stock_level}</td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-600">{al.reorder_quantity}</td>
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">{al.min_stock_level}</td>
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">{al.reorder_quantity}</td>
                           <td className="py-3 px-4">
-                            <span className={`text-xs font-bold ${al.status === 'out_of_stock' ? 'text-rose-600' : 'text-amber-600'}`}>
+                            <span className={`text-xs font-bold ${al.status === 'out_of_stock' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`}>
                               {al.status === 'out_of_stock' ? 'Out of Stock' : 'Low Stock'}
                             </span>
                           </td>
@@ -1873,13 +1873,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {activeTab === 'reorders' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-500 font-semibold">Filter Status:</span>
+              <span className="text-slate-500 dark:text-slate-400 font-semibold">Filter Status:</span>
               <select
                 value={reorderStatusFilter}
                 onChange={(e) => setReorderStatusFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-sky-500"
+                className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Statuses</option>
                 <option value="pending_supplier_response">Pending Supplier Response</option>
@@ -1893,16 +1893,16 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
             <button
               onClick={() => fetchDataForTab()}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-3 px-4">Reorder No</th>
                     <th className="py-3 px-4">Item / Product</th>
@@ -1914,12 +1914,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     <th className="py-3 px-4 text-right">Negotiation / Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {reorders.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-16 text-center text-slate-400">
                         <ShoppingCart className="w-10 h-10 text-slate-300 stroke-1 mx-auto mb-2" />
-                        <p className="font-semibold text-slate-700 text-sm">No reorder requests found</p>
+                        <p className="font-semibold text-slate-700 dark:text-slate-300 text-sm">No reorder requests found</p>
                         <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
                           When inventory items reach low-stock thresholds, click "Reorder" from Items Master or Low Stock Alerts to initiate online supplier negotiations.
                         </p>
@@ -1930,34 +1930,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       const hasCounter = r.status === 'counteroffer_received';
 
                       return (
-                        <tr key={r.id} className="hover:bg-slate-50/60">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{r.reorder_no}</td>
+                        <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60">
+                          <td className="py-3 px-4 font-mono font-bold text-slate-900 dark:text-slate-100">{r.reorder_no}</td>
                           <td className="py-3 px-4">
-                            <span className="font-semibold text-slate-900 block">{r.item_name}</span>
+                            <span className="font-semibold text-slate-900 dark:text-slate-100 block">{r.item_name}</span>
                             <span className="text-[10px] text-slate-400 font-mono">{r.item_code}</span>
                           </td>
                           <td className="py-3 px-4">
-                            <span className="font-medium text-slate-800 block">{r.supplier_name}</span>
+                            <span className="font-medium text-slate-800 dark:text-slate-200 block">{r.supplier_name}</span>
                             <span className="text-[10px] text-slate-400">{r.supplier_email}</span>
                           </td>
-                          <td className="py-3 px-4 text-right font-semibold tabular-nums text-slate-800">
+                          <td className="py-3 px-4 text-right font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                             {r.quantity}
                           </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-slate-700">
+                          <td className="py-3 px-4 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             ₹{r.unit_price?.toFixed(2)}
                           </td>
-                          <td className="py-3 px-4 text-right font-bold tabular-nums text-slate-900">
+                          <td className="py-3 px-4 text-right font-bold tabular-nums text-slate-900 dark:text-slate-100">
                             ₹{r.total_amount?.toFixed(2)}
                           </td>
                           <td className="py-3 px-4">
                             <span className={`text-xs font-semibold ${
                               r.status === 'accepted'
-                                ? 'text-emerald-700'
+                                ? 'text-emerald-700 dark:text-emerald-300'
                                 : r.status === 'counteroffer_received'
-                                ? 'text-amber-700 font-bold'
+                                ? 'text-amber-700 dark:text-amber-300 font-bold'
                                 : r.status === 'rejected' || r.status === 'cancelled'
-                                ? 'text-rose-700'
-                                : 'text-sky-700'
+                                ? 'text-rose-700 dark:text-rose-300'
+                                : 'text-sky-700 dark:text-sky-300'
                             }`}>
                               {r.status.replace(/_/g, ' ')}
                             </span>
@@ -1980,7 +1980,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                               <button
                                 onClick={() => handleResendLink(r.id)}
-                                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                                className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 title="Resend Notification / Copy Link"
                               >
                                 <Copy className="w-3.5 h-3.5" />
@@ -1991,7 +1991,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                                   onClick={() => {
                                     setReviewReorder(r);
                                   }}
-                                  className="p-1.5 rounded-md text-slate-500 hover:text-sky-600 hover:bg-sky-50"
+                                  className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/60"
                                   title="View Negotiations / Actions"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
@@ -2016,11 +2016,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {activeTab === 'categories' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Categories Card */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                  <FolderTree className="w-4 h-4 text-sky-600" />
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                  <FolderTree className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                   Item Categories ({categories.length})
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">Manage hierarchical product taxonomies</p>
@@ -2030,19 +2030,19 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 <button
                   type="button"
                   onClick={handleExportCategories}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                   title="Export categories to Excel"
                 >
-                  <Download className="w-3.5 h-3.5 text-emerald-600" />
+                  <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   Export Excel
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsCatImportOpen(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
                   title="Import categories from Excel"
                 >
-                  <Upload className="w-3.5 h-3.5 text-sky-600" />
+                  <Upload className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                   Import Excel
                 </button>
               </div>
@@ -2057,14 +2057,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   placeholder="Search code, name, description..."
                   value={categorySearchQuery}
                   onChange={(e) => setCategorySearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:ring-2 focus:ring-sky-500"
+                  className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <select
                 value={categoryStatusFilter}
                 onChange={(e) => setCategoryStatusFilter(e.target.value)}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:bg-white focus:ring-2 focus:ring-sky-500"
+                className="text-xs bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active Only</option>
@@ -2073,8 +2073,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             </div>
 
             {/* Quick Add Form */}
-            <form onSubmit={handleCreateCategory} className="space-y-2 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
-              <span className="font-semibold text-slate-700 block text-[11px] uppercase tracking-wider">Add New Category</span>
+            <form onSubmit={handleCreateCategory} className="space-y-2 bg-slate-50 dark:bg-slate-950/60 p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-300 block text-[11px] uppercase tracking-wider">Add New Category</span>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -2082,7 +2082,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   placeholder="Code (e.g. ELEC)"
                   value={newCatCode}
                   onChange={(e) => setNewCatCode(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-md font-mono"
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md font-mono text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="text"
@@ -2090,7 +2090,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   placeholder="Category Name"
                   value={newCatName}
                   onChange={(e) => setNewCatName(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-md"
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
                 />
               </div>
               <input
@@ -2098,7 +2098,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 placeholder="Optional description"
                 value={newCatDesc}
                 onChange={(e) => setNewCatDesc(e.target.value)}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md"
+                className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
               />
               <div className="flex justify-end pt-1">
                 <button
@@ -2111,31 +2111,31 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             </form>
 
             {/* Category Items List */}
-            <div className="divide-y divide-slate-100 text-xs max-h-[380px] overflow-y-auto pr-1">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs max-h-[380px] overflow-y-auto pr-1">
               {categories.length === 0 ? (
                 <div className="py-8 text-center text-slate-400">
                   No categories match your search or filter criteria.
                 </div>
               ) : (
                 categories.map((c) => (
-                  <div key={c.id} className="py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/60 px-1 rounded-md transition-colors">
+                  <div key={c.id} className="py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/60 dark:hover:bg-slate-800/60 px-1 rounded-md transition-colors">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-800 truncate">{c.name}</span>
-                        <span className="font-mono text-slate-500 text-[10px] bg-slate-100 px-1.5 py-0.5 rounded">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{c.name}</span>
+                        <span className="font-mono text-slate-500 dark:text-slate-400 text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
                           {c.code}
                         </span>
                         <span
                           className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full ${
                             c.is_active
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
                           }`}
                         >
                           {c.is_active ? 'Active' : 'Disabled'}
                         </span>
                       </div>
-                      {c.description && <p className="text-[11px] text-slate-500 mt-0.5 truncate">{c.description}</p>}
+                      {c.description && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{c.description}</p>}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -2144,8 +2144,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                         onClick={() => handleToggleCategoryActive(c)}
                         className={`px-2 py-1 text-[10px] font-semibold rounded-md border transition-colors ${
                           c.is_active
-                            ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
-                            : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            ? 'border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                            : 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
                         }`}
                         title={c.is_active ? 'Disable category' : 'Activate category'}
                       >
@@ -2155,7 +2155,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       <button
                         type="button"
                         onClick={() => handleOpenEditCategory(c)}
-                        className="p-1.5 rounded-md text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                        className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/60 transition-colors"
                         title="Edit Category"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -2164,7 +2164,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       <button
                         type="button"
                         onClick={() => setDeleteCatTarget(c)}
-                        className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition-colors"
                         title="Delete Category"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2177,13 +2177,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
           </div>
 
           {/* Warehouses / Locations Card */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-sky-600" />
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
               Warehouse Locations
             </h3>
 
-            <form onSubmit={handleCreateWarehouse} className="space-y-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-xs">
+            <form onSubmit={handleCreateWarehouse} className="space-y-3 bg-slate-50 dark:bg-slate-950/60 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs">
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -2191,7 +2191,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   placeholder="Code (e.g. WH-MAIN)"
                   value={newWhCode}
                   onChange={(e) => setNewWhCode(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-md font-mono"
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md font-mono text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="text"
@@ -2199,7 +2199,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   placeholder="Warehouse Name"
                   value={newWhName}
                   onChange={(e) => setNewWhName(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-md"
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
                 />
               </div>
               <input
@@ -2207,7 +2207,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 placeholder="Address / Facility Location"
                 value={newWhAddress}
                 onChange={(e) => setNewWhAddress(e.target.value)}
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md"
+                className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
               />
               <div className="flex justify-end">
                 <button
@@ -2219,13 +2219,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </div>
             </form>
 
-            <div className="divide-y divide-slate-100 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
               {warehouses.map((w) => (
                 <div key={w.id} className="py-2.5 flex items-center justify-between">
                   <div>
-                    <span className="font-semibold text-slate-800">{w.name}</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{w.name}</span>
                     <span className="font-mono text-slate-400 text-[10px] ml-2">({w.code})</span>
-                    {w.address && <p className="text-[11px] text-slate-500 mt-0.5">{w.address}</p>}
+                    {w.address && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{w.address}</p>}
                   </div>
                 </div>
               ))}
@@ -2240,26 +2240,26 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {activeTab === 'import-export' && (
         <div className="space-y-6">
           {/* Hub Header & Segmented Switcher */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-sky-600" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-sky-600 dark:text-sky-400" />
                 Excel Import & Export Hub
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Bi-directional catalog synchronisation, formula-sanitized exports, and atomic spreadsheet imports
               </p>
             </div>
 
             {/* Segmented Controls */}
-            <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200 self-start md:self-auto">
+            <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 self-start md:self-auto">
               <button
                 type="button"
                 onClick={() => setHubSection('items')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 ${
                   hubSection === 'items'
-                    ? 'bg-white text-sky-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Package className="w-3.5 h-3.5" />
@@ -2270,8 +2270,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={() => setHubSection('categories')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 ${
                   hubSection === 'categories'
-                    ? 'bg-white text-sky-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <FolderTree className="w-3.5 h-3.5" />
@@ -2287,20 +2287,20 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             <div className="space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Item Template Card */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-4">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <div className="inline-flex p-2 rounded-lg bg-sky-50 text-sky-600">
+                    <div className="inline-flex p-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400">
                       <Download className="w-5 h-5" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">Official Items Spreadsheet Template</h3>
-                    <p className="text-xs text-slate-500 leading-relaxed">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Official Items Spreadsheet Template</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Download the official blank template with verified schema headers: <span className="font-mono text-[11px]">Item Code, Item Name, Category, Unit of Measure, Min Stock Level, Reorder Quantity, Cost Price, Selling Price, Barcode, Status, Description</span>. Zero dummy records.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => api.downloadInventoryTemplate()}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors shadow-xs"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 dark:bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors shadow-xs"
                   >
                     <Download className="w-4 h-4" />
                     Download Items Template (.xlsx)
@@ -2308,13 +2308,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 {/* Item Export Card */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-4">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <div className="inline-flex p-2 rounded-lg bg-emerald-50 text-emerald-600">
+                    <div className="inline-flex p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
                       <FileSpreadsheet className="w-5 h-5" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">Export Items Master to Excel</h3>
-                    <p className="text-xs text-slate-500 leading-relaxed">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Export Items Master to Excel</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Generates an Excel spreadsheet containing active and disabled catalog items, aggregated warehouse balances, and unit prices. All text cells are formula-injection sanitized.
                     </p>
                   </div>
@@ -2330,11 +2330,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </div>
 
               {/* Items Import Workspace */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Upload className="w-4 h-4 text-sky-600" />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                      <Upload className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                       Import Items from Spreadsheet
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
@@ -2348,14 +2348,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                         setImportPreview(null);
                         setImportFile(null);
                       }}
-                      className="text-xs text-slate-500 hover:text-slate-800 underline"
+                      className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline"
                     >
                       Clear & Choose Another File
                     </button>
                   )}
                 </div>
 
-                <div className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center hover:border-sky-400 transition-colors bg-slate-50/50">
+                <div className="border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center hover:border-sky-400 transition-colors bg-slate-50/50 dark:bg-slate-950/50">
                   <input
                     type="file"
                     accept=".xlsx, .xls"
@@ -2365,7 +2365,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   />
                   <label htmlFor="hub-item-excel-input" className="cursor-pointer flex flex-col items-center gap-2">
                     <Upload className="w-10 h-10 text-slate-400" />
-                    <span className="font-bold text-sm text-slate-700">
+                    <span className="font-bold text-sm text-slate-700 dark:text-slate-300">
                       {importFile ? importFile.name : 'Select or drop items spreadsheet (.xlsx)'}
                     </span>
                     <span className="text-xs text-slate-400">
@@ -2378,34 +2378,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   <div className="space-y-4 pt-2">
                     {/* Summary Counters */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-center">
-                        <span className="text-[10px] text-slate-500 font-semibold uppercase">Total Rows</span>
-                        <p className="text-lg font-bold text-slate-800 tabular-nums mt-0.5">{importPreview.total_rows}</p>
+                      <div className="bg-slate-50 dark:bg-slate-950/60 p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-center">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Total Rows</span>
+                        <p className="text-lg font-bold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">{importPreview.total_rows}</p>
                       </div>
-                      <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-200 text-center">
-                        <span className="text-[10px] text-emerald-700 font-semibold uppercase">Valid Records</span>
-                        <p className="text-lg font-bold text-emerald-700 tabular-nums mt-0.5">{importPreview.valid_rows}</p>
+                      <div className="bg-emerald-50 dark:bg-emerald-950/40 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/70 text-center">
+                        <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold uppercase">Valid Records</span>
+                        <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">{importPreview.valid_rows}</p>
                       </div>
-                      <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-center">
-                        <span className="text-[10px] text-amber-700 font-semibold uppercase">Existing SKU Duplicates</span>
-                        <p className="text-lg font-bold text-amber-700 tabular-nums mt-0.5">{importPreview.duplicate_rows}</p>
+                      <div className="bg-amber-50 dark:bg-amber-950/40 p-3 rounded-lg border border-amber-200 dark:border-amber-800/70 text-center">
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold uppercase">Existing SKU Duplicates</span>
+                        <p className="text-lg font-bold text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{importPreview.duplicate_rows}</p>
                       </div>
-                      <div className="bg-rose-50 p-3 rounded-lg border border-rose-200 text-center">
-                        <span className="text-[10px] text-rose-700 font-semibold uppercase">Invalid Rows</span>
-                        <p className="text-lg font-bold text-rose-700 tabular-nums mt-0.5">{importPreview.invalid_rows}</p>
+                      <div className="bg-rose-50 dark:bg-rose-950/40 p-3 rounded-lg border border-rose-200 dark:border-rose-800/70 text-center">
+                        <span className="text-[10px] text-rose-700 dark:text-rose-300 font-semibold uppercase">Invalid Rows</span>
+                        <p className="text-lg font-bold text-rose-700 dark:text-rose-300 tabular-nums mt-0.5">{importPreview.invalid_rows}</p>
                       </div>
                     </div>
 
                     {/* Duplicate Strategy & Commit Row */}
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-800 block">
+                        <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
                           Handling for Existing Item Codes (Duplicates)
                         </label>
                         <select
                           value={duplicatePolicy}
                           onChange={(e) => setDuplicatePolicy(e.target.value as 'skip' | 'update')}
-                          className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium focus:ring-2 focus:ring-sky-500"
+                          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-xs font-medium focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                         >
                           <option value="skip">Skip duplicates (preserve existing records)</option>
                           <option value="update">Update existing records with new spreadsheet values</option>
@@ -2423,14 +2423,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </div>
 
                     {/* Preview Table */}
-                    <div className="border border-slate-200 rounded-xl overflow-hidden">
-                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 flex items-center justify-between">
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                         <span>Spreadsheet Rows Validation Preview</span>
                         <span className="text-slate-400 font-normal text-[11px]">Showing parsed rows</span>
                       </div>
                       <div className="max-h-72 overflow-y-auto overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 sticky top-0">
+                          <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800 sticky top-0">
                             <tr>
                               <th className="py-2 px-3">Row</th>
                               <th className="py-2 px-3">Code</th>
@@ -2443,30 +2443,30 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                               <th className="py-2 px-3">Validation Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100">
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {importPreview.preview_items?.map((it: any) => (
-                              <tr key={it.row_number} className={`hover:bg-slate-50/50 ${!it.is_valid ? 'bg-rose-50/30' : ''}`}>
+                              <tr key={it.row_number} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/60 ${!it.is_valid ? 'bg-rose-50/30 dark:bg-rose-950/40' : ''}`}>
                                 <td className="py-2 px-3 font-mono text-slate-400">#{it.row_number}</td>
-                                <td className="py-2 px-3 font-mono font-bold text-slate-900">{it.code || '—'}</td>
-                                <td className="py-2 px-3 font-medium text-slate-800">{it.name || '—'}</td>
-                                <td className="py-2 px-3 text-slate-600">{it.category || '—'}</td>
-                                <td className="py-2 px-3 text-slate-600">{it.uom || '—'}</td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-900 dark:text-slate-100">{it.code || '—'}</td>
+                                <td className="py-2 px-3 font-medium text-slate-800 dark:text-slate-200">{it.name || '—'}</td>
+                                <td className="py-2 px-3 text-slate-600 dark:text-slate-300">{it.category || '—'}</td>
+                                <td className="py-2 px-3 text-slate-600 dark:text-slate-300">{it.uom || '—'}</td>
                                 <td className="py-2 px-3 text-right tabular-nums">₹{it.cost_price || 0}</td>
                                 <td className="py-2 px-3 text-right tabular-nums">₹{it.selling_price || 0}</td>
                                 <td className="py-2 px-3 capitalize">{it.status}</td>
                                 <td className="py-2 px-3">
                                   {it.is_valid ? (
                                     it.is_duplicate ? (
-                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70">
                                         Existing SKU ({duplicatePolicy === 'update' ? 'Will Update' : 'Will Skip'})
                                       </span>
                                     ) : (
-                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
                                         Ready to Create
                                       </span>
                                     )
                                   ) : (
-                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title={it.errors?.join(', ')}>
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70" title={it.errors?.join(', ')}>
                                       Invalid: {it.errors?.join('; ')}
                                     </span>
                                   )}
@@ -2490,20 +2490,20 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             <div className="space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Category Template Card */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-4">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <div className="inline-flex p-2 rounded-lg bg-sky-50 text-sky-600">
+                    <div className="inline-flex p-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400">
                       <Download className="w-5 h-5" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">Official Categories Spreadsheet Template</h3>
-                    <p className="text-xs text-slate-500 leading-relaxed">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Official Categories Spreadsheet Template</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Download the official blank template with verified schema headers: <span className="font-mono text-[11px]">Category Code, Category Name, Description, Status</span>. Free of demo or fake categories.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => api.downloadCategoryTemplate()}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors shadow-xs"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 dark:bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors shadow-xs"
                   >
                     <Download className="w-4 h-4" />
                     Download Categories Template (.xlsx)
@@ -2511,13 +2511,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 {/* Category Export Card */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-4">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <div className="inline-flex p-2 rounded-lg bg-emerald-50 text-emerald-600">
+                    <div className="inline-flex p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
                       <FolderTree className="w-5 h-5" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">Export Categories to Excel</h3>
-                    <p className="text-xs text-slate-500 leading-relaxed">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Export Categories to Excel</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Export all item categories with active status, code identifiers, and descriptions. Output files are sanitized against formula injection.
                     </p>
                   </div>
@@ -2533,11 +2533,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </div>
 
               {/* Categories Import Workspace */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Upload className="w-4 h-4 text-sky-600" />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                      <Upload className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                       Import Categories from Spreadsheet
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
@@ -2551,14 +2551,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                         setCatImportPreview(null);
                         setCatImportFile(null);
                       }}
-                      className="text-xs text-slate-500 hover:text-slate-800 underline"
+                      className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline"
                     >
                       Clear & Choose Another File
                     </button>
                   )}
                 </div>
 
-                <div className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center hover:border-sky-400 transition-colors bg-slate-50/50">
+                <div className="border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center hover:border-sky-400 transition-colors bg-slate-50/50 dark:bg-slate-950/50">
                   <input
                     type="file"
                     accept=".xlsx, .xls"
@@ -2568,7 +2568,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   />
                   <label htmlFor="hub-cat-excel-input" className="cursor-pointer flex flex-col items-center gap-2">
                     <Upload className="w-10 h-10 text-slate-400" />
-                    <span className="font-bold text-sm text-slate-700">
+                    <span className="font-bold text-sm text-slate-700 dark:text-slate-300">
                       {catImportFile ? catImportFile.name : 'Select or drop categories spreadsheet (.xlsx)'}
                     </span>
                     <span className="text-xs text-slate-400">
@@ -2581,34 +2581,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   <div className="space-y-4 pt-2">
                     {/* Summary Counters */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-center">
-                        <span className="text-[10px] text-slate-500 font-semibold uppercase">Total Rows</span>
-                        <p className="text-lg font-bold text-slate-800 tabular-nums mt-0.5">{catImportPreview.total_rows}</p>
+                      <div className="bg-slate-50 dark:bg-slate-950/60 p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-center">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Total Rows</span>
+                        <p className="text-lg font-bold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">{catImportPreview.total_rows}</p>
                       </div>
-                      <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-200 text-center">
-                        <span className="text-[10px] text-emerald-700 font-semibold uppercase">Valid Categories</span>
-                        <p className="text-lg font-bold text-emerald-700 tabular-nums mt-0.5">{catImportPreview.valid_rows}</p>
+                      <div className="bg-emerald-50 dark:bg-emerald-950/40 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/70 text-center">
+                        <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold uppercase">Valid Categories</span>
+                        <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">{catImportPreview.valid_rows}</p>
                       </div>
-                      <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-center">
-                        <span className="text-[10px] text-amber-700 font-semibold uppercase">Existing Duplicates</span>
-                        <p className="text-lg font-bold text-amber-700 tabular-nums mt-0.5">{catImportPreview.duplicate_rows}</p>
+                      <div className="bg-amber-50 dark:bg-amber-950/40 p-3 rounded-lg border border-amber-200 dark:border-amber-800/70 text-center">
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold uppercase">Existing Duplicates</span>
+                        <p className="text-lg font-bold text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{catImportPreview.duplicate_rows}</p>
                       </div>
-                      <div className="bg-rose-50 p-3 rounded-lg border border-rose-200 text-center">
-                        <span className="text-[10px] text-rose-700 font-semibold uppercase">Invalid Rows</span>
-                        <p className="text-lg font-bold text-rose-700 tabular-nums mt-0.5">{catImportPreview.invalid_rows}</p>
+                      <div className="bg-rose-50 dark:bg-rose-950/40 p-3 rounded-lg border border-rose-200 dark:border-rose-800/70 text-center">
+                        <span className="text-[10px] text-rose-700 dark:text-rose-300 font-semibold uppercase">Invalid Rows</span>
+                        <p className="text-lg font-bold text-rose-700 dark:text-rose-300 tabular-nums mt-0.5">{catImportPreview.invalid_rows}</p>
                       </div>
                     </div>
 
                     {/* Duplicate Strategy & Commit Row */}
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-800 block">
+                        <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
                           Handling for Existing Category Codes (Duplicates)
                         </label>
                         <select
                           value={catDuplicatePolicy}
                           onChange={(e) => setCatDuplicatePolicy(e.target.value as 'skip' | 'update')}
-                          className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium focus:ring-2 focus:ring-sky-500"
+                          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-xs font-medium focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                         >
                           <option value="skip">Skip duplicates (preserve existing records)</option>
                           <option value="update">Update existing records with new spreadsheet values</option>
@@ -2626,14 +2626,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </div>
 
                     {/* Preview Table */}
-                    <div className="border border-slate-200 rounded-xl overflow-hidden">
-                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 flex items-center justify-between">
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                         <span>Spreadsheet Categories Validation Preview</span>
                         <span className="text-slate-400 font-normal text-[11px]">Showing parsed rows</span>
                       </div>
                       <div className="max-h-72 overflow-y-auto overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 sticky top-0">
+                          <thead className="bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800 sticky top-0">
                             <tr>
                               <th className="py-2 px-3">Row</th>
                               <th className="py-2 px-3">Category Code</th>
@@ -2643,27 +2643,27 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                               <th className="py-2 px-3">Validation Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100">
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {catImportPreview.preview_categories?.map((c: any) => (
-                              <tr key={c.row_number} className={`hover:bg-slate-50/50 ${!c.is_valid ? 'bg-rose-50/30' : ''}`}>
+                              <tr key={c.row_number} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/60 ${!c.is_valid ? 'bg-rose-50/30 dark:bg-rose-950/40' : ''}`}>
                                 <td className="py-2 px-3 font-mono text-slate-400">#{c.row_number}</td>
-                                <td className="py-2 px-3 font-mono font-bold text-slate-900">{c.code || '—'}</td>
-                                <td className="py-2 px-3 font-medium text-slate-800">{c.name || '—'}</td>
-                                <td className="py-2 px-3 text-slate-600 max-w-xs truncate">{c.description || '—'}</td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-900 dark:text-slate-100">{c.code || '—'}</td>
+                                <td className="py-2 px-3 font-medium text-slate-800 dark:text-slate-200">{c.name || '—'}</td>
+                                <td className="py-2 px-3 text-slate-600 dark:text-slate-300 max-w-xs truncate">{c.description || '—'}</td>
                                 <td className="py-2 px-3 capitalize">{c.status}</td>
                                 <td className="py-2 px-3">
                                   {c.is_valid ? (
                                     c.is_duplicate ? (
-                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70">
                                         Existing Code ({catDuplicatePolicy === 'update' ? 'Will Update' : 'Will Skip'})
                                       </span>
                                     ) : (
-                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
                                         Ready to Create
                                       </span>
                                     )
                                   ) : (
-                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title={c.errors?.join(', ')}>
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70" title={c.errors?.join(', ')}>
                                       Invalid: {c.errors?.join('; ')}
                                     </span>
                                   )}
@@ -2686,14 +2686,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* MANDATORY POPUP: REORDER POPUP MODAL */}
       {/* ========================================================== */}
       {reorderModalItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-slate-900">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Online Supplier Reorder Request
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Automated reorder dispatch with protected supplier negotiation link
                 </p>
               </div>
@@ -2702,7 +2702,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   setReorderModalItem(null);
                   setGeneratedReorderResult(null);
                 }}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2711,9 +2711,9 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             {/* If Already Generated in this turn */}
             {generatedReorderResult ? (
               <div className="p-6 space-y-4 text-xs">
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 space-y-2">
                   <div className="flex items-center gap-2">
-                    <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span className="font-bold text-sm">
                       Reorder {generatedReorderResult.reorder_no} Dispatched
                     </span>
@@ -2724,8 +2724,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   </p>
                 </div>
 
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
-                  <span className="font-semibold text-slate-700 block">
+                <div className="bg-slate-50 dark:bg-slate-950/60 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300 block">
                     Protected Supplier Confirmation Link:
                   </span>
                   <div className="flex items-center gap-2">
@@ -2733,7 +2733,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       type="text"
                       readOnly
                       value={generatedReorderResult.supplier_link || ''}
-                      className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-lg font-mono text-[11px]"
+                      className="flex-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-[11px] text-slate-900 dark:text-slate-100"
                     />
                     <button
                       type="button"
@@ -2764,7 +2764,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       setGeneratedReorderResult(null);
                       setActiveTab('reorders');
                     }}
-                    className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 font-semibold"
+                    className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
                   >
                     View in Reorders Tab
                   </button>
@@ -2773,24 +2773,24 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             ) : (
               <form onSubmit={handleDispatchReorder} className="p-6 space-y-4 text-xs">
                 {/* Item Summary Grid */}
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                   <div>
                     <span className="text-slate-400 text-[10px]">Item Code / SKU</span>
-                    <p className="font-mono font-bold text-slate-800 mt-0.5">{reorderModalItem.code}</p>
+                    <p className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">{reorderModalItem.code}</p>
                   </div>
                   <div>
                     <span className="text-slate-400 text-[10px]">Item Name</span>
-                    <p className="font-semibold text-slate-800 mt-0.5 truncate">{reorderModalItem.name}</p>
+                    <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5 truncate">{reorderModalItem.name}</p>
                   </div>
                   <div>
                     <span className="text-slate-400 text-[10px]">Available Stock</span>
-                    <p className="font-bold text-rose-600 mt-0.5 tabular-nums">
+                    <p className="font-bold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
                       {reorderModalItem.total_on_hand} {reorderModalItem.uom_symbol || ''}
                     </p>
                   </div>
                   <div>
                     <span className="text-slate-400 text-[10px]">Min Threshold</span>
-                    <p className="font-bold text-slate-800 mt-0.5 tabular-nums">
+                    <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 tabular-nums">
                       {reorderModalItem.min_stock_level}
                     </p>
                   </div>
@@ -2798,14 +2798,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                 {/* Supplier Selection */}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Select Registered Supplier <span className="text-rose-500">*</span>
                   </label>
                   <select
                     required
                     value={reorderSupplierId}
                     onChange={(e) => setReorderSupplierId(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Choose Supplier from Directory --</option>
                     {suppliers.map((s) => (
@@ -2818,12 +2818,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
                 {/* Supplier Email from PostgreSQL */}
                 {selectedSupplier && (
-                  <div className="p-3 rounded-lg bg-sky-50/60 border border-sky-100 flex items-center justify-between">
+                  <div className="p-3 rounded-lg bg-sky-50/60 dark:bg-sky-950/40 border border-sky-100 dark:border-sky-800/70 flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] text-sky-700 font-semibold uppercase tracking-wider block">
+                      <span className="text-[10px] text-sky-700 dark:text-sky-300 font-semibold uppercase tracking-wider block">
                         Verified Supplier Email (from Database)
                       </span>
-                      <p className="font-mono font-medium text-slate-900 mt-0.5">
+                      <p className="font-mono font-medium text-slate-900 dark:text-slate-100 mt-0.5">
                         {selectedSupplier.email || 'No email recorded'}
                       </p>
                     </div>
@@ -2836,7 +2836,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 {/* Reorder Details Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Reorder Quantity <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -2845,12 +2845,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       required
                       value={reorderQty}
                       onChange={(e) => setReorderQty(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Proposed Unit Price (₹) <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -2859,13 +2859,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       required
                       value={reorderUnitPrice}
                       onChange={(e) => setReorderUnitPrice(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 </div>
 
                 {/* Calculated Order Total */}
-                <div className="p-3 bg-slate-900 text-white rounded-lg flex items-center justify-between">
+                <div className="p-3 bg-slate-900 dark:bg-sky-600 text-white rounded-lg flex items-center justify-between">
                   <span className="text-slate-300 font-medium">Calculated Order Total:</span>
                   <span className="text-base font-extrabold font-mono text-sky-400">
                     ₹{((parseFloat(reorderQty) || 0) * (parseFloat(reorderUnitPrice) || 0)).toFixed(2)}
@@ -2873,34 +2873,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Expected Delivery Date
                   </label>
                   <input
                     type="date"
                     value={reorderDate}
                     onChange={(e) => setReorderDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Buyer Notes & Special Instructions
                   </label>
                   <textarea
                     rows={2}
                     value={reorderNotes}
                     onChange={(e) => setReorderNotes(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setReorderModalItem(null)}
-                    className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 font-semibold"
+                    className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
                   >
                     Cancel
                   </button>
@@ -2923,18 +2923,18 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* REVIEW COUNTEROFFER / REORDER DETAILS MODAL */}
       {/* ========================================================== */}
       {reviewReorder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-slate-900">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Reorder Negotiation: {reviewReorder.reorder_no}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Item: {reviewReorder.item_name} ({reviewReorder.item_code}) · Supplier: {reviewReorder.supplier_name}
                 </p>
               </div>
-              <button onClick={() => setReviewReorder(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setReviewReorder(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2943,8 +2943,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               {/* Side-by-Side Comparison if Counteroffer */}
               {reviewReorder.status === 'counteroffer_received' ? (
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2">
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">
                       Original Buyer Proposal
                     </span>
                     <div className="space-y-1 font-mono text-xs">
@@ -2955,8 +2955,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-2">
-                    <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider block">
+                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 space-y-2">
+                    <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 uppercase tracking-wider block">
                       Supplier Counteroffer
                     </span>
                     <div className="space-y-1 font-mono text-xs">
@@ -2966,26 +2966,26 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       <div>Delivery: {reviewReorder.counter_delivery_date || 'Standard'}</div>
                     </div>
                     {reviewReorder.supplier_response_notes && (
-                      <p className="text-[11px] italic mt-2 text-amber-800">
+                      <p className="text-[11px] italic mt-2 text-amber-800 dark:text-amber-300">
                         "{reviewReorder.supplier_response_notes}"
                       </p>
                     )}
                   </div>
                 </div>
               ) : (
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
                   <div className="grid grid-cols-3 gap-2">
                     <div>
                       <span className="text-slate-400 text-[10px]">Status</span>
-                      <p className="font-bold text-slate-800 capitalize mt-0.5">{reviewReorder.status.replace(/_/g, ' ')}</p>
+                      <p className="font-bold text-slate-800 dark:text-slate-200 capitalize mt-0.5">{reviewReorder.status.replace(/_/g, ' ')}</p>
                     </div>
                     <div>
                       <span className="text-slate-400 text-[10px]">Quantity</span>
-                      <p className="font-bold text-slate-800 mt-0.5">{reviewReorder.quantity}</p>
+                      <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">{reviewReorder.quantity}</p>
                     </div>
                     <div>
                       <span className="text-slate-400 text-[10px]">Total Amount</span>
-                      <p className="font-bold text-sky-700 mt-0.5">₹{reviewReorder.total_amount?.toFixed(2)}</p>
+                      <p className="font-bold text-sky-700 dark:text-sky-300 mt-0.5">₹{reviewReorder.total_amount?.toFixed(2)}</p>
                     </div>
                   </div>
                 </div>
@@ -2993,8 +2993,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               {/* Actions Available for Counteroffer */}
               {reviewReorder.status === 'counteroffer_received' && (
-                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-4">
-                  <h4 className="font-bold text-slate-800">Buyer Decision</h4>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200">Buyer Decision</h4>
 
                   <div className="flex items-center gap-2">
                     <button
@@ -3007,8 +3007,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </button>
                   </div>
 
-                  <form onSubmit={handleReviseOffer} className="pt-3 border-t border-slate-200 space-y-3">
-                    <h5 className="font-semibold text-slate-700">Or Counter-Propose (Revise Offer):</h5>
+                  <form onSubmit={handleReviseOffer} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <h5 className="font-semibold text-slate-700 dark:text-slate-300">Or Counter-Propose (Revise Offer):</h5>
                     <div className="grid grid-cols-3 gap-2">
                       <input
                         type="number"
@@ -3017,7 +3017,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                         placeholder="New Unit Price"
                         value={revisePrice}
                         onChange={(e) => setRevisePrice(e.target.value)}
-                        className="px-2.5 py-1.5 border border-slate-200 rounded-md font-mono text-xs"
+                        className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md font-mono text-xs bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                       />
                       <input
                         type="number"
@@ -3026,13 +3026,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                         placeholder="New Quantity"
                         value={reviseQty}
                         onChange={(e) => setReviseQty(e.target.value)}
-                        className="px-2.5 py-1.5 border border-slate-200 rounded-md font-mono text-xs"
+                        className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md font-mono text-xs bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                       />
                       <input
                         type="date"
                         value={reviseDate}
                         onChange={(e) => setReviseDate(e.target.value)}
-                        className="px-2.5 py-1.5 border border-slate-200 rounded-md text-xs"
+                        className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <textarea
@@ -3040,7 +3040,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                       placeholder="Notes explaining your revised proposal"
                       value={reviseNotes}
                       onChange={(e) => setReviseNotes(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-md text-xs"
+                      className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md text-xs bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <button
                       type="submit"
@@ -3055,13 +3055,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               {/* Cancellation */}
               {reviewReorder.status !== 'accepted' && reviewReorder.status !== 'cancelled' && (
-                <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
                   <input
                     type="text"
                     placeholder="Cancellation reason..."
                     value={cancelReason}
                     onChange={(e) => setCancelReason(e.target.value)}
-                    className="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                    className="flex-1 px-3 py-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
                   />
                   <button
                     type="button"
@@ -3075,10 +3075,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               )}
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <div className="px-6 py-3 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex justify-end">
               <button
                 onClick={() => setReviewReorder(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-100 text-xs font-semibold"
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
               >
                 Close
               </button>
@@ -3091,52 +3091,52 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* VIEW ITEM DETAILS MODAL */}
       {/* ========================================================== */}
       {viewItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-900">{viewItem.name}</h3>
-                <p className="text-xs font-mono text-slate-500 mt-0.5">{viewItem.code}</p>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{viewItem.name}</h3>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">{viewItem.code}</p>
               </div>
-              <button onClick={() => setViewItem(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setViewItem(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-6 space-y-4 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 text-[10px]">On Hand</span>
-                  <p className="text-base font-bold text-slate-900 tabular-nums">{viewItem.total_on_hand}</p>
+                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">{viewItem.total_on_hand}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 text-[10px]">Min Stock</span>
-                  <p className="text-base font-bold text-slate-900 tabular-nums">{viewItem.min_stock_level}</p>
+                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">{viewItem.min_stock_level}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 text-[10px]">Cost Price</span>
-                  <p className="text-base font-bold text-slate-900 tabular-nums">₹{viewItem.cost_price?.toFixed(2)}</p>
+                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">₹{viewItem.cost_price?.toFixed(2)}</p>
                 </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 text-[10px]">Selling Price</span>
-                  <p className="text-base font-bold text-slate-900 tabular-nums">₹{viewItem.selling_price?.toFixed(2)}</p>
+                  <p className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">₹{viewItem.selling_price?.toFixed(2)}</p>
                 </div>
               </div>
 
               {/* Warehouse Balances */}
               <div>
-                <h4 className="font-bold text-slate-800 mb-2">Warehouse Stock Balances</h4>
+                <h4 className="font-bold text-slate-800 dark:text-slate-200 mb-2">Warehouse Stock Balances</h4>
                 {(!viewItem.balances || viewItem.balances.length === 0) ? (
                   <p className="text-slate-400 italic">No inventory currently held in any warehouse.</p>
                 ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
                     {viewItem.balances.map((b) => (
                       <div key={b.warehouse_id} className="p-2.5 flex items-center justify-between">
                         <div>
-                          <span className="font-medium text-slate-800">{b.warehouse_name}</span>
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{b.warehouse_name}</span>
                           <span className="text-[10px] font-mono text-slate-400 ml-2">({b.warehouse_code})</span>
                         </div>
-                        <span className="font-bold text-slate-900 tabular-nums">{b.quantity}</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">{b.quantity}</span>
                       </div>
                     ))}
                   </div>
@@ -3145,16 +3145,16 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
 
               {viewItem.description && (
                 <div>
-                  <span className="font-semibold text-slate-600 block mb-1">Description</span>
-                  <p className="text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-100">{viewItem.description}</p>
+                  <span className="font-semibold text-slate-600 dark:text-slate-300 block mb-1">Description</span>
+                  <p className="text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">{viewItem.description}</p>
                 </div>
               )}
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <div className="px-6 py-3 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex justify-end">
               <button
                 onClick={() => setViewItem(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-100 text-xs font-semibold"
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
               >
                 Close
               </button>
@@ -3167,10 +3167,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ADD / EDIT ITEM MASTER MODAL */}
       {/* ========================================================== */}
       {(isAddItemOpen || editItem) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-              <h3 className="text-base font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {editItem ? `Edit Item: ${editItem.name}` : 'Register New Inventory Item'}
               </h3>
               <button
@@ -3178,7 +3178,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   setIsAddItemOpen(false);
                   setEditItem(null);
                 }}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3187,7 +3187,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
             <form onSubmit={handleSaveItem} className="p-6 space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Item Code / SKU <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -3195,13 +3195,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     required
                     value={itemForm.code}
                     onChange={(e) => setItemForm({ ...itemForm, code: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     placeholder="SKU-00001"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Item Name <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -3209,17 +3209,17 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     required
                     value={itemForm.name}
                     onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                     placeholder="e.g. Hex Bolt M8x20mm"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Category</label>
                   <select
                     value={itemForm.category_id}
                     onChange={(e) => setItemForm({ ...itemForm, category_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- No Category --</option>
                     {categories.map((c) => (
@@ -3231,11 +3231,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Unit of Measure</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Unit of Measure</label>
                   <select
                     value={itemForm.uom_id}
                     onChange={(e) => setItemForm({ ...itemForm, uom_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- No UOM --</option>
                     {uoms.map((u) => (
@@ -3247,21 +3247,21 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Barcode / UPC</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Barcode / UPC</label>
                   <input
                     type="text"
                     value={itemForm.barcode}
                     onChange={(e) => setItemForm({ ...itemForm, barcode: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Status</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
                   <select
                     value={itemForm.status}
                     onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   >
                     <option value="active">Active</option>
                     <option value="disabled">Disabled</option>
@@ -3269,46 +3269,46 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Min Stock Threshold</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Min Stock Threshold</label>
                   <input
                     type="number"
                     step="1"
                     value={itemForm.min_stock_level}
                     onChange={(e) => setItemForm({ ...itemForm, min_stock_level: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Reorder Quantity</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Reorder Quantity</label>
                   <input
                     type="number"
                     step="1"
                     value={itemForm.reorder_quantity}
                     onChange={(e) => setItemForm({ ...itemForm, reorder_quantity: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Cost Price (₹)</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Cost Price (₹)</label>
                   <input
                     type="number"
                     step="0.01"
                     value={itemForm.cost_price}
                     onChange={(e) => setItemForm({ ...itemForm, cost_price: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Selling Price (₹)</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Selling Price (₹)</label>
                   <input
                     type="number"
                     step="0.01"
                     value={itemForm.selling_price}
                     onChange={(e) => setItemForm({ ...itemForm, selling_price: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
@@ -3316,11 +3316,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 {!editItem && (
                   <>
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Initial Warehouse</label>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Initial Warehouse</label>
                       <select
                         value={itemForm.initial_warehouse_id}
                         onChange={(e) => setItemForm({ ...itemForm, initial_warehouse_id: e.target.value })}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                       >
                         <option value="">-- No Opening Stock --</option>
                         {warehouses.map((w) => (
@@ -3332,37 +3332,37 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Opening Quantity</label>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Opening Quantity</label>
                       <input
                         type="number"
                         step="1"
                         value={itemForm.initial_quantity}
                         onChange={(e) => setItemForm({ ...itemForm, initial_quantity: e.target.value })}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                       />
                     </div>
                   </>
                 )}
 
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">Description</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Description</label>
                   <textarea
                     rows={2}
                     value={itemForm.description}
                     onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
                     setIsAddItemOpen(false);
                     setEditItem(null);
                   }}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 font-semibold"
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
                 >
                   Cancel
                 </button>
@@ -3382,34 +3382,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* DELETE / DISABLE ITEM CONFIRMATION */}
       {/* ========================================================== */}
       {deleteItemTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
             <div className="flex items-start gap-3">
-              <div className="p-2 rounded-full bg-rose-50 text-rose-600">
+              <div className="p-2 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Confirm Item Removal</h3>
-                <p className="text-slate-500 mt-1">
-                  Are you sure you want to delete <span className="font-semibold text-slate-800">{deleteItemTarget.name}</span> ({deleteItemTarget.code})?
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Confirm Item Removal</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-1">
+                  Are you sure you want to delete <span className="font-semibold text-slate-800 dark:text-slate-200">{deleteItemTarget.name}</span> ({deleteItemTarget.code})?
                 </p>
               </div>
             </div>
 
-            <p className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-500">
+            <p className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
               Items with recorded stock transactions cannot be permanently erased to maintain ledger audit integrity. You may disable the item instead.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 onClick={() => setDeleteItemTarget(null)}
-                className="px-3 py-1.5 border border-slate-300 text-slate-700 rounded-lg font-semibold hover:bg-slate-50"
+                className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60"
               >
                 Cancel
               </button>
               <button
                 onClick={() => handleDeleteItemConfirm(true)}
-                className="px-3 py-1.5 border border-amber-300 bg-amber-50 text-amber-800 rounded-lg font-semibold hover:bg-amber-100"
+                className="px-3 py-1.5 border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 rounded-lg font-semibold hover:bg-amber-100 dark:hover:bg-amber-950/60"
               >
                 Disable Item
               </button>
@@ -3428,29 +3428,29 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* IMPORT EXCEL MODAL */}
       {/* ========================================================== */}
       {isImportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-bold text-slate-900">Import Inventory Items from Excel</h3>
-              <button onClick={() => setIsImportOpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Import Inventory Items from Excel</h3>
+              <button onClick={() => setIsImportOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <p className="text-slate-600">
+              <p className="text-slate-600 dark:text-slate-300">
                 Upload your item catalog spreadsheet in <span className="font-mono">.xlsx</span> format.
               </p>
               <button
                 type="button"
                 onClick={() => api.downloadInventoryTemplate()}
-                className="inline-flex items-center gap-1.5 text-xs text-sky-600 font-semibold hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs text-sky-600 dark:text-sky-400 font-semibold hover:underline"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download Spreadsheet Template
               </button>
 
-              <div className="border-2 border-dashed border-slate-200 rounded-xl p-6 text-center hover:border-sky-400 transition-colors">
+              <div className="border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center hover:border-sky-400 transition-colors">
                 <input
                   type="file"
                   accept=".xlsx, .xls"
@@ -3460,7 +3460,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 />
                 <label htmlFor="item-excel-input" className="cursor-pointer flex flex-col items-center gap-2">
                   <Upload className="w-8 h-8 text-slate-400" />
-                  <span className="font-semibold text-slate-700">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
                     {importFile ? importFile.name : 'Choose Excel spreadsheet'}
                   </span>
                   <span className="text-[11px] text-slate-400">Click to browse file from your computer</span>
@@ -3468,29 +3468,29 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </div>
 
               {importPreview && (
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
-                  <h4 className="font-bold text-slate-800">Preview Summary</h4>
+                <div className="bg-slate-50 dark:bg-slate-950/60 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200">Preview Summary</h4>
                   <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Total Rows</span>
-                      <p className="text-sm font-bold text-slate-800 tabular-nums">{importPreview.total_rows}</p>
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-200 tabular-nums">{importPreview.total_rows}</p>
                     </div>
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Valid</span>
-                      <p className="text-sm font-bold text-emerald-600 tabular-nums">{importPreview.valid_rows}</p>
+                      <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{importPreview.valid_rows}</p>
                     </div>
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Duplicates</span>
-                      <p className="text-sm font-bold text-amber-600 tabular-nums">{importPreview.duplicate_rows}</p>
+                      <p className="text-sm font-bold text-amber-600 dark:text-amber-400 tabular-nums">{importPreview.duplicate_rows}</p>
                     </div>
                   </div>
 
                   <div className="pt-2">
-                    <label className="block font-semibold text-slate-700 mb-1">Duplicate SKU Policy</label>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Duplicate SKU Policy</label>
                     <select
                       value={duplicatePolicy}
                       onChange={(e) => setDuplicatePolicy(e.target.value as 'skip' | 'update')}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
                     >
                       <option value="skip">Skip duplicates (preserve existing records)</option>
                       <option value="update">Update existing records with new spreadsheet values</option>
@@ -3500,11 +3500,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsImportOpen(false)}
-                className="px-3.5 py-1.5 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50"
+                className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60"
               >
                 Cancel
               </button>
@@ -3525,21 +3525,21 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* EDIT CATEGORY MODAL */}
       {/* ========================================================== */}
       {editCategoryTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Edit2 className="w-4 h-4 text-sky-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Edit2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                 Edit Category: {editCategoryTarget.name}
               </h3>
-              <button onClick={() => setEditCategoryTarget(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setEditCategoryTarget(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveEditCategory} className="space-y-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Category Code <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -3547,12 +3547,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   required
                   value={editCatCode}
                   onChange={(e) => setEditCatCode(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:bg-white focus:ring-2 focus:ring-sky-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg font-mono focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Category Name <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -3560,17 +3560,17 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   required
                   value={editCatName}
                   onChange={(e) => setEditCatName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Description</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Description</label>
                 <textarea
                   rows={2}
                   value={editCatDesc}
                   onChange={(e) => setEditCatDesc(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-sky-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-sky-500 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
@@ -3580,18 +3580,18 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                   id="cat-edit-active"
                   checked={editCatActive}
                   onChange={(e) => setEditCatActive(e.target.checked)}
-                  className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 h-4 w-4"
+                  className="rounded border-slate-300 dark:border-slate-700 text-sky-600 dark:text-sky-400 focus:ring-sky-500 h-4 w-4"
                 />
-                <label htmlFor="cat-edit-active" className="text-slate-700 font-semibold cursor-pointer">
+                <label htmlFor="cat-edit-active" className="text-slate-700 dark:text-slate-300 font-semibold cursor-pointer">
                   Active in Item Catalog
                 </label>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setEditCategoryTarget(null)}
-                  className="px-3.5 py-1.5 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50"
+                  className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   Cancel
                 </button>
@@ -3611,32 +3611,32 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* DELETE CATEGORY CONFIRMATION MODAL */}
       {/* ========================================================== */}
       {deleteCatTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
             <div className="flex items-start gap-3">
-              <div className="p-2 rounded-full bg-rose-50 text-rose-600 shrink-0">
+              <div className="p-2 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Confirm Category Deletion</h3>
-                <p className="text-slate-500 mt-1">
-                  Are you sure you want to permanently delete category <span className="font-semibold text-slate-800">{deleteCatTarget.name}</span> ({deleteCatTarget.code})?
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Confirm Category Deletion</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-1">
+                  Are you sure you want to permanently delete category <span className="font-semibold text-slate-800 dark:text-slate-200">{deleteCatTarget.name}</span> ({deleteCatTarget.code})?
                 </p>
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
-              <p className="font-semibold text-[11px] uppercase tracking-wider text-amber-800">Data Integrity Notice</p>
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 space-y-1">
+              <p className="font-semibold text-[11px] uppercase tracking-wider text-amber-800 dark:text-amber-300">Data Integrity Notice</p>
               <p className="text-[11px] leading-relaxed">
                 Categories referenced by active inventory items cannot be deleted to prevent orphaned SKU records. If items exist, this action will be safely rejected by the database.
               </p>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setDeleteCatTarget(null)}
-                className="px-3 py-1.5 border border-slate-300 text-slate-700 rounded-lg font-semibold hover:bg-slate-50 text-xs"
+                className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs"
               >
                 Cancel
               </button>
@@ -3657,32 +3657,32 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* IMPORT CATEGORIES MODAL (Opened from Categories Tab) */}
       {/* ========================================================== */}
       {isCatImportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <FolderTree className="w-5 h-5 text-sky-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <FolderTree className="w-5 h-5 text-sky-600 dark:text-sky-400" />
                 Import Categories from Excel
               </h3>
-              <button onClick={() => setIsCatImportOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setIsCatImportOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <p className="text-slate-600">
+              <p className="text-slate-600 dark:text-slate-300">
                 Upload your product category list in <span className="font-mono">.xlsx</span> or <span className="font-mono">.xls</span> format.
               </p>
               <button
                 type="button"
                 onClick={() => api.downloadCategoryTemplate()}
-                className="inline-flex items-center gap-1.5 text-xs text-sky-600 font-semibold hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs text-sky-600 dark:text-sky-400 font-semibold hover:underline"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download Blank Category Spreadsheet Template
               </button>
 
-              <div className="border-2 border-dashed border-slate-200 rounded-xl p-6 text-center hover:border-sky-400 transition-colors">
+              <div className="border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center hover:border-sky-400 transition-colors">
                 <input
                   type="file"
                   accept=".xlsx, .xls"
@@ -3692,7 +3692,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 />
                 <label htmlFor="cat-modal-excel-input" className="cursor-pointer flex flex-col items-center gap-2">
                   <Upload className="w-8 h-8 text-slate-400" />
-                  <span className="font-semibold text-slate-700">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
                     {catImportFile ? catImportFile.name : 'Choose Category Excel spreadsheet'}
                   </span>
                   <span className="text-[11px] text-slate-400">Click to browse file from your computer</span>
@@ -3700,29 +3700,29 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </div>
 
               {catImportPreview && (
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                  <h4 className="font-bold text-slate-800">Preview Summary</h4>
+                <div className="bg-slate-50 dark:bg-slate-950/60 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200">Preview Summary</h4>
                   <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Total Rows</span>
-                      <p className="text-sm font-bold text-slate-800 tabular-nums">{catImportPreview.total_rows}</p>
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-200 tabular-nums">{catImportPreview.total_rows}</p>
                     </div>
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Valid</span>
-                      <p className="text-sm font-bold text-emerald-600 tabular-nums">{catImportPreview.valid_rows}</p>
+                      <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{catImportPreview.valid_rows}</p>
                     </div>
-                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-400 text-[10px]">Duplicates</span>
-                      <p className="text-sm font-bold text-amber-600 tabular-nums">{catImportPreview.duplicate_rows}</p>
+                      <p className="text-sm font-bold text-amber-600 dark:text-amber-400 tabular-nums">{catImportPreview.duplicate_rows}</p>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Duplicate Code Policy</label>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Duplicate Code Policy</label>
                     <select
                       value={catDuplicatePolicy}
                       onChange={(e) => setCatDuplicatePolicy(e.target.value as 'skip' | 'update')}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
                     >
                       <option value="skip">Skip duplicates (preserve existing records)</option>
                       <option value="update">Update existing records with new spreadsheet values</option>
@@ -3732,11 +3732,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsCatImportOpen(false)}
-                className="px-3.5 py-1.5 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50"
+                className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60"
               >
                 Cancel
               </button>

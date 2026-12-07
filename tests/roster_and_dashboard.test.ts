@@ -1,12 +1,16 @@
 /**
- * NEXORA ERP — Automated Verification Suite (Tests A–F)
+ * NEXORA ERP — Automated Verification Suite (Tests A–H)
  * Covers:
  *  - Test A: Performance Roster API (POST/GET/PUT, validation, duplicate hardware, savepoint safety, RBAC, dept scope, pagination)
  *  - Test B: Role-Based Dashboard across 6 Personas (Super Admin, Admin/Mgmt, Production Mgr, Dept Supervisor, QC Inspector, Employee)
  *  - Test C: Charts, Filters, Empty States, Separate Excel & PDF Export Permissions
  *  - Test D: Dynamic Notifications Centre (real operational triggers, read/unread, mark-all-read, permission & scope isolation)
- *  - Test E: Fair Standard-Time Productivity, Zero-Double-Count Quality, Component vs Finished Readiness, Bottleneck Forecast
+ *  - Test E: Fair Standard-Time Productivity (BOTH gross_output default & accepted_output policy), Zero-Double-Count Quality,
+ *            Component vs Finished Readiness, Bottleneck Forecast
  *  - Test F: Scalability (500 employees, server-side pagination, concurrent requests, zero cross-department leakage)
+ *  - Test G: Registration latest_defaults persistence + Sidebar-only Dashboard config & canonical drilldown routes
+ *  - Test H: PostgreSQL 42P01/42703 non-suppression, Employee Edit/Assignment History, Bulk CSV Import/Upsert,
+ *            Dashboard Saved Filter Presets & Multi-Period Comparison
  */
 
 import test from 'node:test';
@@ -20,25 +24,31 @@ import type { DbPoolHandle, DbClientLike } from '../server/db';
 
 interface MockDbState {
   departments: Array<{ id: number; code: string; name: string; is_active: boolean; status: string }>;
-  roles: Array<{ id: number; code: string; name: string; is_active: boolean }>;
+  roles: Array<{ id: number; code: string; name: string; is_active: boolean; status?: string }>;
   performance_employees: Array<any>;
+  employee_edit_history: Array<any>;
   employee_performance_events: Array<any>;
   manufacturing_operations: Array<any>;
   products: Array<any>;
-  production_orders: Array<any>;
-  product_operation_mappings: Array<any>;
-  production_order_operation_wip: Array<any>;
-  finished_product_assemblies: Array<any>;
+  work_orders: Array<any>;
+  product_operation_structures: Array<any>;
+  wip_quantity_transactions: Array<any>;
+  production_assembly_records: Array<any>;
   employee_operation_assignments: Array<any>;
   manufacturing_shifts: Array<any>;
-  employee_operation_work_logs: Array<any>;
-  employee_reward_nominations: Array<any>;
+  hardware_production_events: Array<any>;
+  operation_quality_inspections: Array<any>;
+  production_downtime_logs: Array<any>;
+  employee_reward_records: Array<any>;
   performance_scoring_policies: Array<any>;
+  manufacturing_calendar_settings: Array<any>;
   dashboard_notifications: Array<any>;
   dashboard_notification_reads: Array<{ notification_id: number; user_id: number; read_at: string }>;
+  dashboard_filter_presets: Array<any>;
   manufacturing_audit_logs: Array<any>;
   simulateMissingUsersEmpIdColumn?: boolean;
   simulateDbFailure?: boolean;
+  simulateSchemaErrorCode?: '42P01' | '42703' | null;
 }
 
 function createEmptyDbState(): MockDbState {
@@ -46,20 +56,25 @@ function createEmptyDbState(): MockDbState {
     departments: [],
     roles: [],
     performance_employees: [],
+    employee_edit_history: [],
     employee_performance_events: [],
     manufacturing_operations: [],
     products: [],
-    production_orders: [],
-    product_operation_mappings: [],
-    production_order_operation_wip: [],
-    finished_product_assemblies: [],
+    work_orders: [],
+    product_operation_structures: [],
+    wip_quantity_transactions: [],
+    production_assembly_records: [],
     employee_operation_assignments: [],
     manufacturing_shifts: [],
-    employee_operation_work_logs: [],
-    employee_reward_nominations: [],
+    hardware_production_events: [],
+    operation_quality_inspections: [],
+    production_downtime_logs: [],
+    employee_reward_records: [],
     performance_scoring_policies: [],
+    manufacturing_calendar_settings: [],
     dashboard_notifications: [],
     dashboard_notification_reads: [],
+    dashboard_filter_presets: [],
     manufacturing_audit_logs: [],
   };
 }
@@ -67,6 +82,8 @@ function createEmptyDbState(): MockDbState {
 function createMockPgPool(state: MockDbState): DbPoolHandle {
   let nextEmpId = 100;
   let nextNotifId = 1;
+  let nextHistId = 1;
+  let nextPresetId = 1;
 
   const execQuery = async (rawSql: string, params: any[] = []): Promise<{ rows: any[]; rowCount: number }> => {
     const sql = rawSql.replace(/\s+/g, ' ').trim();
@@ -75,6 +92,16 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
     if (state.simulateDbFailure && !upper.startsWith('ROLLBACK')) {
       const err: any = new Error('connect ECONNREFUSED 127.0.0.1:5432 secret_password_never_leak');
       err.code = 'ECONNREFUSED';
+      throw err;
+    }
+
+    if (state.simulateSchemaErrorCode && upper.includes('FROM HARDWARE_PRODUCTION_EVENTS')) {
+      const err: any = new Error(
+        state.simulateSchemaErrorCode === '42P01'
+          ? 'relation "hardware_production_events" does not exist'
+          : 'column h.standard_time_snapshot_minutes does not exist'
+      );
+      err.code = state.simulateSchemaErrorCode;
       throw err;
     }
 
@@ -100,10 +127,15 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
       return { rows: [], rowCount: 0 };
     }
 
+    // Calendar settings
+    if (upper.includes('FROM MANUFACTURING_CALENDAR_SETTINGS')) {
+      return { rows: state.manufacturing_calendar_settings, rowCount: state.manufacturing_calendar_settings.length };
+    }
+
     // Departments
     if (upper.includes('FROM DEPARTMENTS')) {
       let rows = [...state.departments];
-      if (upper.includes('IS_ACTIVE = TRUE') || upper.includes("COALESCE(IS_ACTIVE, TRUE) = TRUE")) {
+      if (upper.includes('IS_ACTIVE = TRUE') || upper.includes('COALESCE(IS_ACTIVE, TRUE) = TRUE')) {
         rows = rows.filter((d) => d.is_active);
       }
       if (upper.includes('WHERE ID = $1') || upper.includes('ID = $1 AND')) {
@@ -122,8 +154,7 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
 
     if (upper.startsWith('INSERT INTO DEPARTMENTS')) {
       const id = Number(params[0]);
-      const existing = state.departments.find((d) => d.id === id);
-      if (!existing) {
+      if (!state.departments.find((d) => d.id === id)) {
         state.departments.push({
           id,
           code: String(params[1]),
@@ -158,6 +189,31 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
       return { rows: [], rowCount: 1 };
     }
 
+    // Employee edit history
+    if (upper.startsWith('INSERT INTO EMPLOYEE_EDIT_HISTORY')) {
+      const rec = {
+        id: nextHistId++,
+        employee_id: Number(params[0]),
+        emp_id: String(params[1]),
+        action: upper.includes("'CREATED'") ? 'created' : String(params[2]),
+        changed_fields: upper.includes("'CREATED'") ? JSON.parse(params[2]) : JSON.parse(params[3]),
+        before_values: upper.includes("'CREATED'") ? null : params[4] ? JSON.parse(params[4]) : null,
+        after_values: upper.includes("'CREATED'") ? JSON.parse(params[3]) : JSON.parse(params[5]),
+        changed_by: upper.includes("'CREATED'") ? params[4] : params[6],
+        ip_address: upper.includes("'CREATED'") ? params[5] : params[7],
+        created_at: new Date().toISOString(),
+      };
+      state.employee_edit_history.push(rec);
+      return { rows: [rec], rowCount: 1 };
+    }
+
+    if (upper.includes('FROM EMPLOYEE_EDIT_HISTORY')) {
+      const eid = Number(params[0]);
+      const empCode = String(params[1] || '');
+      const rows = state.employee_edit_history.filter((h) => h.employee_id === eid || h.emp_id === empCode);
+      return { rows, rowCount: rows.length };
+    }
+
     // Performance employees
     if (upper.startsWith('INSERT INTO PERFORMANCE_EMPLOYEES')) {
       const rec = {
@@ -173,10 +229,15 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
         designation: params[8],
         created_by: params[9],
         login_enabled: false,
-        is_active: true,
+        is_active: params.length >= 11 ? Boolean(params[9]) : true,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
+      // bulk-import passes (emp_id, first, last, hw, type, dept_id, dept, role_id, role_name, is_active, created_by)
+      if (params.length === 11) {
+        rec.is_active = Boolean(params[9]);
+        rec.created_by = params[10];
+      }
       state.performance_employees.push(rec);
       return { rows: [rec], rowCount: 1 };
     }
@@ -216,6 +277,20 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
         );
         return { rows, rowCount: rows.length };
       }
+      if (upper.includes('WHERE P.ID = $1 OR UPPER(TRIM(P.EMP_ID)) = UPPER(TRIM($2))')) {
+        rows = rows
+          .filter(
+            (e) =>
+              e.id === Number(params[0]) ||
+              String(e.emp_id || '').trim().toUpperCase() === String(params[1] || '').trim().toUpperCase()
+          )
+          .map((e) => {
+            const d = state.departments.find((x) => x.id === e.department_id);
+            const r = state.roles.find((x) => x.id === e.role_id);
+            return { ...e, department_name: d?.name || e.department, role_name: r?.name || e.designation };
+          });
+        return { rows, rowCount: rows.length };
+      }
       if (upper.includes('WHERE ID = $1 OR EMP_ID = $2')) {
         rows = rows.filter((e) => e.id === Number(params[0]) || e.emp_id === String(params[1]));
         return { rows, rowCount: rows.length };
@@ -232,7 +307,29 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
         rows = rows.filter((e) => e.department_id === Number(params[0]) && e.is_active);
         return { rows, rowCount: rows.length };
       }
-      // Roster list query with dynamic WHERE 1=1 filters
+      if (upper.includes('ORDER BY P.CREATED_AT DESC') && upper.includes('LIMIT 1')) {
+        if (upper.includes("LOWER(COALESCE(D.NAME, P.DEPARTMENT, '')) = LOWER($1)")) {
+          const deptName = String(params[0] || '').toLowerCase();
+          rows = rows.filter((e) => {
+            const d = state.departments.find((x) => x.id === e.department_id);
+            return String(d?.name || e.department || '').toLowerCase() === deptName;
+          });
+        } else if (upper.includes('P.DEPARTMENT_ID = $1')) {
+          rows = rows.filter((e) => Number(e.department_id) === Number(params[0]));
+        }
+        rows.sort((a, b) => {
+          const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
+          if (tB !== tA) return tB - tA;
+          return Number(b.id) - Number(a.id);
+        });
+        const top = rows.slice(0, 1).map((e) => ({
+          employee_type: e.employee_type || null,
+          department_id: e.department_id ?? null,
+          role_id: e.role_id ?? null,
+        }));
+        return { rows: top, rowCount: top.length };
+      }
       let pIdx = 0;
       if (upper.includes("LOWER(COALESCE(D.NAME, P.DEPARTMENT, '')) = LOWER($")) {
         const deptName = String(params[pIdx++]).toLowerCase();
@@ -264,11 +361,15 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
     }
 
     if (upper.includes('FROM PERFORMANCE_SCORING_POLICIES')) {
-      return { rows: state.performance_scoring_policies, rowCount: state.performance_scoring_policies.length };
+      const active = state.performance_scoring_policies.filter((p) => p.is_active !== false);
+      return { rows: active, rowCount: active.length };
     }
 
     if (upper.includes('FROM MANUFACTURING_OPERATIONS')) {
-      return { rows: state.manufacturing_operations, rowCount: state.manufacturing_operations.length };
+      const rows = state.manufacturing_operations
+        .filter((o) => !upper.includes("STATUS = 'ACTIVE'") || o.status === 'active')
+        .map((o) => ({ ...o, operation_name: o.name }));
+      return { rows, rowCount: rows.length };
     }
 
     if (upper.includes('FROM PRODUCTS')) {
@@ -276,20 +377,120 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
     }
 
     if (upper.includes('FROM MANUFACTURING_SHIFTS')) {
-      return { rows: state.manufacturing_shifts, rowCount: state.manufacturing_shifts.length };
+      const rows = state.manufacturing_shifts.map((s) => ({ ...s, shift_name: s.name }));
+      return { rows, rowCount: rows.length };
     }
 
-    // Work logs (supports employee performance, production, quality, and notification sync queries)
-    if (upper.includes('FROM EMPLOYEE_OPERATION_WORK_LOGS')) {
+    // REAL TABLE: hardware_production_events
+    if (upper.includes('FROM HARDWARE_PRODUCTION_EVENTS')) {
+      // Historical forecast efficiency query
+      if (upper.includes('WHERE H.PRODUCT_ID = $1') && upper.includes('GROUP BY H.OPERATION_ID')) {
+        const prodId = Number(params[0]);
+        const filtered = state.hardware_production_events.filter(
+          (h) => h.product_id === prodId && ['accepted', 'resolved_accepted'].includes(h.processing_status)
+        );
+        const byOp = new Map<number, { operation_id: number; sub_qty: number; earned_min: number; empDays: Set<string> }>();
+        for (const h of filtered) {
+          const op = state.manufacturing_operations.find((o) => o.id === h.operation_id);
+          const std = Number(h.standard_time_snapshot_minutes ?? op?.standard_time_minutes ?? 1);
+          const cur = byOp.get(h.operation_id) || { operation_id: h.operation_id, sub_qty: 0, earned_min: 0, empDays: new Set() };
+          cur.sub_qty += Number(h.quantity || 0);
+          cur.earned_min += Number(h.quantity || 0) * std;
+          cur.empDays.add(`${h.employee_id}:${String(h.event_timestamp).slice(0, 10)}`);
+          byOp.set(h.operation_id, cur);
+        }
+        const rows = Array.from(byOp.values()).map((x) => ({
+          operation_id: x.operation_id,
+          sub_qty: x.sub_qty,
+          earned_min: x.earned_min,
+          emp_days: x.empDays.size,
+        }));
+        return { rows, rowCount: rows.length };
+      }
+
+      // Aggregated hardware events query for dashboard analytics
+      const startDate = String(params[0] || '1970-01-01');
+      const endDate = String(params[1] || '2999-12-31');
+      let rows = state.hardware_production_events
+        .filter((h) => ['accepted', 'resolved_accepted'].includes(h.processing_status))
+        .filter((h) => {
+          const d = String(h.event_timestamp).slice(0, 10);
+          return d >= startDate && d <= endDate;
+        })
+        .map((h) => {
+          const pe = state.performance_employees.find((e) => e.id === h.employee_id) || {};
+          const deptId = h.department_id || pe.department_id || null;
+          const d = state.departments.find((x) => x.id === deptId);
+          const op = state.manufacturing_operations.find((x) => x.id === h.operation_id);
+          const pr = state.products.find((x) => x.id === h.product_id);
+          const sh = state.manufacturing_shifts.find((x) => x.id === h.shift_id);
+          return {
+            employee_id: h.employee_id,
+            emp_id: pe.emp_id,
+            first_name: pe.first_name,
+            last_name: pe.last_name,
+            department_id: deptId,
+            department_name: d?.name || pe.department || '',
+            role_name: pe.designation || '',
+            operation_id: h.operation_id,
+            operation_code: op?.operation_code || `OP-${h.operation_id}`,
+            operation_name: op?.name || `Operation #${h.operation_id}`,
+            uom: op?.uom || 'Piece',
+            product_id: h.product_id ?? null,
+            product_name: pr?.name || '',
+            production_order_id: h.production_order_id ?? null,
+            shift_id: h.shift_id ?? null,
+            shift_name: sh?.name || 'Default Shift',
+            available_productive_minutes: sh?.available_productive_minutes ?? 480,
+            work_date: String(h.event_timestamp).slice(0, 10),
+            standard_time_minutes: Number(h.standard_time_snapshot_minutes ?? op?.standard_time_minutes ?? 1),
+            submitted_qty: Number(h.quantity || 0),
+          };
+        });
+
+      let pIdx = 2;
+      if (upper.includes('H.EMPLOYEE_ID = $')) {
+        const eid = Number(params[pIdx++]);
+        rows = rows.filter((r) => r.employee_id === eid);
+      }
+      if (upper.includes('COALESCE(H.DEPARTMENT_ID, PE.DEPARTMENT_ID) = $')) {
+        const did = Number(params[pIdx++]);
+        rows = rows.filter((r) => Number(r.department_id) === did);
+      } else if (upper.includes("LOWER(COALESCE(PE.DEPARTMENT, '')) = LOWER($")) {
+        const dname = String(params[pIdx++]).toLowerCase();
+        rows = rows.filter((r) => String(r.department_name || '').toLowerCase() === dname);
+      }
+      if (upper.includes('H.OPERATION_ID = $')) {
+        const oid = Number(params[pIdx++]);
+        rows = rows.filter((r) => r.operation_id === oid);
+      }
+      if (upper.includes('H.PRODUCT_ID = $')) {
+        const pid = Number(params[pIdx++]);
+        rows = rows.filter((r) => r.product_id === pid);
+      }
+      if (upper.includes('H.PRODUCTION_ORDER_ID = $')) {
+        const poid = Number(params[pIdx++]);
+        rows = rows.filter((r) => r.production_order_id === poid);
+      }
+      if (upper.includes('H.SHIFT_ID = $')) {
+        const sid = Number(params[pIdx++]);
+        rows = rows.filter((r) => r.shift_id === sid);
+      }
+      return { rows, rowCount: rows.length };
+    }
+
+    // REAL TABLE: operation_quality_inspections
+    if (upper.includes('FROM OPERATION_QUALITY_INSPECTIONS')) {
       // Pending QC notification query
-      if (upper.includes('HAVING SUM(COALESCE(L.PENDING_INSPECTION_QTY, 0)) > 0')) {
+      if (upper.includes('HAVING SUM(COALESCE(Q.PENDING_INSPECTION_QTY, 0)) > 0')) {
         const byDept = new Map<number, { department_id: number; department_name: string; pending_qty: number }>();
-        for (const l of state.employee_operation_work_logs) {
-          if (Number(l.pending_inspection_qty || 0) > 0) {
-            const did = Number(l.department_id || 0);
-            const deptName = state.departments.find((d) => d.id === did)?.name || 'General';
+        for (const q of state.operation_quality_inspections) {
+          if (Number(q.pending_inspection_qty || 0) > 0) {
+            const pe = state.performance_employees.find((e) => e.id === q.employee_id);
+            const did = Number(pe?.department_id || 0);
+            const deptName = state.departments.find((d) => d.id === did)?.name || pe?.department || 'General';
             const cur = byDept.get(did) || { department_id: did, department_name: deptName, pending_qty: 0 };
-            cur.pending_qty += Number(l.pending_inspection_qty || 0);
+            cur.pending_qty += Number(q.pending_inspection_qty || 0);
             byDept.set(did, cur);
           }
         }
@@ -300,273 +501,201 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
       // High defect rate notification query
       if (upper.includes('> 0.10')) {
         const byOp = new Map<string, any>();
-        for (const l of state.employee_operation_work_logs) {
-          const key = `${l.operation_id}:${l.department_id || 0}`;
-          const opName = state.manufacturing_operations.find((o) => o.id === l.operation_id)?.operation_name || `Op #${l.operation_id}`;
+        for (const q of state.operation_quality_inspections) {
+          const pe = state.performance_employees.find((e) => e.id === q.employee_id);
+          const did = Number(pe?.department_id || 0);
+          const deptName = state.departments.find((d) => d.id === did)?.name || pe?.department || 'General';
+          const opName = state.manufacturing_operations.find((o) => o.id === q.operation_id)?.name || `Op #${q.operation_id}`;
+          const key = `${q.operation_id}:${did}`;
           const cur = byOp.get(key) || {
-            operation_id: l.operation_id,
+            operation_id: q.operation_id,
             operation_name: opName,
-            department_id: l.department_id || null,
+            department_id: did || null,
+            department_name: deptName,
             defect_qty: 0,
             inspected_qty: 0,
           };
-          cur.defect_qty += Number(l.rejected_qty || 0) + Number(l.rework_qty || 0);
-          cur.inspected_qty += Number(l.first_pass_accepted_qty || 0) + Number(l.rejected_qty || 0) + Number(l.rework_qty || 0);
+          cur.defect_qty += Number(q.rejected_qty || 0) + Number(q.rework_qty || 0);
+          cur.inspected_qty += Number(q.first_pass_accepted_qty || 0) + Number(q.rejected_qty || 0) + Number(q.rework_qty || 0);
           byOp.set(key, cur);
         }
         const rows = Array.from(byOp.values()).filter((x) => x.inspected_qty > 0 && x.defect_qty / x.inspected_qty > 0.1);
         return { rows, rowCount: rows.length };
       }
 
-      // Historical forecast efficiency query
-      if (upper.includes('WHERE PRODUCT_ID = $1') && upper.includes('GROUP BY OPERATION_ID')) {
-        const prodId = Number(params[0]);
-        const filtered = state.employee_operation_work_logs.filter((l) => l.product_id === prodId);
+      // Order QC pending/rejected/rework for readiness
+      if (upper.includes('WHERE PRODUCTION_ORDER_ID = $1') && upper.includes('GROUP BY OPERATION_ID')) {
+        const oid = Number(params[0]);
         const byOp = new Map<number, any>();
-        for (const l of filtered) {
-          const cur = byOp.get(l.operation_id) || { operation_id: l.operation_id, acc_qty: 0, sub_qty: 0, insp_qty: 0, avail_min: 0, earned_min: 0 };
-          const acc = Number(l.first_pass_accepted_qty || 0) + Number(l.accepted_after_rework_qty || 0);
-          cur.acc_qty += acc;
-          cur.sub_qty += Number(l.submitted_qty || 0);
-          cur.insp_qty += Number(l.first_pass_accepted_qty || 0) + Number(l.rejected_qty || 0) + Number(l.rework_qty || 0);
-          cur.avail_min += Number(l.available_productive_minutes || 0) - Number(l.approved_downtime_minutes || 0);
-          cur.earned_min += acc * Number(l.standard_time_minutes_snapshot || 1);
-          byOp.set(l.operation_id, cur);
+        for (const q of state.operation_quality_inspections) {
+          if (q.production_order_id === oid && (q.inspection_scope || 'component') === 'component') {
+            const cur = byOp.get(q.operation_id) || { operation_id: q.operation_id, pending_qty: 0, rejected_qty: 0, rework_qty: 0 };
+            cur.pending_qty += Number(q.pending_inspection_qty || 0);
+            cur.rejected_qty += Number(q.rejected_qty || 0);
+            cur.rework_qty += Number(q.rework_qty || 0);
+            byOp.set(q.operation_id, cur);
+          }
         }
         const rows = Array.from(byOp.values());
         return { rows, rowCount: rows.length };
       }
 
-      // Filter work logs by date range + dynamic clauses
-      let rows = state.employee_operation_work_logs.map((l) => {
-        const pe = state.performance_employees.find((e) => e.id === l.employee_id) || {};
-        const d = state.departments.find((x) => x.id === (l.department_id || pe.department_id));
-        const op = state.manufacturing_operations.find((x) => x.id === l.operation_id);
-        const pr = state.products.find((x) => x.id === l.product_id);
-        const sh = state.manufacturing_shifts.find((x) => x.id === l.shift_id);
-        return {
-          ...l,
-          emp_id: pe.emp_id,
-          first_name: pe.first_name,
-          last_name: pe.last_name,
-          employee_name: `${pe.first_name || ''} ${pe.last_name || ''}`.trim(),
-          department_id: l.department_id || pe.department_id || null,
-          department_name: d?.name || pe.department || '',
-          role_name: pe.designation || '',
-          operation_code: op?.operation_code || `OP-${l.operation_id}`,
-          operation_name: op?.operation_name || `Op #${l.operation_id}`,
-          uom: op?.uom || 'pcs',
-          product_name: pr?.name || 'Unassigned Product',
-          shift_name: sh?.shift_name || 'Day Shift',
-        };
-      });
+      // Historical QC yield by product
+      if (upper.includes('WHERE PRODUCT_ID = $1') && upper.includes('GROUP BY OPERATION_ID')) {
+        const pid = Number(params[0]);
+        const byOp = new Map<number, any>();
+        for (const q of state.operation_quality_inspections) {
+          if (q.product_id === pid && (q.inspection_scope || 'component') === 'component') {
+            const cur = byOp.get(q.operation_id) || { operation_id: q.operation_id, acc_qty: 0, insp_qty: 0 };
+            cur.acc_qty += Number(q.first_pass_accepted_qty || 0) + Number(q.accepted_after_rework_qty || 0);
+            cur.insp_qty += Number(q.first_pass_accepted_qty || 0) + Number(q.rejected_qty || 0) + Number(q.rework_qty || 0);
+            byOp.set(q.operation_id, cur);
+          }
+        }
+        const rows = Array.from(byOp.values());
+        return { rows, rowCount: rows.length };
+      }
 
+      // Aggregated QC rows for dashboard analytics
       const startDate = String(params[0] || '1970-01-01');
       const endDate = String(params[1] || '2999-12-31');
-      rows = rows.filter((r) => r.work_date >= startDate && r.work_date <= endDate);
+      let rows = state.operation_quality_inspections
+        .filter((q) => (q.inspection_scope || 'component') === 'component')
+        .filter((q) => {
+          const d = String(q.inspected_at).slice(0, 10);
+          return d >= startDate && d <= endDate;
+        })
+        .map((q) => {
+          const pe = state.performance_employees.find((e) => e.id === q.employee_id) || {};
+          const d = state.departments.find((x) => x.id === pe.department_id);
+          const op = state.manufacturing_operations.find((x) => x.id === q.operation_id);
+          const pr = state.products.find((x) => x.id === q.product_id);
+          return {
+            employee_id: q.employee_id,
+            emp_id: pe.emp_id,
+            first_name: pe.first_name,
+            last_name: pe.last_name,
+            department_id: pe.department_id || null,
+            department_name: d?.name || pe.department || '',
+            role_name: pe.designation || '',
+            operation_id: q.operation_id,
+            operation_code: op?.operation_code || `OP-${q.operation_id}`,
+            operation_name: op?.name || `Operation #${q.operation_id}`,
+            uom: op?.uom || 'Piece',
+            product_id: q.product_id ?? null,
+            product_name: pr?.name || '',
+            production_order_id: q.production_order_id ?? null,
+            work_date: String(q.inspected_at).slice(0, 10),
+            standard_time_minutes: Number(op?.standard_time_minutes ?? 1),
+            submitted_qty: Number(q.submitted_qty || 0),
+            first_pass_accepted_qty: Number(q.first_pass_accepted_qty || 0),
+            rejected_qty: Number(q.rejected_qty || 0),
+            rework_qty: Number(q.rework_qty || 0),
+            accepted_after_rework_qty: Number(q.accepted_after_rework_qty || 0),
+            pending_inspection_qty: Number(q.pending_inspection_qty || 0),
+          };
+        });
 
       let pIdx = 2;
-      if (upper.includes('L.EMPLOYEE_ID = $')) {
+      if (upper.includes('Q.EMPLOYEE_ID = $')) {
         const eid = Number(params[pIdx++]);
         rows = rows.filter((r) => r.employee_id === eid);
       }
-      if (upper.includes('COALESCE(L.DEPARTMENT_ID, PE.DEPARTMENT_ID) = $')) {
+      if (upper.includes('PE.DEPARTMENT_ID = $')) {
         const did = Number(params[pIdx++]);
         rows = rows.filter((r) => Number(r.department_id) === did);
       } else if (upper.includes("LOWER(COALESCE(PE.DEPARTMENT, '')) = LOWER($")) {
         const dname = String(params[pIdx++]).toLowerCase();
         rows = rows.filter((r) => String(r.department_name || '').toLowerCase() === dname);
       }
-      if (upper.includes('L.OPERATION_ID = $')) {
+      if (upper.includes('Q.OPERATION_ID = $')) {
         const oid = Number(params[pIdx++]);
         rows = rows.filter((r) => r.operation_id === oid);
       }
-      if (upper.includes('L.PRODUCT_ID = $')) {
+      if (upper.includes('Q.PRODUCT_ID = $')) {
         const pid = Number(params[pIdx++]);
         rows = rows.filter((r) => r.product_id === pid);
       }
-      if (upper.includes('L.PRODUCTION_ORDER_ID = $')) {
+      if (upper.includes('Q.PRODUCTION_ORDER_ID = $')) {
         const poid = Number(params[pIdx++]);
         rows = rows.filter((r) => r.production_order_id === poid);
       }
-      if (upper.includes('L.SHIFT_ID = $')) {
-        const sid = Number(params[pIdx++]);
-        rows = rows.filter((r) => r.shift_id === sid);
-      }
-
-      // Grouped aggregations for production & quality endpoints
-      if (upper.includes('GROUP BY L.WORK_DATE') && upper.includes('FP_ACCEPTED_QTY')) {
-        const m = new Map<string, any>();
-        for (const r of rows) {
-          const cur = m.get(r.work_date) || { work_date: r.work_date, fp_accepted_qty: 0, rejected_qty: 0, rework_qty: 0, acc_after_rework_qty: 0 };
-          cur.fp_accepted_qty += Number(r.first_pass_accepted_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          cur.acc_after_rework_qty += Number(r.accepted_after_rework_qty || 0);
-          m.set(r.work_date, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.WORK_DATE')) {
-        const m = new Map<string, any>();
-        for (const r of rows) {
-          const cur = m.get(r.work_date) || { work_date: r.work_date, submitted_qty: 0, accepted_qty: 0, rejected_qty: 0, rework_qty: 0, pending_qty: 0 };
-          cur.submitted_qty += Number(r.submitted_qty || 0);
-          cur.accepted_qty += Number(r.first_pass_accepted_qty || 0) + Number(r.accepted_after_rework_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          cur.pending_qty += Number(r.pending_inspection_qty || 0);
-          m.set(r.work_date, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.PRODUCT_ID')) {
-        const m = new Map<number, any>();
-        for (const r of rows) {
-          const k = Number(r.product_id || 0);
-          const cur = m.get(k) || { product_id: k, product_name: r.product_name, submitted_qty: 0, accepted_qty: 0, rejected_qty: 0, rework_qty: 0 };
-          cur.submitted_qty += Number(r.submitted_qty || 0);
-          cur.accepted_qty += Number(r.first_pass_accepted_qty || 0) + Number(r.accepted_after_rework_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          m.set(k, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.OPERATION_ID') && upper.includes('ASSIGNED_EMPLOYEES')) {
-        const m = new Map<number, any>();
-        for (const r of rows) {
-          const cur = m.get(r.operation_id) || {
-            operation_id: r.operation_id,
-            operation_code: r.operation_code,
-            operation_name: r.operation_name,
-            emps: new Set<number>(),
-            target_qty: 0,
-            submitted_qty: 0,
-            approved_qty: 0,
-            rejected_qty: 0,
-            pending_qty: 0,
-            rework_qty: 0,
-          };
-          cur.emps.add(r.employee_id);
-          cur.target_qty += (Number(r.available_productive_minutes || 480) - Number(r.approved_downtime_minutes || 0)) / Math.max(0.01, Number(r.standard_time_minutes_snapshot || 1));
-          cur.submitted_qty += Number(r.submitted_qty || 0);
-          cur.approved_qty += Number(r.first_pass_accepted_qty || 0) + Number(r.accepted_after_rework_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.pending_qty += Number(r.pending_inspection_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          m.set(r.operation_id, cur);
-        }
-        const out = Array.from(m.values()).map((x) => ({ ...x, assigned_employees: x.emps.size }));
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.OPERATION_ID') && upper.includes('FP_ACCEPTED_QTY')) {
-        const m = new Map<number, any>();
-        for (const r of rows) {
-          const cur = m.get(r.operation_id) || { operation_id: r.operation_id, operation_name: r.operation_name, fp_accepted_qty: 0, rejected_qty: 0, rework_qty: 0, acc_after_rework_qty: 0 };
-          cur.fp_accepted_qty += Number(r.first_pass_accepted_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          cur.acc_after_rework_qty += Number(r.accepted_after_rework_qty || 0);
-          m.set(r.operation_id, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.EMPLOYEE_ID')) {
-        const m = new Map<number, any>();
-        for (const r of rows) {
-          const cur = m.get(r.employee_id) || { employee_id: r.employee_id, emp_id: r.emp_id, employee_name: r.employee_name, submitted_qty: 0, fp_accepted_qty: 0, rejected_qty: 0, rework_qty: 0, acc_after_rework_qty: 0 };
-          cur.submitted_qty += Number(r.submitted_qty || 0);
-          cur.fp_accepted_qty += Number(r.first_pass_accepted_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          cur.rework_qty += Number(r.rework_qty || 0);
-          cur.acc_after_rework_qty += Number(r.accepted_after_rework_qty || 0);
-          m.set(r.employee_id, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      if (upper.includes('GROUP BY L.SHIFT_ID')) {
-        const m = new Map<number, any>();
-        for (const r of rows) {
-          const k = Number(r.shift_id || 0);
-          const cur = m.get(k) || { shift_id: k, shift_name: r.shift_name, submitted_qty: 0, accepted_qty: 0, rejected_qty: 0 };
-          cur.submitted_qty += Number(r.submitted_qty || 0);
-          cur.accepted_qty += Number(r.first_pass_accepted_qty || 0) + Number(r.accepted_after_rework_qty || 0);
-          cur.rejected_qty += Number(r.rejected_qty || 0);
-          m.set(k, cur);
-        }
-        const out = Array.from(m.values());
-        return { rows: out, rowCount: out.length };
-      }
-
-      // Quality summary totals (no GROUP BY)
-      if (upper.includes('SUM(COALESCE(L.FIRST_PASS_ACCEPTED_QTY, 0)) AS FP_ACCEPTED_QTY')) {
-        const agg = {
-          submitted_qty: rows.reduce((s, r) => s + Number(r.submitted_qty || 0), 0),
-          fp_accepted_qty: rows.reduce((s, r) => s + Number(r.first_pass_accepted_qty || 0), 0),
-          rejected_qty: rows.reduce((s, r) => s + Number(r.rejected_qty || 0), 0),
-          rework_qty: rows.reduce((s, r) => s + Number(r.rework_qty || 0), 0),
-          acc_after_rework_qty: rows.reduce((s, r) => s + Number(r.accepted_after_rework_qty || 0), 0),
-          pending_qty: rows.reduce((s, r) => s + Number(r.pending_inspection_qty || 0), 0),
-        };
-        return { rows: [agg], rowCount: 1 };
-      }
-
       return { rows, rowCount: rows.length };
     }
 
-    // Production Orders, Mappings, WIP, Assemblies, Assignments
-    if (upper.includes('FROM PRODUCTION_ORDERS')) {
+    // REAL TABLE: production_downtime_logs
+    if (upper.includes('FROM PRODUCTION_DOWNTIME_LOGS')) {
+      return { rows: state.production_downtime_logs, rowCount: state.production_downtime_logs.length };
+    }
+
+    // REAL TABLE: work_orders
+    if (upper.includes('FROM WORK_ORDERS')) {
       if (upper.includes('COUNT(*)::INT AS CNT')) {
-        const cnt = state.production_orders.filter((o) => !['completed', 'cancelled', 'archived'].includes(o.status)).length;
+        const cnt = state.work_orders.filter((o) => !['completed', 'cancelled', 'archived'].includes(o.status)).length;
         return { rows: [{ cnt }], rowCount: 1 };
       }
-      if (upper.includes('DUE_DATE < CURRENT_DATE')) {
+      if (upper.includes('PLANNED_END_DATE < CURRENT_DATE')) {
         const today = new Date().toISOString().slice(0, 10);
-        const rows = state.production_orders.filter((o) => o.due_date && o.due_date < today && o.status !== 'completed');
+        const rows = state.work_orders
+          .filter((o) => o.planned_end_date && o.planned_end_date < today && !['completed', 'cancelled', 'archived'].includes(o.status))
+          .map((o) => ({ ...o, order_number: o.wo_number || o.work_order_number || `WO-${o.id}` }));
         return { rows, rowCount: rows.length };
       }
-      const rows = state.production_orders.map((o) => {
-        const pr = state.products.find((p) => p.id === o.product_id);
-        const completed = state.finished_product_assemblies
-          .filter((a) => a.production_order_id === o.id)
-          .reduce((s, a) => s + Number(a.final_approved_qty || 0), 0);
-        return { ...o, product_name: pr?.name || `Product #${o.product_id}`, completed_qty: completed };
-      });
-      return { rows, rowCount: rows.length };
-    }
-
-    if (upper.includes('FROM PRODUCT_OPERATION_MAPPINGS')) {
-      const pid = Number(params[0]);
-      const rows = state.product_operation_mappings
-        .filter((m) => m.product_id === pid)
-        .map((m) => {
-          const op = state.manufacturing_operations.find((o) => o.id === m.operation_id);
-          return { ...m, operation_code: op?.operation_code || `OP-${m.operation_id}`, operation_name: op?.operation_name || `Op #${m.operation_id}` };
+      const rows = state.work_orders
+        .filter((o) => !['cancelled', 'archived'].includes(o.status))
+        .map((o) => {
+          const pr = state.products.find((p) => p.id === o.product_id);
+          const completed = state.production_assembly_records
+            .filter((a) => a.production_order_id === o.id)
+            .reduce((s, a) => s + Number(a.final_approved_qty || 0), 0);
+          return {
+            ...o,
+            order_number: o.wo_number || o.work_order_number || `WO-${o.id}`,
+            product_name: pr?.name || `Product #${o.product_id}`,
+            target_qty: o.planned_quantity ?? o.planned_qty ?? 0,
+            completed_qty: completed,
+          };
         });
       return { rows, rowCount: rows.length };
     }
 
-    if (upper.includes('FROM PRODUCTION_ORDER_OPERATION_WIP')) {
-      const oid = Number(params[0]);
-      const rows = state.production_order_operation_wip.filter((w) => w.production_order_id === oid);
+    // REAL TABLE: product_operation_structures
+    if (upper.includes('FROM PRODUCT_OPERATION_STRUCTURES')) {
+      const pid = Number(params[0]);
+      const rows = state.product_operation_structures
+        .filter((m) => m.product_id === pid && m.is_active !== false)
+        .map((m) => {
+          const op = state.manufacturing_operations.find((o) => o.id === m.operation_id);
+          return {
+            ...m,
+            operation_code: op?.operation_code || `OP-${m.operation_id}`,
+            operation_name: op?.name || `Op #${m.operation_id}`,
+            standard_time_minutes: m.standard_time_override_minutes ?? op?.standard_time_minutes ?? 1,
+          };
+        });
       return { rows, rowCount: rows.length };
     }
 
-    if (upper.includes('FROM FINISHED_PRODUCT_ASSEMBLIES')) {
+    // REAL TABLE: wip_quantity_transactions
+    if (upper.includes('FROM WIP_QUANTITY_TRANSACTIONS')) {
       const oid = Number(params[0]);
-      const list = state.finished_product_assemblies.filter((a) => a.production_order_id === oid);
+      const grouped = new Map<string, { operation_id: number; tx_type: string; total_qty: number }>();
+      for (const tx of state.wip_quantity_transactions) {
+        if (tx.production_order_id === oid) {
+          const k = `${tx.operation_id}:${tx.tx_type}`;
+          const cur = grouped.get(k) || { operation_id: tx.operation_id, tx_type: tx.tx_type, total_qty: 0 };
+          cur.total_qty += Number(tx.quantity || 0);
+          grouped.set(k, cur);
+        }
+      }
+      const rows = Array.from(grouped.values());
+      return { rows, rowCount: rows.length };
+    }
+
+    // REAL TABLE: production_assembly_records
+    if (upper.includes('FROM PRODUCTION_ASSEMBLY_RECORDS')) {
+      const oid = Number(params[0]);
+      const list = state.production_assembly_records.filter((a) => a.production_order_id === oid);
       return {
         rows: [
           {
@@ -580,11 +709,27 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
       };
     }
 
+    // REAL TABLE: employee_operation_assignments
     if (upper.includes('FROM EMPLOYEE_OPERATION_ASSIGNMENTS')) {
+      if (upper.includes('WHERE A.EMPLOYEE_ID = $1')) {
+        const eid = Number(params[0]);
+        const rows = state.employee_operation_assignments
+          .filter((a) => a.employee_id === eid)
+          .map((a) => {
+            const op = state.manufacturing_operations.find((o) => o.id === a.operation_id);
+            return { ...a, operation_code: op?.operation_code || '', operation_name: op?.name || '' };
+          });
+        return { rows, rowCount: rows.length };
+      }
       const pid = Number(params[0]);
+      const oid = Number(params[1] || 0);
       const byOp = new Map<number, Set<number>>();
       for (const a of state.employee_operation_assignments) {
-        if (a.is_active !== false && (a.product_id === pid || a.product_id === null)) {
+        if (
+          a.status === 'active' &&
+          (a.product_id === pid || a.product_id === null || a.product_id === undefined) &&
+          (!a.production_order_id || a.production_order_id === oid)
+        ) {
           if (!byOp.has(a.operation_id)) byOp.set(a.operation_id, new Set());
           byOp.get(a.operation_id)!.add(a.employee_id);
         }
@@ -593,33 +738,89 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
       return { rows, rowCount: rows.length };
     }
 
-    if (upper.includes('FROM EMPLOYEE_REWARD_NOMINATIONS')) {
-      const cnt = state.employee_reward_nominations.filter((r) => r.status === 'pending').length;
+    // REAL TABLE: employee_reward_records
+    if (upper.includes('FROM EMPLOYEE_REWARD_RECORDS')) {
+      const cnt = state.employee_reward_records.filter((r) => r.approval_status === 'pending_approval').length;
       return { rows: [{ cnt }], rowCount: 1 };
     }
 
-    // Notifications & Reads
+    // REAL TABLE: dashboard_filter_presets
+    if (upper.startsWith('UPDATE DASHBOARD_FILTER_PRESETS')) {
+      const uid = Number(params[0]);
+      const mKey = String(params[1]);
+      for (const p of state.dashboard_filter_presets) {
+        if (p.user_id === uid && p.module_key === mKey) p.is_default = false;
+      }
+      return { rows: [], rowCount: 0 };
+    }
+
+    if (upper.startsWith('INSERT INTO DASHBOARD_FILTER_PRESETS')) {
+      const uid = Number(params[0]);
+      const name = String(params[1]);
+      const mKey = String(params[2]);
+      const filterJson = typeof params[3] === 'string' ? JSON.parse(params[3]) : params[3];
+      const isDefault = Boolean(params[4]);
+      const existing = state.dashboard_filter_presets.find(
+        (p) => p.user_id === uid && p.module_key === mKey && p.preset_name === name
+      );
+      if (existing) {
+        existing.filter_json = filterJson;
+        existing.is_default = isDefault;
+        existing.updated_at = new Date().toISOString();
+        return { rows: [existing], rowCount: 1 };
+      }
+      const rec = {
+        id: nextPresetId++,
+        user_id: uid,
+        preset_name: name,
+        module_key: mKey,
+        filter_json: filterJson,
+        is_default: isDefault,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      state.dashboard_filter_presets.push(rec);
+      return { rows: [rec], rowCount: 1 };
+    }
+
+    if (upper.startsWith('DELETE FROM DASHBOARD_FILTER_PRESETS')) {
+      const id = Number(params[0]);
+      const uid = Number(params[1]);
+      state.dashboard_filter_presets = state.dashboard_filter_presets.filter((p) => !(p.id === id && p.user_id === uid));
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (upper.includes('FROM DASHBOARD_FILTER_PRESETS')) {
+      const uid = Number(params[0]);
+      const mKey = String(params[1]);
+      const rows = state.dashboard_filter_presets.filter((p) => p.user_id === uid && p.module_key === mKey);
+      return { rows, rowCount: rows.length };
+    }
+
+    // REAL TABLE: dashboard_notifications (Migration 005 columns) & dashboard_notification_reads
     if (upper.startsWith('INSERT INTO DASHBOARD_NOTIFICATIONS')) {
-      const sourceKey = String(params[0]);
-      const existing = state.dashboard_notifications.find((n) => n.source_key === sourceKey);
+      const uid = String(params[0]);
+      const existing = state.dashboard_notifications.find((n) => n.notification_uid === uid);
       if (existing) {
         existing.severity = params[2];
         existing.title = params[3];
         existing.message = params[4];
-        existing.is_active = true;
+        existing.action_route = params[11];
       } else {
         state.dashboard_notifications.push({
           id: nextNotifId++,
-          source_key: sourceKey,
-          event_type: params[1],
+          notification_uid: uid,
+          notification_type: params[1],
           severity: params[2],
           title: params[3],
           message: params[4],
-          required_permission: params[5],
+          target_permission: params[5],
           department_id: params[6],
-          employee_id: params[7],
-          target_route: params[8],
-          is_active: true,
+          department_name: params[7],
+          employee_id: params[8],
+          operation_id: params[9],
+          production_order_id: params[10],
+          action_route: params[11],
           created_at: new Date().toISOString(),
         });
       }
@@ -640,17 +841,15 @@ function createMockPgPool(state: MockDbState): DbPoolHandle {
         const rows = state.dashboard_notifications.filter((n) => n.id === Number(params[0]));
         return { rows, rowCount: rows.length };
       }
-      if (upper.includes('SELECT ID FROM DASHBOARD_NOTIFICATIONS')) {
-        const rows = state.dashboard_notifications.filter((n) => n.is_active);
+      if (upper === 'SELECT ID FROM DASHBOARD_NOTIFICATIONS') {
+        const rows = state.dashboard_notifications.map((n) => ({ id: n.id }));
         return { rows, rowCount: rows.length };
       }
       const userId = Number(params[0]);
-      const rows = state.dashboard_notifications
-        .filter((n) => n.is_active)
-        .map((n) => {
-          const rd = state.dashboard_notification_reads.find((r) => r.notification_id === n.id && r.user_id === userId);
-          return { ...n, is_read: Boolean(rd), read_at: rd?.read_at || null };
-        });
+      const rows = state.dashboard_notifications.map((n) => {
+        const rd = state.dashboard_notification_reads.find((r) => r.notification_id === n.id && r.user_id === userId);
+        return { ...n, is_read: Boolean(rd), read_at: rd?.read_at || null };
+      });
       return { rows, rowCount: rows.length };
     }
 
@@ -686,7 +885,6 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
   const pool = createMockPgPool(dbState);
   setPerformanceDbProvider(async () => pool);
 
-  // Patch store lookups for our test user profiles cleanly
   const origFindUserById = store.findUserById.bind(store);
   const origGetEffPerms = store.getUserEffectivePermissions.bind(store);
   const origGetRolePerms = store.getRolePermissions.bind(store);
@@ -746,7 +944,6 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
   const app = express();
   app.use(express.json());
 
-  // Mirror tightened server.ts /api/performance RBAC middleware
   app.use(
     '/api/performance',
     (req: any, res: Response, next: NextFunction) =>
@@ -808,7 +1005,7 @@ async function apiCall(baseUrl: string, path: string, opts: { method?: string; t
 }
 
 // ============================================================================
-// TEST A: PERFORMANCE ROSTER API (Fix for POST /api/performance/roster 500)
+// TEST A: PERFORMANCE ROSTER API
 // ============================================================================
 test('Test A: Performance Roster API handles valid creation, validation, duplicates, savepoints, RBAC, dept restriction & DB failures without 500 leakage', async () => {
   const state = createEmptyDbState();
@@ -817,7 +1014,7 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     { id: 2, code: 'ASSEM', name: 'Assembly', is_active: true, status: 'active' },
   ];
   state.roles = [{ id: 10, code: 'operator', name: 'Machine Operator', is_active: true }];
-  state.simulateMissingUsersEmpIdColumn = true; // Must NOT abort transaction (protected by SAVEPOINT)
+  state.simulateMissingUsersEmpIdColumn = true;
 
   const users: Record<string, TestUserProfile> = {
     super: { id: 1, email: 'super@nexora.test', role: 'super_admin', roles: ['super_admin'], permissions: ['*'] },
@@ -834,11 +1031,9 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
 
   const { baseUrl, cleanup } = await buildTestServer(state, users);
   try {
-    // 1. Unauthenticated -> 401
     const unauth = await apiCall(baseUrl, '/api/performance/roster', { method: 'POST', body: {} });
     assert.equal(unauth.status, 401);
 
-    // 2. Read-only user trying POST -> 403 Forbidden (no dashboard.view bypass!)
     const forbidden = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'readonly',
@@ -846,7 +1041,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     });
     assert.equal(forbidden.status, 403);
 
-    // 3. Missing required fields -> 400 with field errors
     const missing = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'super',
@@ -855,7 +1049,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     assert.equal(missing.status, 400);
     assert.ok(Array.isArray(missing.json.errors) && missing.json.errors.length >= 4);
 
-    // 4. Invalid department/role references -> 400
     const badRef = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'super',
@@ -863,7 +1056,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     });
     assert.equal(badRef.status, 400);
 
-    // 5. Valid creation even when users.employee_id column does not exist -> 201 Created
     const created = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'super',
@@ -874,7 +1066,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     assert.ok(created.json.data.emp_id);
     assert.equal(created.json.data.hardware_id, 'BTN-101');
 
-    // 6. Duplicate active Hardware ID -> 409 Conflict
     const dup = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'super',
@@ -882,7 +1073,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     });
     assert.equal(dup.status, 409);
 
-    // 7. Department-restricted supervisor blocked from registering in another department -> 403
     const crossDept = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'deptSup',
@@ -890,7 +1080,6 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     });
     assert.equal(crossDept.status, 403);
 
-    // 8. Department-restricted supervisor allowed in own department -> 201
     const ownDept = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
       token: 'deptSup',
@@ -898,14 +1087,12 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
     });
     assert.equal(ownDept.status, 201);
 
-    // 9. Paginated GET /api/performance/roster
     const paged = await apiCall(baseUrl, '/api/performance/roster?page=1&limit=1', { token: 'super' });
     assert.equal(paged.status, 200);
     assert.equal(paged.json.data.length, 1);
     assert.equal(paged.json.pagination.total, 2);
     assert.equal(paged.json.pagination.total_pages, 2);
 
-    // 10. Database failure returns clean 503 with ZERO leaked credentials/stack
     state.simulateDbFailure = true;
     const dbFail = await apiCall(baseUrl, '/api/performance/roster', {
       method: 'POST',
@@ -920,29 +1107,29 @@ test('Test A: Performance Roster API handles valid creation, validation, duplica
 });
 
 // ============================================================================
-// TEST B & C & D & E: ROLE-BASED DASHBOARD, EXPORTS, NOTIFICATIONS & ACCURACY
+// TEST B, C, D, E: ROLE-BASED DASHBOARD, EXPORTS, NOTIFICATIONS & BOTH SCORING MODES
 // ============================================================================
-test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/PDF permissions, notifications & accurate analytics', async () => {
+test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/PDF permissions, notifications & accurate analytics (gross_output & accepted_output)', async () => {
   const state = createEmptyDbState();
   const today = new Date().toISOString().slice(0, 10);
+  const nowIso = `${today}T10:00:00.000Z`;
 
   state.departments = [
     { id: 1, code: 'STITCH', name: 'Stitching', is_active: true, status: 'active' },
     { id: 2, code: 'ASSEM', name: 'Assembly', is_active: true, status: 'active' },
   ];
   state.manufacturing_operations = [
-    { id: 1, operation_code: 'OP-STITCH', operation_name: 'Body Stitching', uom: 'pcs', standard_time_minutes: 6, is_active: true },
-    { id: 2, operation_code: 'OP-EYE', operation_name: 'Eye Attachment', uom: 'pcs', standard_time_minutes: 3, is_active: true },
-    { id: 3, operation_code: 'OP-ASM', operation_name: 'Final Toy Assembly', uom: 'toy', standard_time_minutes: 10, is_active: true },
+    { id: 1, operation_code: 'OP-STITCH', name: 'Body Stitching', uom: 'pcs', standard_time_minutes: 6, status: 'active' },
+    { id: 2, operation_code: 'OP-EYE', name: 'Eye Attachment', uom: 'pcs', standard_time_minutes: 3, status: 'active' },
+    { id: 3, operation_code: 'OP-ASM', name: 'Final Toy Assembly', uom: 'toy', standard_time_minutes: 10, status: 'active' },
   ];
   state.products = [{ id: 1, sku: 'TOY-BEAR', name: 'Plush Teddy Bear' }];
-  state.manufacturing_shifts = [{ id: 1, shift_code: 'DAY', shift_name: 'Day Shift', is_active: true }];
+  state.manufacturing_shifts = [{ id: 1, shift_code: 'DAY', name: 'Day Shift', available_productive_minutes: 480, is_active: true }];
   state.performance_employees = [
     { id: 11, emp_id: 'EMP-0011', first_name: 'Asha', last_name: 'Stitcher', department_id: 1, department: 'Stitching', designation: 'Stitcher', is_active: true },
     { id: 12, emp_id: 'EMP-0012', first_name: 'Ravi', last_name: 'Assembler', department_id: 2, department: 'Assembly', designation: 'Assembler', is_active: true },
   ];
 
-  // Test C: Empty DB state verification first (ZERO dummy data)
   const users: Record<string, TestUserProfile> = {
     super_admin: { id: 1, email: 'sa@nexora.test', role: 'super_admin', roles: ['super_admin'], permissions: ['*'] },
     management: {
@@ -975,7 +1162,7 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
         'dashboard.production_summary.view',
         'dashboard.product_readiness.view',
         'dashboard.production_forecast.view',
-        'reports.export.excel', // Excel ONLY — NO PDF!
+        'reports.export.excel',
       ],
     },
     dept_sup: {
@@ -990,7 +1177,7 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
         'dashboard.employee_performance.view',
         'dashboard.quality_reports.view',
         'dashboard.notifications.view',
-        'reports.export.pdf', // PDF ONLY — NO Excel!
+        'reports.export.pdf',
       ],
     },
     qc_inspector: {
@@ -1022,11 +1209,12 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
     assert.equal(emptyNotif.status, 200);
     assert.equal(emptyNotif.json.data.notifications.length, 0);
 
-    // Populate REAL transactional records for Tests B, D, E
-    // Asha (Op 1, std=6m, avail=480m => target 80): 80 first-pass accepted => 100% productivity, 100% quality
-    // Ravi (Op 2, std=3m, avail=480m => target 160): 120 submitted, 80 fp accepted, 20 rejected, 20 rework (10 accepted after rework), 10 pending
-    // Notice Ravi has higher raw submitted (120 vs 80), yet LOWER standard-time productivity (90*3/480 = 56.25% vs Asha's 100%)!
-    state.employee_operation_work_logs = [
+    // Populate REAL PostgreSQL transactional records (hardware_production_events + operation_quality_inspections)
+    // Asha (Op 1, std=6m, avail=480m => target 80): 80 submitted, 80 fp accepted, 5 pending => 100% gross & 100% accepted productivity
+    // Ravi (Op 2, std=3m, avail=480m => target 160): 120 submitted, 80 fp accepted, 20 rejected, 20 rework (10 accepted after rework)
+    //   -> In gross_output mode (default): 120 * 3 / 480 = 75% (quality reported separately = 75%)
+    //   -> In accepted_output mode: 90 * 3 / 480 = 56.25%
+    state.hardware_production_events = [
       {
         id: 1,
         employee_id: 11,
@@ -1035,16 +1223,10 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
         product_id: 1,
         production_order_id: 1,
         shift_id: 1,
-        work_date: today,
-        standard_time_minutes_snapshot: 6,
-        available_productive_minutes: 480,
-        approved_downtime_minutes: 0,
-        submitted_qty: 80,
-        first_pass_accepted_qty: 80,
-        rejected_qty: 0,
-        rework_qty: 0,
-        accepted_after_rework_qty: 0,
-        pending_inspection_qty: 5, // triggers real pending QC alert for Dept 1
+        quantity: 80,
+        standard_time_snapshot_minutes: 6,
+        processing_status: 'accepted',
+        event_timestamp: nowIso,
       },
       {
         id: 2,
@@ -1054,52 +1236,83 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
         product_id: 1,
         production_order_id: 1,
         shift_id: 1,
-        work_date: today,
-        standard_time_minutes_snapshot: 3,
-        available_productive_minutes: 480,
-        approved_downtime_minutes: 0,
+        quantity: 120,
+        standard_time_snapshot_minutes: 3,
+        processing_status: 'accepted',
+        event_timestamp: nowIso,
+      },
+    ];
+    state.operation_quality_inspections = [
+      {
+        id: 1,
+        inspection_scope: 'component',
+        employee_id: 11,
+        operation_id: 1,
+        product_id: 1,
+        production_order_id: 1,
+        submitted_qty: 80,
+        first_pass_accepted_qty: 80,
+        rejected_qty: 0,
+        rework_qty: 0,
+        accepted_after_rework_qty: 0,
+        pending_inspection_qty: 5,
+        inspected_at: nowIso,
+      },
+      {
+        id: 2,
+        inspection_scope: 'component',
+        employee_id: 12,
+        operation_id: 2,
+        product_id: 1,
+        production_order_id: 1,
         submitted_qty: 120,
         first_pass_accepted_qty: 80,
         rejected_qty: 20,
         rework_qty: 20,
         accepted_after_rework_qty: 10,
         pending_inspection_qty: 0,
+        inspected_at: nowIso,
       },
     ];
 
-    state.production_orders = [{ id: 1, order_number: 'PO-2026-001', product_id: 1, target_qty: 100, status: 'in_progress', due_date: '2020-01-01' }];
-    state.product_operation_mappings = [
-      { id: 1, product_id: 1, operation_id: 1, component_name: 'Teddy Body', required_qty_per_unit: 1, standard_time_minutes: 6, sequence_order: 1, is_mandatory: true, is_assembly_stage: false },
-      { id: 2, product_id: 1, operation_id: 2, component_name: 'Safety Eyes', required_qty_per_unit: 2, standard_time_minutes: 3, sequence_order: 2, is_mandatory: true, is_assembly_stage: false },
-      { id: 3, product_id: 1, operation_id: 3, component_name: 'Assembled Bear', required_qty_per_unit: 1, standard_time_minutes: 10, sequence_order: 3, is_mandatory: true, is_assembly_stage: true },
+    state.work_orders = [
+      { id: 1, wo_number: 'WO-2026-001', product_id: 1, planned_quantity: 100, status: 'in_progress', planned_end_date: '2020-01-01' },
     ];
-    state.production_order_operation_wip = [
-      { production_order_id: 1, operation_id: 1, completed_qty: 80, quality_approved_qty: 80, pending_inspection_qty: 5, rejected_qty: 0, rework_qty: 0, transferred_qty: 80, consumed_in_assembly_qty: 20 },
-      { production_order_id: 1, operation_id: 2, completed_qty: 90, quality_approved_qty: 90, pending_inspection_qty: 0, rejected_qty: 20, rework_qty: 20, transferred_qty: 90, consumed_in_assembly_qty: 40 },
+    state.product_operation_structures = [
+      { id: 1, product_id: 1, operation_id: 1, component_name: 'Teddy Body', required_qty_per_unit: 1, standard_time_override_minutes: 6, sequence_order: 1, is_mandatory: true, is_assembly_stage: false, is_active: true },
+      { id: 2, product_id: 1, operation_id: 2, component_name: 'Safety Eyes', required_qty_per_unit: 2, standard_time_override_minutes: 3, sequence_order: 2, is_mandatory: true, is_assembly_stage: false, is_active: true },
+      { id: 3, product_id: 1, operation_id: 3, component_name: 'Assembled Bear', required_qty_per_unit: 1, standard_time_override_minutes: 10, sequence_order: 3, is_mandatory: true, is_assembly_stage: true, is_active: true },
     ];
-    state.finished_product_assemblies = [
+    state.wip_quantity_transactions = [
+      { production_order_id: 1, operation_id: 1, tx_type: 'component_completed', quantity: 80 },
+      { production_order_id: 1, operation_id: 1, tx_type: 'component_qc_accepted', quantity: 80 },
+      { production_order_id: 1, operation_id: 1, tx_type: 'transferred_next', quantity: 80 },
+      { production_order_id: 1, operation_id: 1, tx_type: 'consumed_in_assembly', quantity: 20 },
+      { production_order_id: 1, operation_id: 2, tx_type: 'component_completed', quantity: 90 },
+      { production_order_id: 1, operation_id: 2, tx_type: 'component_qc_accepted', quantity: 90 },
+      { production_order_id: 1, operation_id: 2, tx_type: 'transferred_next', quantity: 90 },
+      { production_order_id: 1, operation_id: 2, tx_type: 'consumed_in_assembly', quantity: 40 },
+    ];
+    state.production_assembly_records = [
       { production_order_id: 1, assembled_qty: 20, final_approved_qty: 15, final_rejected_qty: 2, rework_required_qty: 1 },
     ];
     state.employee_operation_assignments = [
-      { employee_id: 11, operation_id: 1, product_id: 1, is_active: true },
-      { employee_id: 12, operation_id: 2, product_id: 1, is_active: true },
-      { employee_id: 12, operation_id: 3, product_id: 1, is_active: true },
+      { employee_id: 11, operation_id: 1, product_id: 1, status: 'active' },
+      { employee_id: 12, operation_id: 2, product_id: 1, status: 'active' },
+      { employee_id: 12, operation_id: 3, product_id: 1, status: 'active' },
     ];
 
     // --- Test B: Role-Based Access across all 6 personas ---
-    // 1. Super Admin sees everything
     const saCfg = await apiCall(baseUrl, '/api/dashboard/config', { token: 'super_admin' });
     assert.equal(saCfg.status, 200);
     assert.equal(saCfg.json.data.scope, 'company');
     assert.equal(saCfg.json.data.widget_access.production_forecast, true);
 
-    // 2. Production Manager: can view forecast/readiness, CANNOT view quality_reports -> 403
     const pmForecast = await apiCall(baseUrl, '/api/dashboard/forecast', { token: 'prod_mgr' });
     assert.equal(pmForecast.status, 200);
     const pmQuality = await apiCall(baseUrl, '/api/dashboard/quality', { token: 'prod_mgr' });
     assert.equal(pmQuality.status, 403);
 
-    // 3. Department Supervisor (Stitching): sees ONLY Stitching (emp 11), blocked from Assembly (dept 2) -> 403
     const supPerf = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'dept_sup' });
     assert.equal(supPerf.status, 200);
     assert.equal(supPerf.json.data.scope, 'department');
@@ -1108,13 +1321,11 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
     const supCrossDept = await apiCall(baseUrl, '/api/dashboard/employee-performance?department_id=2', { token: 'dept_sup' });
     assert.equal(supCrossDept.status, 403);
 
-    // 4. Quality Inspector: can view quality, CANNOT view forecast or employee_performance -> 403
     const qcQual = await apiCall(baseUrl, '/api/dashboard/quality', { token: 'qc_inspector' });
     assert.equal(qcQual.status, 200);
     const qcForecast = await apiCall(baseUrl, '/api/dashboard/forecast', { token: 'qc_inspector' });
     assert.equal(qcForecast.status, 403);
 
-    // 5. Employee (Self): sees ONLY self (EMP-0011), blocked from viewing EMP-0012 -> 403
     const empSelf = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'employee' });
     assert.equal(empSelf.status, 200);
     assert.equal(empSelf.json.data.scope, 'self');
@@ -1136,50 +1347,74 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
     const supExcel = await apiCall(baseUrl, '/api/dashboard/export?format=xlsx', { token: 'dept_sup' });
     assert.equal(supExcel.status, 403);
 
-    // --- Test D: Notifications Centre (real events, read/unread, mark-all-read, permission filtering) ---
+    // --- Test D: Notifications Centre ---
     const saNotifs = await apiCall(baseUrl, '/api/dashboard/notifications', { token: 'super_admin' });
     assert.equal(saNotifs.status, 200);
     assert.ok(saNotifs.json.data.notifications.length >= 2);
     assert.equal(saNotifs.json.data.unread_count, saNotifs.json.data.notifications.length);
 
-    // QC Inspector in Stitching sees pending QC for Dept 1, NOT overdue order (lacks production_summary.view) or Dept 2 defect alert
     const qcNotifs = await apiCall(baseUrl, '/api/dashboard/notifications', { token: 'qc_inspector' });
     assert.equal(qcNotifs.status, 200);
     assert.equal(qcNotifs.json.data.notifications.some((n: any) => n.event_type === 'production_order_behind_target'), false);
     assert.equal(qcNotifs.json.data.notifications.some((n: any) => n.event_type === 'pending_quality_inspection'), true);
 
-    // Mark single notification read
     const firstId = saNotifs.json.data.notifications[0].id;
     const markOne = await apiCall(baseUrl, `/api/dashboard/notifications/${firstId}/read`, { method: 'POST', token: 'super_admin' });
     assert.equal(markOne.status, 200);
     const afterOne = await apiCall(baseUrl, '/api/dashboard/notifications', { token: 'super_admin' });
     assert.equal(afterOne.json.data.unread_count, saNotifs.json.data.unread_count - 1);
 
-    // Mark all read
     const markAll = await apiCall(baseUrl, '/api/dashboard/notifications/read-all', { method: 'POST', token: 'super_admin' });
     assert.equal(markAll.status, 200);
     const afterAll = await apiCall(baseUrl, '/api/dashboard/notifications', { token: 'super_admin' });
     assert.equal(afterAll.json.data.unread_count, 0);
 
-    // --- Test E: Accuracy Checks ---
-    // 1. Fair standard-time productivity: Asha (80 pcs @ 6m = 100%) MUST outrank Ravi (120 pcs @ 3m, 90 acc = 56.25%)
-    const fairPerf = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'management' });
-    assert.equal(fairPerf.json.data.leaderboard[0].emp_id, 'EMP-0011');
-    assert.equal(fairPerf.json.data.leaderboard[0].standard_time_productivity_pct, 100);
-    assert.equal(fairPerf.json.data.leaderboard[1].emp_id, 'EMP-0012');
-    assert.equal(fairPerf.json.data.leaderboard[1].standard_time_productivity_pct, 56.25);
+    // --- Test E: Accuracy Checks (BOTH Scoring Policy Modes) ---
+    // 1A. Default gross_output mode: Asha = 100%, Ravi = 75% (120 * 3 / 480), quality tracked separately (accepted_productivity_pct = 56.25%)
+    const grossPerf = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'management' });
+    assert.equal(grossPerf.json.data.scoring_policy.productivity_metric_mode, 'gross_output');
+    assert.equal(grossPerf.json.data.leaderboard[0].emp_id, 'EMP-0011');
+    assert.equal(grossPerf.json.data.leaderboard[0].standard_time_productivity_pct, 100);
+    assert.equal(grossPerf.json.data.leaderboard[1].emp_id, 'EMP-0012');
+    assert.equal(grossPerf.json.data.leaderboard[1].standard_time_productivity_pct, 75);
+    assert.equal(grossPerf.json.data.leaderboard[1].gross_productivity_pct, 75);
+    assert.equal(grossPerf.json.data.leaderboard[1].accepted_productivity_pct, 56.25);
+
+    // 1B. Explicit accepted_output policy mode: Asha = 100%, Ravi = 56.25% (90 * 3 / 480)
+    state.performance_scoring_policies = [
+      {
+        id: 1,
+        policy_name: 'Accepted Output Strict Policy',
+        version_number: 2,
+        productivity_weight: 50,
+        quality_weight: 35,
+        consistency_weight: 15,
+        productivity_metric_mode: 'accepted_output',
+        quality_metric_mode: 'final_acceptance',
+        max_productivity_score_cap: 120,
+        max_final_score_scale: 100,
+        is_active: true,
+      },
+    ];
+    const acceptedPerf = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'management' });
+    assert.equal(acceptedPerf.json.data.scoring_policy.productivity_metric_mode, 'accepted_output');
+    assert.equal(acceptedPerf.json.data.leaderboard[0].emp_id, 'EMP-0011');
+    assert.equal(acceptedPerf.json.data.leaderboard[0].standard_time_productivity_pct, 100);
+    assert.equal(acceptedPerf.json.data.leaderboard[1].emp_id, 'EMP-0012');
+    assert.equal(acceptedPerf.json.data.leaderboard[1].standard_time_productivity_pct, 56.25);
+    state.performance_scoring_policies = [];
 
     // 2. Quality zero double-counting: total fp=160, rej=20, rw=20 => inspected=200; accAfterRework=10 => finalAccepted=170 (NOT 180)
     const qual = await apiCall(baseUrl, '/api/dashboard/quality', { token: 'management' });
-    assert.equal(qual.json.data.summary.first_pass_quality_pct, 80); // 160/200
-    assert.equal(qual.json.data.summary.final_acceptance_pct, 85); // 170/200
+    assert.equal(qual.json.data.summary.first_pass_quality_pct, 80);
+    assert.equal(qual.json.data.summary.final_acceptance_pct, 85);
 
-    // 3. Product Readiness: Body avail=60 (80-20), Eyes avail=50 (90-40, 2/toy => 25 sets). Assembly-ready sets = 25, Final approved = 15 (NOT 80 or 90!)
+    // 3. Product Readiness: Body avail=60 (80-20), Eyes avail=50 (90-40, 2/toy => 25 sets). Assembly-ready = 25, Final approved = 15
     const readiness = await apiCall(baseUrl, '/api/dashboard/product-readiness', { token: 'management' });
     const ordReadiness = readiness.json.data.orders[0];
     assert.equal(ordReadiness.potential_assembly_ready_qty, 25);
     assert.equal(ordReadiness.final_approved_finished_qty, 15);
-    assert.equal(ordReadiness.awaiting_final_inspection_qty, 2); // 20 assembled - 15 approved - 2 rejected - 1 rework
+    assert.equal(ordReadiness.awaiting_final_inspection_qty, 2);
     assert.equal(ordReadiness.finished_product_readiness_pct, 15);
 
     // 4. Forecast is clearly labeled Estimate & identifies bottleneck
@@ -1198,15 +1433,17 @@ test('Tests B, C, D, E: Role-based dashboard across 6 personas, separate Excel/P
 test('Test F: Scalability with 500 employees, server-side pagination, and concurrent department-isolated requests', async () => {
   const state = createEmptyDbState();
   const today = new Date().toISOString().slice(0, 10);
+  const nowIso = `${today}T09:30:00.000Z`;
 
   state.departments = [
     { id: 1, code: 'D1', name: 'Stitching', is_active: true, status: 'active' },
     { id: 2, code: 'D2', name: 'Stuffing', is_active: true, status: 'active' },
   ];
   state.manufacturing_operations = [
-    { id: 1, operation_code: 'OP-1', operation_name: 'Stitching Op', uom: 'pcs', standard_time_minutes: 5, is_active: true },
+    { id: 1, operation_code: 'OP-1', name: 'Stitching Op', uom: 'pcs', standard_time_minutes: 5, status: 'active' },
   ];
   state.products = [{ id: 1, sku: 'T-1', name: 'Bear' }];
+  state.manufacturing_shifts = [{ id: 1, shift_code: 'DAY', name: 'Day Shift', available_productive_minutes: 480, is_active: true }];
 
   for (let i = 1; i <= 500; i++) {
     const deptId = i <= 250 ? 1 : 2;
@@ -1220,22 +1457,31 @@ test('Test F: Scalability with 500 employees, server-side pagination, and concur
       designation: 'Operator',
       is_active: true,
     });
-    state.employee_operation_work_logs.push({
+    state.hardware_production_events.push({
       id: i,
       employee_id: i,
       department_id: deptId,
       operation_id: 1,
       product_id: 1,
-      work_date: today,
-      standard_time_minutes_snapshot: 5,
-      available_productive_minutes: 480,
-      approved_downtime_minutes: 0,
+      shift_id: 1,
+      quantity: 80 + (i % 25),
+      standard_time_snapshot_minutes: 5,
+      processing_status: 'accepted',
+      event_timestamp: nowIso,
+    });
+    state.operation_quality_inspections.push({
+      id: i,
+      inspection_scope: 'component',
+      employee_id: i,
+      operation_id: 1,
+      product_id: 1,
       submitted_qty: 80 + (i % 25),
       first_pass_accepted_qty: 75 + (i % 25),
       rejected_qty: 3,
       rework_qty: 2,
       accepted_after_rework_qty: 1,
       pending_inspection_qty: 0,
+      inspected_at: nowIso,
     });
   }
 
@@ -1280,12 +1526,252 @@ test('Test F: Scalability with 500 employees, server-side pagination, and concur
     assert.equal(responses[0].json.data.leaderboard.length, 25);
     assert.equal(responses[1].json.data.leaderboard.length, 25);
 
-    // Zero cross-department leakage under concurrent execution
     assert.equal(responses[2].json.data.pagination.total, 250);
     assert.ok(responses[2].json.data.leaderboard.every((r: any) => r.department === 'Stitching'));
     assert.equal(responses[3].json.data.pagination.total, 250);
     assert.ok(responses[3].json.data.leaderboard.every((r: any) => r.department === 'Stuffing'));
     assert.ok(elapsedMs < 5000, `Expected 8 concurrent 500-employee requests under 5s, took ${elapsedMs}ms`);
+  } finally {
+    cleanup();
+  }
+});
+
+// ============================================================================
+// TEST G: REGISTRATION LATEST_DEFAULTS & SIDEBAR-ONLY DASHBOARD NAVIGATION
+// ============================================================================
+test('Test G: Performance registration latest_defaults persistence + sidebar-only Dashboard config and canonical drilldown routes', async () => {
+  const state = createEmptyDbState();
+  state.departments = [
+    { id: 1, code: 'STITCH', name: 'Stitching', is_active: true, status: 'active' },
+    { id: 2, code: 'QC', name: 'Quality Control', is_active: true, status: 'active' },
+  ];
+  state.roles = [
+    { id: 10, code: 'TAILOR', name: 'Tailor', is_active: true, status: 'active' },
+    { id: 11, code: 'INSPECTOR', name: 'Quality Inspector', is_active: true, status: 'active' },
+  ];
+
+  const users: Record<string, TestUserProfile> = {
+    super_admin: { id: 1, email: 'admin@nexora.test', role: 'super_admin', roles: ['super_admin'], permissions: ['*'] },
+    supervisor: {
+      id: 2,
+      email: 'sup@nexora.test',
+      role: 'department_supervisor',
+      roles: ['department_supervisor'],
+      department: 'Stitching',
+      permissions: ['dashboard.view', 'performance.view', 'performance.employees.register'],
+    },
+    qc_only: {
+      id: 3,
+      email: 'qc@nexora.test',
+      role: 'quality_inspector',
+      roles: ['quality_inspector'],
+      department: 'Quality Control',
+      permissions: ['dashboard.view', 'operations.quality.inspect'],
+    },
+  };
+
+  const { baseUrl, cleanup } = await buildTestServer(state, users);
+  try {
+    const emptyOpts = await apiCall(baseUrl, '/api/performance/options', { token: 'super_admin' });
+    assert.equal(emptyOpts.status, 200);
+    assert.deepEqual(emptyOpts.json.data.latest_defaults, {
+      employee_type: null,
+      department_id: null,
+      role_id: null,
+    });
+
+    const reg1 = await apiCall(baseUrl, '/api/performance/roster', {
+      method: 'POST',
+      token: 'super_admin',
+      body: {
+        first_name: 'Nadia',
+        last_name: 'Perera',
+        hardware_id: 'HW-DEF-01',
+        employee_type: 'training',
+        department_id: 1,
+        role_id: 10,
+      },
+    });
+    assert.equal(reg1.status, 201);
+
+    const afterReg1 = await apiCall(baseUrl, '/api/performance/options', { token: 'super_admin' });
+    assert.deepEqual(afterReg1.json.data.latest_defaults, {
+      employee_type: 'training',
+      department_id: 1,
+      role_id: 10,
+    });
+
+    const reg2 = await apiCall(baseUrl, '/api/performance/roster', {
+      method: 'POST',
+      token: 'super_admin',
+      body: {
+        first_name: 'Kamal',
+        last_name: 'Silva',
+        hardware_id: 'HW-DEF-02',
+        employee_type: 'third_party',
+        department_id: 2,
+        role_id: 11,
+      },
+    });
+    assert.equal(reg2.status, 201);
+
+    const afterReg2 = await apiCall(baseUrl, '/api/performance/options', { token: 'super_admin' });
+    assert.deepEqual(afterReg2.json.data.latest_defaults, {
+      employee_type: 'third_party',
+      department_id: 2,
+      role_id: 11,
+    });
+
+    const supOpts = await apiCall(baseUrl, '/api/performance/options', { token: 'supervisor' });
+    assert.equal(supOpts.status, 200);
+    assert.equal(supOpts.json.data.departments.length, 1);
+    assert.equal(supOpts.json.data.departments[0].id, 1);
+    assert.deepEqual(supOpts.json.data.latest_defaults, {
+      employee_type: 'training',
+      department_id: 1,
+      role_id: 10,
+    });
+
+    state.departments[1].is_active = false;
+    state.departments[1].status = 'inactive';
+    const afterDeactivate = await apiCall(baseUrl, '/api/performance/options', { token: 'super_admin' });
+    assert.deepEqual(afterDeactivate.json.data.latest_defaults, {
+      employee_type: 'third_party',
+      department_id: null,
+      role_id: 11,
+    });
+
+    const adminConfig = await apiCall(baseUrl, '/api/dashboard/config', { token: 'super_admin' });
+    assert.equal(adminConfig.status, 200);
+    assert.deepEqual(adminConfig.json.data.quick_actions, []);
+
+    const qcConfig = await apiCall(baseUrl, '/api/dashboard/config', { token: 'qc_only' });
+    assert.equal(qcConfig.status, 200);
+    assert.deepEqual(qcConfig.json.data.quick_actions, []);
+
+    const summaryRes = await apiCall(baseUrl, '/api/dashboard/summary', { token: 'super_admin' });
+    assert.equal(summaryRes.status, 200);
+    const sData = summaryRes.json.data;
+    assert.equal(sData.employee_kpis.drilldown_route, '/workforce/operations-engine');
+    assert.equal(sData.production_kpis.drilldown_route, '/workforce/operations-engine/quality');
+    assert.equal(sData.finished_product_kpis.drilldown_route, '/workforce/operations-engine/readiness');
+    assert.equal(sData.forecast_kpis.drilldown_route, '/workforce/operations-engine/forecasting');
+  } finally {
+    cleanup();
+  }
+});
+
+// ============================================================================
+// TEST H: PG SCHEMA ERROR NON-SUPPRESSION, HISTORY, BULK IMPORT, PRESETS & MULTI-PERIOD
+// ============================================================================
+test('Test H: PostgreSQL 42P01/42703 errors return HTTP 500 (no silent suppression), Employee History, Bulk CSV Import/Upsert, Saved Filter Presets & Multi-Period Comparison', async () => {
+  const state = createEmptyDbState();
+  state.departments = [
+    { id: 1, code: 'STITCH', name: 'Stitching', is_active: true, status: 'active' },
+    { id: 2, code: 'PACK', name: 'Packing', is_active: true, status: 'active' },
+  ];
+  state.roles = [{ id: 10, code: 'TAILOR', name: 'Tailor', is_active: true, status: 'active' }];
+  state.manufacturing_operations = [
+    { id: 1, operation_code: 'OP-1', name: 'Stitching Op', uom: 'pcs', standard_time_minutes: 5, status: 'active' },
+  ];
+
+  const users: Record<string, TestUserProfile> = {
+    super_admin: { id: 1, email: 'admin@nexora.test', role: 'super_admin', roles: ['super_admin'], permissions: ['*'] },
+    dept_sup: {
+      id: 2,
+      email: 'sup@nexora.test',
+      role: 'performance_user',
+      roles: ['performance_user'],
+      department: 'Stitching',
+      permissions: ['performance.view', 'performance.manage', 'dashboard.view'],
+    },
+  };
+
+  const { baseUrl, cleanup } = await buildTestServer(state, users);
+  try {
+    // 1. PostgreSQL 42P01 and 42703 MUST return HTTP 500 with explicit error code (NEVER silently suppressed)
+    state.simulateSchemaErrorCode = '42P01';
+    const err42p01 = await apiCall(baseUrl, '/api/dashboard/employee-performance', { token: 'super_admin' });
+    assert.equal(err42p01.status, 500);
+    assert.equal(err42p01.json.code, '42P01');
+
+    state.simulateSchemaErrorCode = '42703';
+    const err42703 = await apiCall(baseUrl, '/api/dashboard/production', { token: 'super_admin' });
+    assert.equal(err42703.status, 500);
+    assert.equal(err42703.json.code, '42703');
+    state.simulateSchemaErrorCode = null;
+
+    // 2. Bulk CSV Import (2 valid rows + 1 duplicate hardware_id row -> partial success without rolling back valid rows)
+    const csvText = [
+      'first_name,last_name,hardware_id,employee_type,department,role',
+      'Maya,Fernando,HW-BULK-01,full_time,Stitching,Tailor',
+      'Ruwan,Silva,HW-BULK-02,training,Packing,Tailor',
+      'Dup,Worker,HW-BULK-01,full_time,Stitching,Tailor',
+    ].join('\n');
+
+    const bulkRes = await apiCall(baseUrl, '/api/performance/roster/bulk-import', {
+      method: 'POST',
+      token: 'super_admin',
+      body: { mode: 'create_only', csv_text: csvText },
+    });
+    assert.equal(bulkRes.status, 200);
+    assert.equal(bulkRes.json.data.created, 2);
+    assert.equal(bulkRes.json.data.failed, 1);
+
+    const maya = bulkRes.json.data.created_employees[0];
+    const ruwan = bulkRes.json.data.created_employees[1];
+
+    // 3. Edit Maya and verify Employee History + Department Scope isolation
+    const editRes = await apiCall(baseUrl, `/api/performance/roster/${maya.id}`, {
+      method: 'PUT',
+      token: 'super_admin',
+      body: { first_name: 'Maya', last_name: 'Perera', hardware_id: 'HW-BULK-01', employee_type: 'full_time', department_id: 1, role_id: 10 },
+    });
+    assert.equal(editRes.status, 200);
+
+    const histRes = await apiCall(baseUrl, `/api/performance/roster/${maya.id}/history`, { token: 'super_admin' });
+    assert.equal(histRes.status, 200);
+    assert.ok(histRes.json.data.edit_history.length >= 1);
+
+    // Dept supervisor in Stitching blocked from viewing Packing employee's history -> 403
+    const crossHist = await apiCall(baseUrl, `/api/performance/roster/${ruwan.id}/history`, { token: 'dept_sup' });
+    assert.equal(crossHist.status, 403);
+
+    // 4. Bulk Upsert updates existing employee by emp_id
+    const upsertRes = await apiCall(baseUrl, '/api/performance/roster/bulk-import', {
+      method: 'POST',
+      token: 'super_admin',
+      body: {
+        mode: 'upsert',
+        rows: [
+          { emp_id: maya.emp_id, first_name: 'Maya', last_name: 'Updated', hardware_id: 'HW-BULK-01', employee_type: 'full_time', department: 'Stitching', role: 'Tailor' },
+        ],
+      },
+    });
+    assert.equal(upsertRes.status, 200);
+    assert.equal(upsertRes.json.data.updated, 1);
+
+    // 5. Saved Dashboard Filter Presets (POST, GET, DELETE)
+    const savePreset = await apiCall(baseUrl, '/api/dashboard/filter-presets', {
+      method: 'POST',
+      token: 'super_admin',
+      body: { preset_name: 'Stitching Weekly', module_key: 'dashboard', filter_json: { period: 'this_week', department_id: '1' }, is_default: true },
+    });
+    assert.equal(savePreset.status, 201);
+    const presetId = savePreset.json.data.id;
+
+    const listPresets = await apiCall(baseUrl, '/api/dashboard/filter-presets?module_key=dashboard', { token: 'super_admin' });
+    assert.equal(listPresets.status, 200);
+    assert.equal(listPresets.json.data.length, 1);
+    assert.equal(listPresets.json.data[0].preset_name, 'Stitching Weekly');
+
+    const delPreset = await apiCall(baseUrl, `/api/dashboard/filter-presets/${presetId}`, { method: 'DELETE', token: 'super_admin' });
+    assert.equal(delPreset.status, 200);
+
+    // 6. Multi-Period Comparison Endpoint
+    const mpRes = await apiCall(baseUrl, '/api/dashboard/multi-period', { token: 'super_admin' });
+    assert.equal(mpRes.status, 200);
+    assert.equal(mpRes.json.data.periods.length, 4);
   } finally {
     cleanup();
   }

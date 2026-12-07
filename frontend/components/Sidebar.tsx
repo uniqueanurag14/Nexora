@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { MenuItem } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { NexoraLogo } from './NexoraLogo';
+import { PRIORITY_SECTIONS_META } from '../../shared/rbacNavigation';
 import {
   LayoutDashboard,
   Users,
@@ -54,6 +56,10 @@ import {
   Mail,
   Sparkles,
   Warehouse,
+  Activity,
+  Cog,
+  PackageCheck,
+  Trophy,
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, React.ElementType> = {
@@ -101,6 +107,10 @@ const ICON_MAP: Record<string, React.ElementType> = {
   Globe,
   Mail,
   Sparkles,
+  Activity,
+  Cog,
+  PackageCheck,
+  Trophy,
 };
 
 interface SidebarProps {
@@ -110,6 +120,38 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
+}
+
+function isRouteMatch(itemRoute: string, currentRoute: string): boolean {
+  if (!itemRoute || !currentRoute) return false;
+  if (itemRoute === currentRoute) return true;
+  if (itemRoute === '/users' && (currentRoute === '/administration/users' || currentRoute === '/admin/users')) return true;
+  if (itemRoute === '/roles' && (currentRoute === '/administration/roles' || currentRoute === '/admin/roles')) return true;
+  if (itemRoute === '/permissions' && (currentRoute === '/administration/permissions' || currentRoute === '/admin/permissions')) return true;
+  if (itemRoute === '/access-management' && currentRoute === '/administration/access') return true;
+  if (
+    itemRoute === '/administration/departments' &&
+    (currentRoute === '/departments' || currentRoute === '/admin/departments')
+  ) {
+    return true;
+  }
+  if (itemRoute === '/settings/general' && (currentRoute === '/settings' || currentRoute === '/settings/overview' || currentRoute === '/admin/settings')) {
+    return true;
+  }
+  if (itemRoute === '/settings/sessions' && currentRoute === '/settings/active-sessions') return true;
+  if (itemRoute === '/settings/active-sessions' && currentRoute === '/settings/sessions') return true;
+  if (itemRoute === '/settings/backups' && currentRoute === '/settings/database-backups') return true;
+  if (itemRoute === '/settings/database-backups' && currentRoute === '/settings/backups') return true;
+  return false;
+}
+
+function isMenuBranchActive(item: MenuItem, currentRoute: string): boolean {
+  if (isRouteMatch(item.route, currentRoute)) return true;
+  if (item.id === 12 && currentRoute.startsWith('/settings')) return true;
+  if (item.children && item.children.length > 0) {
+    return item.children.some((c) => isMenuBranchActive(c, currentRoute));
+  }
+  return false;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -124,12 +166,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [menus, setMenus] = useState<MenuItem[]>([]);
   const [openAccordions, setOpenAccordions] = useState<Record<number, boolean>>({});
   const [openSubAccordions, setOpenSubAccordions] = useState<Record<number, boolean>>({});
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    Object.entries(PRIORITY_SECTIONS_META).forEach(([k, meta]) => {
+      init[k] = meta.defaultExpanded;
+    });
+    return init;
+  });
   const [isLoading, setIsLoading] = useState(true);
 
   const drawerRef = useRef<HTMLElement>(null);
   const lastActiveElementRef = useRef<HTMLElement | null>(null);
 
-  // Prevent background body scroll when mobile drawer is open
   useEffect(() => {
     if (isMobileOpen) {
       document.body.style.overflow = 'hidden';
@@ -141,7 +189,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [isMobileOpen]);
 
-  // Handle Escape key to close mobile drawer
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isMobileOpen) {
@@ -152,7 +199,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileOpen, onCloseMobile]);
 
-  // Focus trapping in mobile drawer & restore focus on close
   useEffect(() => {
     if (isMobileOpen) {
       lastActiveElementRef.current = document.activeElement as HTMLElement;
@@ -194,7 +240,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  // Fetch database-driven navigation menu
   useEffect(() => {
     let mounted = true;
     const fetchMenu = async () => {
@@ -203,43 +248,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
         if (mounted && res.success && res.data) {
           setMenus(res.data);
 
-          // Automatically expand accordion if a child or grandchild is active
           const initialOpen: Record<number, boolean> = {};
           const initialSubOpen: Record<number, boolean> = {};
-          res.data.forEach(parent => {
+          const activeSections: Record<string, boolean> = {};
+
+          res.data.forEach((parent) => {
+            const branchActive = isMenuBranchActive(parent, currentRoute);
+            if (branchActive && parent.section_key) {
+              activeSections[parent.section_key] = true;
+            }
             if (parent.children) {
-              parent.children.forEach(c => {
-                const isMatch =
-                  c.route === currentRoute ||
-                  (c.route === '/users' && currentRoute === '/administration/users') ||
-                  (c.route === '/roles' && currentRoute === '/administration/roles') ||
-                  (c.route === '/permissions' && currentRoute === '/administration/permissions') ||
-                  (c.route === '/settings/sessions' && currentRoute === '/settings/active-sessions') ||
-                  (c.route === '/settings/active-sessions' && currentRoute === '/settings/sessions') ||
-                  (c.route === '/settings/backups' && currentRoute === '/settings/database-backups') ||
-                  (c.route === '/settings/database-backups' && currentRoute === '/settings/backups') ||
-                  (c.route.startsWith('/settings') && currentRoute.startsWith('/settings'));
-                if (isMatch) {
+              parent.children.forEach((c) => {
+                if (isMenuBranchActive(c, currentRoute)) {
                   initialOpen[parent.id] = true;
+                  if (parent.section_key) {
+                    activeSections[parent.section_key] = true;
+                  }
                 }
-                if (c.children && c.children.some(gc => gc.route === currentRoute)) {
+                if (c.children && c.children.some((gc) => isMenuBranchActive(gc, currentRoute))) {
                   initialOpen[parent.id] = true;
                   initialSubOpen[c.id] = true;
+                  if (parent.section_key) {
+                    activeSections[parent.section_key] = true;
+                  }
                 }
               });
             }
           });
 
-          // Always keep Settings expanded when navigating in /settings
           if (currentRoute.startsWith('/settings')) {
-            const settingsParent = res.data.find(m => m.id === 12 || m.label.toLowerCase() === 'settings');
+            const settingsParent = res.data.find((m) => m.id === 12 || m.label.toLowerCase() === 'settings');
             if (settingsParent) {
               initialOpen[settingsParent.id] = true;
+              if (settingsParent.section_key) activeSections[settingsParent.section_key] = true;
             }
           }
 
-          setOpenAccordions(prev => ({ ...prev, ...initialOpen }));
-          setOpenSubAccordions(prev => ({ ...prev, ...initialSubOpen }));
+          setOpenAccordions((prev) => ({ ...prev, ...initialOpen }));
+          setOpenSubAccordions((prev) => ({ ...prev, ...initialSubOpen }));
+          if (Object.keys(activeSections).length > 0) {
+            setOpenSections((prev) => ({ ...prev, ...activeSections }));
+          }
         }
       } catch (err) {
         console.error('Failed to load navigation menu:', err);
@@ -254,21 +303,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [currentRoute]);
 
+  const sections = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { key: string; title: string; order: number; items: MenuItem[] }
+    >();
+
+    for (const item of menus) {
+      const key = item.section_key || 'other';
+      const meta = PRIORITY_SECTIONS_META[key];
+      const title = item.section_title || meta?.title || 'Navigation';
+      const order = item.section_order ?? meta?.order ?? 99;
+      if (!grouped.has(key)) {
+        grouped.set(key, { key, title, order, items: [] });
+      }
+      grouped.get(key)!.items.push(item);
+    }
+
+    return Array.from(grouped.values()).sort((a, b) => a.order - b.order);
+  }, [menus]);
+
   const toggleAccordion = (id: number) => {
-    setOpenAccordions(prev => ({
+    setOpenAccordions((prev) => ({
       ...prev,
       [id]: !prev[id],
+    }));
+  };
+
+  const toggleSection = (key: string) => {
+    setOpenSections((prev) => ({
+      ...prev,
+      [key]: !prev[key],
     }));
   };
 
   const handleItemClick = (item: MenuItem) => {
     if (item.children && item.children.length > 0) {
       if (isCollapsed) {
-        onToggleCollapse(); // expand when user clicks parent in collapsed mode
+        onToggleCollapse();
       }
       toggleAccordion(item.id);
 
-      // Section 4 requirement: When clicking parent Settings menu, open General Settings by default
       if (item.id === 12 || item.label.toLowerCase() === 'settings') {
         const firstChild = item.children[0];
         const targetRoute = firstChild ? firstChild.route : '/settings/general';
@@ -285,248 +360,281 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return <Component className={className} />;
   };
 
+  const renderMenuNode = (item: MenuItem) => {
+    const hasChildren = Boolean(item.children && item.children.length > 0);
+    const isActive = isMenuBranchActive(item, currentRoute);
+    const isOpen = !!openAccordions[item.id];
+    const submenuId = `submenu-${item.id}`;
+    const showRailOnly = isCollapsed && !isMobileOpen;
+
+    return (
+      <div key={item.id} className="relative group">
+        <button
+          type="button"
+          onClick={() => handleItemClick(item)}
+          className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
+            isActive
+              ? 'bg-sky-50 dark:bg-[#0084CC]/20 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-[#0084CC]/40 font-semibold'
+              : 'text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+          } ${showRailOnly ? 'justify-center px-0' : ''}`}
+          title={showRailOnly ? item.label : undefined}
+          aria-expanded={hasChildren ? isOpen : undefined}
+          aria-controls={hasChildren ? submenuId : undefined}
+          aria-current={!hasChildren && isActive ? 'page' : undefined}
+        >
+          <span
+            className={`shrink-0 ${
+              isActive
+                ? 'text-[#0084CC] dark:text-[#00B8E8]'
+                : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200'
+            }`}
+          >
+            {renderIcon(item.icon, 'w-4 h-4')}
+          </span>
+
+          {!showRailOnly && (
+            <>
+              <span className="flex-1 truncate">{item.label}</span>
+
+              {!item.is_implemented && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider border border-slate-200 dark:border-slate-700/60">
+                  Planned
+                </span>
+              )}
+
+              {hasChildren && (
+                <span className="text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300 shrink-0">
+                  {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </span>
+              )}
+            </>
+          )}
+        </button>
+
+        {showRailOnly && (
+          <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium whitespace-nowrap shadow-lg border border-slate-800 dark:border-slate-700 opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+            {item.label}
+            {!item.is_implemented && ' (Planned)'}
+          </div>
+        )}
+
+        {hasChildren && isOpen && !showRailOnly && (
+          <div
+            id={submenuId}
+            className="mt-1 ml-3.5 pl-2.5 border-l border-slate-200 dark:border-slate-800 space-y-0.5"
+          >
+            {item.children!.map((child) => {
+              const hasGrandChildren = Boolean(child.children && child.children.length > 0);
+              const isSubActive = isRouteMatch(child.route, currentRoute);
+              const isGrandChildActive =
+                hasGrandChildren &&
+                child.children!.some((gc) => isRouteMatch(gc.route, currentRoute));
+              const isSubGroupOpen = openSubAccordions[child.id] !== false;
+              const subGroupId = `subgroup-${child.id}`;
+
+              if (hasGrandChildren) {
+                return (
+                  <div key={child.id} className="pt-1 pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenSubAccordions((prev) => ({
+                          ...prev,
+                          [child.id]: !isSubGroupOpen,
+                        }));
+                      }}
+                      aria-expanded={isSubGroupOpen}
+                      aria-controls={subGroupId}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
+                        isGrandChildActive
+                          ? 'text-sky-700 dark:text-sky-300 bg-sky-50/80 dark:bg-slate-800/60 font-bold'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        {renderIcon(child.icon, 'w-3.5 h-3.5 text-sky-600 dark:text-sky-400')}
+                        <span className="truncate">{child.label}</span>
+                      </span>
+                      <span className="text-slate-400 dark:text-slate-500">
+                        {isSubGroupOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                      </span>
+                    </button>
+
+                    {isSubGroupOpen && (
+                      <div id={subGroupId} className="mt-1 ml-3 pl-2.5 border-l border-slate-200 dark:border-slate-800/80 space-y-0.5">
+                        {child.children!.map((gc) => {
+                          const isGcActive = isRouteMatch(gc.route, currentRoute);
+                          return (
+                            <button
+                              key={gc.id}
+                              type="button"
+                              onClick={() => {
+                                onNavigate(gc.route);
+                                onCloseMobile();
+                              }}
+                              aria-current={isGcActive ? 'page' : undefined}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
+                                isGcActive
+                                  ? 'bg-[#0084CC] text-white font-semibold'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 truncate">
+                                {renderIcon(gc.icon, 'w-3 h-3')}
+                                <span className="truncate">{gc.label}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => {
+                    onNavigate(child.route);
+                    onCloseMobile();
+                  }}
+                  aria-current={isSubActive ? 'page' : undefined}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
+                    isSubActive
+                      ? 'bg-[#0084CC] text-white font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    {renderIcon(child.icon, 'w-3.5 h-3.5')}
+                    <span className="truncate">{child.label}</span>
+                  </span>
+
+                  {!child.is_implemented && (
+                    <Lock className="w-3 h-3 text-slate-400 dark:text-slate-600 shrink-0 ml-1" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const showRailOnly = isCollapsed && !isMobileOpen;
+
   return (
     <>
-      {/* Mobile Backdrop Overlay (Sliding drawer < md breakpoint) */}
       {isMobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-xs md:hidden transition-opacity duration-300"
+          className="fixed inset-0 z-40 bg-slate-900/50 dark:bg-slate-950/70 backdrop-blur-xs md:hidden transition-opacity duration-300"
           onClick={onCloseMobile}
           aria-hidden="true"
         />
       )}
 
-      {/* Sidebar Container */}
       <aside
         ref={drawerRef}
         id="sidebar-drawer"
         onKeyDown={handleKeyDownTrap}
-        className={`fixed top-0 bottom-0 left-0 z-50 flex flex-col bg-[#101B32] text-slate-200 border-r border-slate-800 transition-transform duration-300 ease-in-out motion-reduce:transition-none motion-reduce:transform-none ${
+        className={`fixed top-0 bottom-0 left-0 z-50 flex flex-col bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 transition-all duration-300 ease-in-out motion-reduce:transition-none motion-reduce:transform-none ${
           isMobileOpen
             ? 'translate-x-0 w-72 shadow-2xl'
             : '-translate-x-full md:translate-x-0'
         } ${isCollapsed ? 'md:w-20' : 'md:w-72'}`}
         aria-label="Main Navigation"
       >
-        {/* Brand Header & Toggle */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80 shrink-0">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <div className="w-9 h-9 rounded-xl bg-linear-to-br from-[#0084CC] to-sky-700 flex items-center justify-center text-white shadow-md shrink-0">
-              <ShieldCheck className="w-5 h-5 text-white" />
-            </div>
-            {(!isCollapsed || isMobileOpen) && (
-              <div className="flex flex-col truncate">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-base font-extrabold tracking-tight text-white leading-tight">
-                    NEX<span className="text-[#00B8E8]">ORA</span>
-                  </span>
-                  {branding.companyName && (
-                    <span className="text-[9px] font-semibold px-1 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                      {branding.companyName}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {branding.tagline}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Desktop Toggle Button */}
+        {/* Top NEXORA Brand Header */}
+        <div
+          className={`h-[70px] flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 shrink-0 transition-colors ${
+            showRailOnly ? 'px-2.5' : 'px-4'
+          }`}
+        >
           <button
+            type="button"
+            onClick={() => {
+              onNavigate('/dashboard');
+              onCloseMobile();
+            }}
+            className="flex items-center min-w-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
+            title="Nexora Dashboard"
+            aria-label="Go to Nexora Dashboard"
+          >
+            {showRailOnly ? (
+              <NexoraLogo variant="icon" heightClass="h-8 w-8" />
+            ) : (
+              <NexoraLogo variant="full" heightClass="h-10" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleCollapse}
-            className="hidden md:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
+            className="hidden md:flex p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
             title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {isCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
 
-          {/* Mobile Close Button (Touch Target >= 44x44px) */}
           <button
+            type="button"
             onClick={onCloseMobile}
-            className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
+            className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
             aria-label="Close navigation menu"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Scrollable Navigation Tree */}
-        <nav aria-label="Main Navigation Tree" className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5 custom-scrollbar">
+        {/* Scrollable Priority Navigation Tree */}
+        <nav aria-label="Main Navigation Tree" className="flex-1 overflow-y-auto px-3 py-2.5 space-y-2 custom-scrollbar">
           {isLoading ? (
-            <div className="p-4 space-y-3">
-              {[1, 2, 3, 4, 5, 6].map(i => (
-                <div key={i} className="h-9 rounded-xl bg-slate-800/50 animate-pulse" />
+            <div className="p-2 space-y-2">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-8 rounded-lg bg-slate-100 dark:bg-slate-800/50 animate-pulse" />
               ))}
             </div>
+          ) : showRailOnly ? (
+            <div className="space-y-1">
+              {menus.map((item) => renderMenuNode(item))}
+            </div>
           ) : (
-            menus.map(item => {
-              const hasChildren = item.children && item.children.length > 0;
-              const isChildActive = hasChildren && item.children?.some(c => 
-                c.route === currentRoute || 
-                (c.route === '/settings/general' && (currentRoute === '/settings' || currentRoute === '/settings/overview')) ||
-                (c.children && c.children.some(gc => gc.route === currentRoute))
-              );
-              const isActive = item.route === currentRoute || isChildActive;
-              const isOpen = !!openAccordions[item.id];
-              const submenuId = `submenu-${item.id}`;
+            sections.map((section) => {
+              if (section.key === 'main') {
+                return (
+                  <div key={section.key} className="space-y-0.5">
+                    {section.items.map((item) => renderMenuNode(item))}
+                  </div>
+                );
+              }
+
+              const isSectionOpen = openSections[section.key] !== false;
+              const sectionListId = `nav-section-${section.key}`;
 
               return (
-                <div key={item.id} className="relative group">
-                  {/* Parent Menu Item */}
+                <div key={section.key} className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 first:border-t-0 first:pt-0">
                   <button
-                    onClick={() => handleItemClick(item)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
-                      isActive
-                        ? 'bg-[#0084CC]/20 text-sky-300 border border-[#0084CC]/40 font-bold'
-                        : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                    } ${isCollapsed && !isMobileOpen ? 'justify-center px-0' : ''}`}
-                    title={isCollapsed && !isMobileOpen ? item.label : undefined}
-                    aria-expanded={hasChildren ? isOpen : undefined}
-                    aria-controls={hasChildren ? submenuId : undefined}
-                    aria-current={!hasChildren && isActive ? 'page' : undefined}
+                    type="button"
+                    onClick={() => toggleSection(section.key)}
+                    aria-expanded={isSectionOpen}
+                    aria-controls={sectionListId}
+                    className="w-full flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] rounded"
                   >
-                    <div className={`shrink-0 ${isActive ? 'text-[#00B8E8]' : 'text-slate-400 group-hover:text-slate-200'}`}>
-                      {renderIcon(item.icon, 'w-5 h-5')}
-                    </div>
-
-                    {(!isCollapsed || isMobileOpen) && (
-                      <>
-                        <span className="flex-1 truncate">{item.label}</span>
-
-                        {/* Status Tag for planned future modules */}
-                        {!item.is_implemented && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-400 uppercase tracking-wider border border-slate-700/60">
-                            Planned
-                          </span>
-                        )}
-
-                        {hasChildren && (
-                          <span className="text-slate-500 group-hover:text-slate-300 transition-transform">
-                            {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                          </span>
-                        )}
-                      </>
+                    <span className="truncate">{section.title}</span>
+                    {isSectionOpen ? (
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3 h-3 shrink-0" />
                     )}
                   </button>
 
-                  {/* Collapsed Tooltip */}
-                  {isCollapsed && !isMobileOpen && (
-                    <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium whitespace-nowrap shadow-xl border border-slate-700 opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                      {item.label}
-                      {!item.is_implemented && ' (Planned)'}
-                    </div>
-                  )}
-
-                  {/* Accordion Children Submenu */}
-                  {hasChildren && isOpen && (!isCollapsed || isMobileOpen) && (
-                    <div
-                      id={submenuId}
-                      className="mt-1 ml-4 pl-3 border-l border-slate-800 space-y-1 animate-in slide-in-from-top-1 duration-150 motion-reduce:animate-none"
-                    >
-                      {item.children!.map(child => {
-                        const hasGrandChildren = child.children && child.children.length > 0;
-                        const isSubActive =
-                          child.route === currentRoute ||
-                          (child.route === '/settings/general' && (currentRoute === '/settings' || currentRoute === '/settings/overview')) ||
-                          (child.route === '/users' && currentRoute === '/administration/users') ||
-                          (child.route === '/roles' && currentRoute === '/administration/roles') ||
-                          (child.route === '/permissions' && currentRoute === '/administration/permissions') ||
-                          (child.route === '/settings/sessions' && currentRoute === '/settings/active-sessions') ||
-                          (child.route === '/settings/active-sessions' && currentRoute === '/settings/sessions') ||
-                          (child.route === '/settings/backups' && currentRoute === '/settings/database-backups') ||
-                          (child.route === '/settings/database-backups' && currentRoute === '/settings/backups');
-                        const isGrandChildActive = hasGrandChildren && child.children!.some(gc => gc.route === currentRoute);
-                        const isSubGroupOpen = openSubAccordions[child.id] !== false;
-                        const subGroupId = `subgroup-${child.id}`;
-
-                        if (hasGrandChildren) {
-                          return (
-                            <div key={child.id} className="pt-1 pb-0.5">
-                              {/* Subgroup Heading (e.g. Performance Management) */}
-                              <button
-                                onClick={() => {
-                                  setOpenSubAccordions(prev => ({
-                                    ...prev,
-                                    [child.id]: !isSubGroupOpen,
-                                  }));
-                                }}
-                                aria-expanded={isSubGroupOpen}
-                                aria-controls={subGroupId}
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
-                                  isGrandChildActive
-                                    ? 'text-sky-300 bg-slate-800/60 font-bold'
-                                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 truncate">
-                                  {renderIcon(child.icon, 'w-3.5 h-3.5 text-sky-400')}
-                                  <span className="truncate">{child.label}</span>
-                                </div>
-                                <span className="text-slate-500">
-                                  {isSubGroupOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                                </span>
-                              </button>
-
-                              {/* Subgroup children (e.g. Live Performance, Performance Reports) */}
-                              {isSubGroupOpen && (
-                                <div id={subGroupId} className="mt-1 ml-3 pl-2.5 border-l border-slate-800/80 space-y-1">
-                                  {child.children!.map(gc => {
-                                    const isGcActive = gc.route === currentRoute;
-                                    return (
-                                      <button
-                                        key={gc.id}
-                                        onClick={() => {
-                                          onNavigate(gc.route);
-                                          onCloseMobile();
-                                        }}
-                                        aria-current={isGcActive ? 'page' : undefined}
-                                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
-                                          isGcActive
-                                            ? 'bg-[#0084CC] text-white font-semibold shadow-xs'
-                                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                                        }`}
-                                      >
-                                        <div className="flex items-center gap-2 truncate">
-                                          {renderIcon(gc.icon, 'w-3 h-3')}
-                                          <span className="truncate">{gc.label}</span>
-                                        </div>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <button
-                            key={child.id}
-                            onClick={() => {
-                              onNavigate(child.route);
-                              onCloseMobile();
-                            }}
-                            aria-current={isSubActive ? 'page' : undefined}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[11px] font-medium transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] ${
-                              isSubActive
-                                ? 'bg-[#0084CC] text-white font-bold shadow-xs'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 truncate">
-                              {renderIcon(child.icon, 'w-3.5 h-3.5')}
-                              <span className="truncate">{child.label}</span>
-                            </div>
-
-                            {!child.is_implemented && (
-                              <Lock className="w-3 h-3 text-slate-600 shrink-0 ml-1" />
-                            )}
-                          </button>
-                        );
-                      })}
+                  {isSectionOpen && (
+                    <div id={sectionListId} className="mt-0.5 space-y-0.5">
+                      {section.items.map((item) => renderMenuNode(item))}
                     </div>
                   )}
                 </div>
@@ -535,11 +643,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </nav>
 
-        {/* Sidebar Footer Info */}
-        {(!isCollapsed || isMobileOpen) && (
-          <div className="p-3 border-t border-slate-800/80 bg-slate-950/60 text-[10px] text-slate-500 flex items-center justify-between">
-            <span>{branding.companyName ? `${branding.companyName} • Granular RBAC` : 'Granular RBAC'}</span>
-            <span className="font-mono text-emerald-400">● Live DB</span>
+        {!showRailOnly && (
+          <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800/90 bg-slate-50 dark:bg-slate-950/70 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2 shrink-0 transition-colors">
+            <span className="truncate font-medium" title={branding.companyName || 'NEXORA ERP'}>
+              {branding.companyName || 'NEXORA ERP'}
+            </span>
+            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500 shrink-0">RBAC Active</span>
           </div>
         )}
       </aside>

@@ -2,9 +2,14 @@
  * NEXORA ERP — Dynamic Role-Based & Permission-Based Visual Manufacturing Dashboard API Router
  *
  * Strict Architecture & Security Guarantees:
- * - PostgreSQL ONLY: 100% real database data, zero dummy/mock/seed data, zero fabricated metrics.
+ * - PostgreSQL ONLY: 100% real database schema tables (hardware_production_events,
+ *   operation_quality_inspections, work_orders, product_operation_structures,
+ *   wip_quantity_transactions, production_assembly_records, employee_reward_records,
+ *   manufacturing_operations, manufacturing_shifts, employee_operation_assignments,
+ *   dashboard_notifications, manufacturing_audit_logs, manufacturing_calendar_settings).
+ * - ZERO silent suppression of PostgreSQL 42P01 (undefined table) or 42703 (undefined column) errors.
  * - Default-deny server-side permission verification on every endpoint & widget.
- * - Strict data scope enforcement: company | department | self (never leaks cross-dept or other-employee data).
+ * - Strict data scope enforcement: company | department | self.
  * - Separate export permissions: reports.export.excel (Excel) and reports.export.pdf (PDF).
  * - All SQL queries are strictly parameterized ($1, $2, ...).
  * - Reuses server/services/manufacturingEngine.ts for fair standard-time productivity, quality
@@ -74,6 +79,7 @@ const REWARD_CATEGORIES = [
   'best_quality_performer',
   'most_consistent_employee',
   'overall_best_employee',
+  'annual_recognition',
 ] as const;
 
 export function hasAnyPerm(perms: Set<string>, candidates: string[]): boolean {
@@ -93,8 +99,6 @@ export function resolveDashboardAccess(req: AuthenticatedRequest): DashboardAcce
     : store.getRolePermissions(reqUser.role);
   const permissions = new Set<string>(rawPerms);
 
-  // Determine strict data scope from role & permissions
-  // Company-wide scope: super_admin, admin, auditor, or explicit company-wide management/reports permissions
   const hasCompanyScope =
     isSuperAdmin ||
     roles.includes('admin') ||
@@ -102,11 +106,11 @@ export function resolveDashboardAccess(req: AuthenticatedRequest): DashboardAcce
     roles.includes('production_manager') ||
     roles.includes('management') ||
     permissions.has('*') ||
+    permissions.has('operations.forecasts.view') ||
     permissions.has('operations.forecasting.view') ||
     permissions.has('operations.rewards.manage') ||
     permissions.has('reports.production.view');
 
-  // Department-level scope: supervisor / quality inspector / department-bound manager
   const hasDepartmentScope =
     !hasCompanyScope &&
     (roles.includes('department_supervisor') ||
@@ -114,7 +118,9 @@ export function resolveDashboardAccess(req: AuthenticatedRequest): DashboardAcce
       roles.includes('quality_inspector') ||
       roles.includes('performance_user') ||
       permissions.has('operations.quality.inspect') ||
+      permissions.has('operations.quality.approve') ||
       permissions.has('operations.assignments.manage') ||
+      permissions.has('performance.view_department') ||
       permissions.has('performance.manage'));
 
   const scope: DashboardDataScope = hasCompanyScope
@@ -169,7 +175,7 @@ export function resolveDateRange(
     end = new Date(start);
     label = 'Yesterday';
   } else if (preset === 'this_week') {
-    const dow = (todayUtc.getUTCDay() + 6) % 7; // Monday = 0
+    const dow = (todayUtc.getUTCDay() + 6) % 7;
     start.setUTCDate(todayUtc.getUTCDate() - dow);
     label = 'This Week';
   } else if (preset === 'last_week') {
@@ -266,6 +272,54 @@ function parseDashboardFilters(req: Request): ParsedDashboardFilters {
   };
 }
 
+/**
+ * Executes a parameterized PostgreSQL query WITHOUT silently suppressing schema errors.
+ * PostgreSQL 42P01 (undefined_table) and 42703 (undefined_column) errors are logged and propagated
+ * so broken schemas or pending migrations are immediately visible and diagnosable.
+ */
+async function execDashboardQuery<T = any>(
+  db: DbPoolHandle,
+  sql: string,
+  params: any[] = [],
+  context = 'dashboard_query'
+): Promise<{ rows: T[] }> {
+  try {
+    const result = await db.query<T>(sql, params);
+    return { rows: result.rows || [] };
+  } catch (err: any) {
+    console.error('[Dashboard PostgreSQL Error]', {
+      context,
+      code: err?.code || 'UNKNOWN',
+      message: err?.message || String(err),
+    });
+    throw err;
+  }
+}
+
+function sendDashboardError(res: Response, err: any, fallbackMessage: string) {
+  const code = err?.code;
+  if (code === 'DB_UNAVAILABLE' || err?.statusCode === 503 || code === 'ECONNREFUSED') {
+    return res.status(503).json({
+      success: false,
+      code: 'DB_UNAVAILABLE',
+      message: 'PostgreSQL database is currently unavailable. Please verify database connectivity.',
+    });
+  }
+  if (code === '42P01' || code === '42703') {
+    return res.status(500).json({
+      success: false,
+      code,
+      message: `PostgreSQL schema error (${code}): Required tables or columns are missing. Run "npm run db:update" to apply pending migrations.`,
+    });
+  }
+  console.error('[Dashboard API Error]', { code, message: err?.message });
+  return res.status(500).json({
+    success: false,
+    code: code || 'INTERNAL_ERROR',
+    message: fallbackMessage,
+  });
+}
+
 async function resolveScopeEntities(
   db: DbPoolHandle,
   access: DashboardAccessContext,
@@ -287,10 +341,11 @@ async function resolveScopeEntities(
   if (access.scope === 'department') {
     let userDeptId: number | null = null;
     if (access.department) {
-      const deptRes = await safeQuery(
+      const deptRes = await execDashboardQuery(
         db,
         `SELECT id, name FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
-        [access.department]
+        [access.department],
+        'resolve_scope_department'
       );
       if (deptRes.rows[0]?.id) {
         userDeptId = Number(deptRes.rows[0].id);
@@ -305,10 +360,11 @@ async function resolveScopeEntities(
       };
     }
     if (filters.employee_id && userDeptId) {
-      const empCheck = await safeQuery(
+      const empCheck = await execDashboardQuery(
         db,
         `SELECT id, department_id, department FROM performance_employees WHERE id = $1 LIMIT 1`,
-        [filters.employee_id]
+        [filters.employee_id],
+        'resolve_scope_employee_dept'
       );
       const emp = empCheck.rows[0];
       if (
@@ -334,18 +390,20 @@ async function resolveScopeEntities(
   // Self scope: employee may ONLY view their own records
   let selfEmpId: number | null = null;
   if (access.employeeId) {
-    const empRes = await safeQuery(
+    const empRes = await execDashboardQuery(
       db,
       `SELECT id FROM performance_employees WHERE UPPER(TRIM(emp_id)) = UPPER(TRIM($1)) LIMIT 1`,
-      [access.employeeId]
+      [access.employeeId],
+      'resolve_scope_self_emp_code'
     );
     if (empRes.rows[0]?.id) selfEmpId = Number(empRes.rows[0].id);
   }
   if (!selfEmpId) {
-    const empRes = await safeQuery(
+    const empRes = await execDashboardQuery(
       db,
       `SELECT id FROM performance_employees WHERE id = $1 LIMIT 1`,
-      [access.userId]
+      [access.userId],
+      'resolve_scope_self_user_id'
     );
     if (empRes.rows[0]?.id) selfEmpId = Number(empRes.rows[0].id);
   }
@@ -374,59 +432,26 @@ async function resolveScopeEntities(
   };
 }
 
-async function safeQuery<T = any>(
-  db: DbPoolHandle,
-  sql: string,
-  params: any[] = []
-): Promise<{ rows: T[]; missingTable?: boolean }> {
-  try {
-    const result = await db.query<T>(sql, params);
-    return { rows: result.rows || [] };
-  } catch (err: any) {
-    if (err?.code === '42P01' || err?.code === '42703') {
-      return { rows: [], missingTable: true };
-    }
-    throw err;
-  }
-}
-
-function sendDashboardError(res: Response, err: any, fallbackMessage: string) {
-  const code = err?.code;
-  if (code === 'DB_UNAVAILABLE' || err?.statusCode === 503 || code === 'ECONNREFUSED') {
-    return res.status(503).json({
-      success: false,
-      message: 'PostgreSQL database is currently unavailable. Please verify database connectivity.',
-    });
-  }
-  if (code === '42P01') {
-    return res.status(503).json({
-      success: false,
-      message: 'Required dashboard database tables are not initialized. Please run "npm run db:update".',
-    });
-  }
-  console.error('[Dashboard API Error]', { code, message: err?.message });
-  return res.status(500).json({
-    success: false,
-    message: fallbackMessage,
-  });
-}
-
 async function loadActiveScoringPolicy(db: DbPoolHandle): Promise<ScoringPolicyConfig> {
-  const res = await safeQuery(
+  const res = await execDashboardQuery(
     db,
-    `SELECT * FROM performance_scoring_policies WHERE is_active = TRUE ORDER BY id DESC LIMIT 1`
+    `SELECT * FROM performance_scoring_policies WHERE is_active = TRUE ORDER BY id DESC LIMIT 1`,
+    [],
+    'load_active_scoring_policy'
   );
   const row = res.rows[0];
   if (!row) return { ...DEFAULT_SCORING_POLICY };
   return {
     policy_name: row.policy_name || DEFAULT_SCORING_POLICY.policy_name,
+    version_number: Number(row.version_number ?? DEFAULT_SCORING_POLICY.version_number ?? 1),
     productivity_weight: Number(row.productivity_weight ?? DEFAULT_SCORING_POLICY.productivity_weight),
     quality_weight: Number(row.quality_weight ?? DEFAULT_SCORING_POLICY.quality_weight),
     consistency_weight: Number(row.consistency_weight ?? DEFAULT_SCORING_POLICY.consistency_weight),
     productivity_metric_mode:
-      row.productivity_metric_mode === 'gross_output' ? 'gross_output' : 'accepted_output',
-    quality_metric_mode: row.quality_metric_mode === 'final_acceptance' ? 'final_acceptance' : 'first_pass',
+      row.productivity_metric_mode === 'accepted_output' ? 'accepted_output' : 'gross_output',
+    quality_metric_mode: row.quality_metric_mode === 'first_pass' ? 'first_pass' : 'final_acceptance',
     max_productivity_score_cap: Number(row.max_productivity_score_cap ?? DEFAULT_SCORING_POLICY.max_productivity_score_cap),
+    max_final_score_scale: Number(row.max_final_score_scale ?? DEFAULT_SCORING_POLICY.max_final_score_scale ?? 100),
     consistency_min_productivity_pct: Number(
       row.consistency_min_productivity_pct ?? DEFAULT_SCORING_POLICY.consistency_min_productivity_pct
     ),
@@ -448,51 +473,357 @@ async function loadActiveScoringPolicy(db: DbPoolHandle): Promise<ScoringPolicyC
   };
 }
 
-function buildWorkLogFilterSql(
+interface CalendarSettings {
+  working_days_per_week: number;
+  working_days_per_month: number;
+  default_shift_minutes: number;
+  planned_break_minutes: number;
+  approved_downtime_minutes: number;
+  available_productive_minutes: number;
+}
+
+async function loadCalendarSettings(db: DbPoolHandle): Promise<CalendarSettings> {
+  const res = await execDashboardQuery(
+    db,
+    `SELECT working_days_per_week, working_days_per_month, default_shift_minutes,
+            planned_break_minutes, approved_downtime_minutes
+     FROM manufacturing_calendar_settings
+     WHERE is_active = TRUE
+     ORDER BY id DESC
+     LIMIT 1`,
+    [],
+    'load_calendar_settings'
+  );
+  const row = res.rows[0];
+  const defaultShift = Number(row?.default_shift_minutes ?? 480);
+  const plannedBreak = Number(row?.planned_break_minutes ?? 0);
+  const approvedDowntime = Number(row?.approved_downtime_minutes ?? 0);
+  return {
+    working_days_per_week: Number(row?.working_days_per_week ?? 6),
+    working_days_per_month: Number(row?.working_days_per_month ?? 26),
+    default_shift_minutes: defaultShift,
+    planned_break_minutes: plannedBreak,
+    approved_downtime_minutes: approvedDowntime,
+    available_productive_minutes: Math.max(1, defaultShift - plannedBreak),
+  };
+}
+
+interface AggregatedWorkRow {
+  employee_id: number;
+  emp_id: string;
+  first_name: string;
+  last_name: string;
+  department_id: number | null;
+  department_name: string;
+  role_name: string;
+  operation_id: number;
+  operation_code: string;
+  operation_name: string;
+  uom: string;
+  product_id: number | null;
+  product_name: string;
+  production_order_id: number | null;
+  shift_id: number | null;
+  shift_name: string;
+  work_date: string;
+  standard_time_minutes: number;
+  available_productive_minutes: number;
+  approved_downtime_minutes: number;
+  submitted_qty: number;
+  first_pass_accepted_qty: number;
+  rejected_qty: number;
+  rework_qty: number;
+  accepted_after_rework_qty: number;
+  pending_inspection_qty: number;
+}
+
+/**
+ * Aggregates real transactional work records from PostgreSQL tables:
+ *  - hardware_production_events (accepted / resolved_accepted)
+ *  - operation_quality_inspections (inspection_scope = 'component')
+ *  - production_downtime_logs (is_approved = TRUE)
+ *  - manufacturing_operations (name, standard_time_minutes, uom)
+ *  - manufacturing_shifts (name, available_productive_minutes)
+ *  - performance_employees, departments, roles, products
+ */
+async function fetchAggregatedWorkRows(
+  db: DbPoolHandle,
   startDate: string,
   endDate: string,
   scopedDepartmentId: number | null,
   scopedEmployeeId: number | null,
   filters: ParsedDashboardFilters,
   accessDepartmentName: string | null,
-  tableAlias = 'l'
-): { whereSql: string; params: any[] } {
-  const params: any[] = [startDate, endDate];
-  const clauses: string[] = [`${tableAlias}.work_date >= $1`, `${tableAlias}.work_date <= $2`];
-
+  defaultShiftMinutes: number
+): Promise<AggregatedWorkRow[]> {
+  // 1. Hardware production events query
+  const hwParams: any[] = [startDate, endDate];
+  const hwClauses: string[] = [
+    `h.processing_status IN ('accepted', 'resolved_accepted')`,
+    `h.event_timestamp::date >= $1`,
+    `h.event_timestamp::date <= $2`,
+    `h.employee_id IS NOT NULL`,
+    `h.operation_id IS NOT NULL`,
+  ];
   if (scopedEmployeeId !== null) {
-    params.push(scopedEmployeeId);
-    clauses.push(`${tableAlias}.employee_id = $${params.length}`);
+    hwParams.push(scopedEmployeeId);
+    hwClauses.push(`h.employee_id = $${hwParams.length}`);
   }
   if (scopedDepartmentId !== null) {
-    params.push(scopedDepartmentId);
-    clauses.push(`COALESCE(${tableAlias}.department_id, pe.department_id) = $${params.length}`);
+    hwParams.push(scopedDepartmentId);
+    hwClauses.push(`COALESCE(h.department_id, pe.department_id) = $${hwParams.length}`);
   } else if (accessDepartmentName) {
-    params.push(accessDepartmentName);
-    clauses.push(`LOWER(COALESCE(pe.department, '')) = LOWER($${params.length})`);
+    hwParams.push(accessDepartmentName);
+    hwClauses.push(`LOWER(COALESCE(pe.department, '')) = LOWER($${hwParams.length})`);
   }
   if (filters.operation_id !== null) {
-    params.push(filters.operation_id);
-    clauses.push(`${tableAlias}.operation_id = $${params.length}`);
+    hwParams.push(filters.operation_id);
+    hwClauses.push(`h.operation_id = $${hwParams.length}`);
   }
   if (filters.product_id !== null) {
-    params.push(filters.product_id);
-    clauses.push(`${tableAlias}.product_id = $${params.length}`);
+    hwParams.push(filters.product_id);
+    hwClauses.push(`h.product_id = $${hwParams.length}`);
   }
   if (filters.production_order_id !== null) {
-    params.push(filters.production_order_id);
-    clauses.push(`${tableAlias}.production_order_id = $${params.length}`);
+    hwParams.push(filters.production_order_id);
+    hwClauses.push(`h.production_order_id = $${hwParams.length}`);
   }
   if (filters.shift_id !== null) {
-    params.push(filters.shift_id);
-    clauses.push(`${tableAlias}.shift_id = $${params.length}`);
+    hwParams.push(filters.shift_id);
+    hwClauses.push(`h.shift_id = $${hwParams.length}`);
   }
   if (filters.workstation) {
-    params.push(filters.workstation);
-    clauses.push(`LOWER(COALESCE(${tableAlias}.workstation, '')) = LOWER($${params.length})`);
+    hwParams.push(filters.workstation);
+    hwClauses.push(`LOWER(COALESCE(h.workstation, '')) = LOWER($${hwParams.length})`);
   }
 
-  return { whereSql: clauses.join(' AND '), params };
+  // 2. Quality inspections query (component scope)
+  const qcParams: any[] = [startDate, endDate];
+  const qcClauses: string[] = [
+    `q.inspection_scope = 'component'`,
+    `q.inspected_at::date >= $1`,
+    `q.inspected_at::date <= $2`,
+  ];
+  if (scopedEmployeeId !== null) {
+    qcParams.push(scopedEmployeeId);
+    qcClauses.push(`q.employee_id = $${qcParams.length}`);
+  }
+  if (scopedDepartmentId !== null) {
+    qcParams.push(scopedDepartmentId);
+    qcClauses.push(`pe.department_id = $${qcParams.length}`);
+  } else if (accessDepartmentName) {
+    qcParams.push(accessDepartmentName);
+    qcClauses.push(`LOWER(COALESCE(pe.department, '')) = LOWER($${qcParams.length})`);
+  }
+  if (filters.operation_id !== null) {
+    qcParams.push(filters.operation_id);
+    qcClauses.push(`q.operation_id = $${qcParams.length}`);
+  }
+  if (filters.product_id !== null) {
+    qcParams.push(filters.product_id);
+    qcClauses.push(`q.product_id = $${qcParams.length}`);
+  }
+  if (filters.production_order_id !== null) {
+    qcParams.push(filters.production_order_id);
+    qcClauses.push(`q.production_order_id = $${qcParams.length}`);
+  }
+
+  // 3. Approved downtime query
+  const dtParams: any[] = [startDate, endDate];
+  const dtClauses: string[] = [
+    `dt.is_approved = TRUE`,
+    `dt.start_at::date >= $1`,
+    `dt.start_at::date <= $2`,
+  ];
+  if (scopedEmployeeId !== null) {
+    dtParams.push(scopedEmployeeId);
+    dtClauses.push(`dt.employee_id = $${dtParams.length}`);
+  }
+
+  const [hwRes, qcRes, dtRes] = await Promise.all([
+    execDashboardQuery(
+      db,
+      `SELECT
+         h.employee_id,
+         pe.emp_id,
+         pe.first_name,
+         pe.last_name,
+         COALESCE(h.department_id, pe.department_id) AS department_id,
+         COALESCE(d.name, pe.department, '') AS department_name,
+         COALESCE(r.name, pe.designation, '') AS role_name,
+         h.operation_id,
+         COALESCE(op.operation_code, 'OP-' || h.operation_id) AS operation_code,
+         COALESCE(op.name, 'Operation #' || h.operation_id) AS operation_name,
+         COALESCE(op.uom, 'Piece') AS uom,
+         h.product_id,
+         COALESCE(pr.name, '') AS product_name,
+         h.production_order_id,
+         h.shift_id,
+         COALESCE(s.name, 'Default Shift') AS shift_name,
+         COALESCE(s.available_productive_minutes, ${Math.max(1, Math.round(defaultShiftMinutes))}) AS available_productive_minutes,
+         h.event_timestamp::date::text AS work_date,
+         AVG(COALESCE(h.standard_time_snapshot_minutes, op.standard_time_minutes, 1)) AS standard_time_minutes,
+         SUM(COALESCE(h.quantity, 0)) AS submitted_qty
+       FROM hardware_production_events h
+       INNER JOIN performance_employees pe ON pe.id = h.employee_id
+       LEFT JOIN departments d ON d.id = COALESCE(h.department_id, pe.department_id)
+       LEFT JOIN roles r ON r.id = pe.role_id
+       LEFT JOIN manufacturing_operations op ON op.id = h.operation_id
+       LEFT JOIN products pr ON pr.id = h.product_id
+       LEFT JOIN manufacturing_shifts s ON s.id = h.shift_id
+       WHERE ${hwClauses.join(' AND ')}
+       GROUP BY h.employee_id, pe.emp_id, pe.first_name, pe.last_name,
+                COALESCE(h.department_id, pe.department_id), COALESCE(d.name, pe.department, ''),
+                COALESCE(r.name, pe.designation, ''), h.operation_id, op.operation_code, op.name, op.uom,
+                h.product_id, pr.name, h.production_order_id, h.shift_id, s.name, s.available_productive_minutes,
+                h.event_timestamp::date
+       ORDER BY h.event_timestamp::date ASC, h.employee_id ASC`,
+      hwParams,
+      'fetch_hardware_production_events'
+    ),
+    execDashboardQuery(
+      db,
+      `SELECT
+         q.employee_id,
+         pe.emp_id,
+         pe.first_name,
+         pe.last_name,
+         pe.department_id,
+         COALESCE(d.name, pe.department, '') AS department_name,
+         COALESCE(r.name, pe.designation, '') AS role_name,
+         q.operation_id,
+         COALESCE(op.operation_code, 'OP-' || q.operation_id) AS operation_code,
+         COALESCE(op.name, 'Operation #' || q.operation_id) AS operation_name,
+         COALESCE(op.uom, 'Piece') AS uom,
+         q.product_id,
+         COALESCE(pr.name, '') AS product_name,
+         q.production_order_id,
+         q.inspected_at::date::text AS work_date,
+         COALESCE(op.standard_time_minutes, 1) AS standard_time_minutes,
+         SUM(COALESCE(q.submitted_qty, 0)) AS submitted_qty,
+         SUM(COALESCE(q.first_pass_accepted_qty, 0)) AS first_pass_accepted_qty,
+         SUM(COALESCE(q.rejected_qty, 0)) AS rejected_qty,
+         SUM(COALESCE(q.rework_qty, 0)) AS rework_qty,
+         SUM(COALESCE(q.accepted_after_rework_qty, 0)) AS accepted_after_rework_qty,
+         SUM(COALESCE(q.pending_inspection_qty, 0)) AS pending_inspection_qty
+       FROM operation_quality_inspections q
+       INNER JOIN performance_employees pe ON pe.id = q.employee_id
+       LEFT JOIN departments d ON d.id = pe.department_id
+       LEFT JOIN roles r ON r.id = pe.role_id
+       LEFT JOIN manufacturing_operations op ON op.id = q.operation_id
+       LEFT JOIN products pr ON pr.id = q.product_id
+       WHERE ${qcClauses.join(' AND ')}
+       GROUP BY q.employee_id, pe.emp_id, pe.first_name, pe.last_name,
+                pe.department_id, COALESCE(d.name, pe.department, ''),
+                COALESCE(r.name, pe.designation, ''), q.operation_id, op.operation_code, op.name, op.uom,
+                op.standard_time_minutes, q.product_id, pr.name, q.production_order_id, q.inspected_at::date
+       ORDER BY q.inspected_at::date ASC, q.employee_id ASC`,
+      qcParams,
+      'fetch_quality_inspections'
+    ),
+    execDashboardQuery(
+      db,
+      `SELECT dt.employee_id, dt.operation_id, dt.start_at::date::text AS work_date,
+              SUM(COALESCE(dt.duration_minutes, 0)) AS downtime_minutes
+       FROM production_downtime_logs dt
+       WHERE ${dtClauses.join(' AND ')}
+       GROUP BY dt.employee_id, dt.operation_id, dt.start_at::date`,
+      dtParams,
+      'fetch_approved_downtime'
+    ),
+  ]);
+
+  const dtMap = new Map<string, number>();
+  for (const dt of dtRes.rows) {
+    const k = `${String(dt.work_date).slice(0, 10)}:${Number(dt.employee_id || 0)}:${Number(dt.operation_id || 0)}`;
+    dtMap.set(k, (dtMap.get(k) || 0) + Number(dt.downtime_minutes || 0));
+  }
+
+  const merged = new Map<string, AggregatedWorkRow>();
+
+  for (const r of hwRes.rows) {
+    const workDate = String(r.work_date || '').slice(0, 10);
+    const key = `${workDate}:${Number(r.employee_id)}:${Number(r.operation_id)}:${Number(r.product_id || 0)}:${Number(r.production_order_id || 0)}`;
+    const dtKey = `${workDate}:${Number(r.employee_id)}:${Number(r.operation_id)}`;
+    const dtAnyOpKey = `${workDate}:${Number(r.employee_id)}:0`;
+    merged.set(key, {
+      employee_id: Number(r.employee_id),
+      emp_id: String(r.emp_id || `EMP-${r.employee_id}`),
+      first_name: String(r.first_name || ''),
+      last_name: String(r.last_name || ''),
+      department_id: r.department_id ? Number(r.department_id) : null,
+      department_name: String(r.department_name || 'Unassigned'),
+      role_name: String(r.role_name || ''),
+      operation_id: Number(r.operation_id),
+      operation_code: String(r.operation_code || `OP-${r.operation_id}`),
+      operation_name: String(r.operation_name || `Operation #${r.operation_id}`),
+      uom: String(r.uom || 'Piece'),
+      product_id: r.product_id ? Number(r.product_id) : null,
+      product_name: String(r.product_name || ''),
+      production_order_id: r.production_order_id ? Number(r.production_order_id) : null,
+      shift_id: r.shift_id ? Number(r.shift_id) : null,
+      shift_name: String(r.shift_name || 'Default Shift'),
+      work_date: workDate,
+      standard_time_minutes: Math.max(0.01, Number(r.standard_time_minutes || 1)),
+      available_productive_minutes: Math.max(1, Number(r.available_productive_minutes || defaultShiftMinutes)),
+      approved_downtime_minutes: (dtMap.get(dtKey) || 0) + (dtMap.get(dtAnyOpKey) || 0),
+      submitted_qty: Number(r.submitted_qty || 0),
+      first_pass_accepted_qty: 0,
+      rejected_qty: 0,
+      rework_qty: 0,
+      accepted_after_rework_qty: 0,
+      pending_inspection_qty: 0,
+    });
+  }
+
+  for (const q of qcRes.rows) {
+    const workDate = String(q.work_date || '').slice(0, 10);
+    const key = `${workDate}:${Number(q.employee_id)}:${Number(q.operation_id)}:${Number(q.product_id || 0)}:${Number(q.production_order_id || 0)}`;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.submitted_qty = Math.max(existing.submitted_qty, Number(q.submitted_qty || 0));
+      existing.first_pass_accepted_qty += Number(q.first_pass_accepted_qty || 0);
+      existing.rejected_qty += Number(q.rejected_qty || 0);
+      existing.rework_qty += Number(q.rework_qty || 0);
+      existing.accepted_after_rework_qty += Number(q.accepted_after_rework_qty || 0);
+      existing.pending_inspection_qty += Number(q.pending_inspection_qty || 0);
+    } else {
+      const dtKey = `${workDate}:${Number(q.employee_id)}:${Number(q.operation_id)}`;
+      const dtAnyOpKey = `${workDate}:${Number(q.employee_id)}:0`;
+      merged.set(key, {
+        employee_id: Number(q.employee_id),
+        emp_id: String(q.emp_id || `EMP-${q.employee_id}`),
+        first_name: String(q.first_name || ''),
+        last_name: String(q.last_name || ''),
+        department_id: q.department_id ? Number(q.department_id) : null,
+        department_name: String(q.department_name || 'Unassigned'),
+        role_name: String(q.role_name || ''),
+        operation_id: Number(q.operation_id),
+        operation_code: String(q.operation_code || `OP-${q.operation_id}`),
+        operation_name: String(q.operation_name || `Operation #${q.operation_id}`),
+        uom: String(q.uom || 'Piece'),
+        product_id: q.product_id ? Number(q.product_id) : null,
+        product_name: String(q.product_name || ''),
+        production_order_id: q.production_order_id ? Number(q.production_order_id) : null,
+        shift_id: null,
+        shift_name: 'Default Shift',
+        work_date: workDate,
+        standard_time_minutes: Math.max(0.01, Number(q.standard_time_minutes || 1)),
+        available_productive_minutes: Math.max(1, defaultShiftMinutes),
+        approved_downtime_minutes: (dtMap.get(dtKey) || 0) + (dtMap.get(dtAnyOpKey) || 0),
+        submitted_qty: Number(q.submitted_qty || 0),
+        first_pass_accepted_qty: Number(q.first_pass_accepted_qty || 0),
+        rejected_qty: Number(q.rejected_qty || 0),
+        rework_qty: Number(q.rework_qty || 0),
+        accepted_after_rework_qty: Number(q.accepted_after_rework_qty || 0),
+        pending_inspection_qty: Number(q.pending_inspection_qty || 0),
+      });
+    }
+  }
+
+  return Array.from(merged.values()).sort(
+    (a, b) => a.work_date.localeCompare(b.work_date) || a.employee_id - b.employee_id
+  );
 }
 
 interface ComputedEmployeeAnalytics {
@@ -514,13 +845,13 @@ interface ComputedEmployeeAnalytics {
     operation_name: string;
     employees_count: number;
     submitted_qty: number;
-    accepted_qty: number;
+    final_accepted_qty: number;
     rejected_qty: number;
     rework_qty: number;
-    pending_qty: number;
+    pending_inspection_qty: number;
+    avg_productivity_pct: number;
+    first_pass_quality_pct: number | null;
     expected_output: number;
-    productivity_pct: number;
-    quality_pct: number | null;
   }>;
   totals: {
     active_employees: number;
@@ -545,57 +876,20 @@ async function computeEmployeePerformanceAnalytics(
   scopedDepartmentId: number | null,
   scopedEmployeeId: number | null,
   filters: ParsedDashboardFilters,
-  accessDepartmentName: string | null
+  accessDepartmentName: string | null,
+  defaultShiftMinutes = 480
 ): Promise<ComputedEmployeeAnalytics> {
-  const { whereSql, params } = buildWorkLogFilterSql(
+  const rows = await fetchAggregatedWorkRows(
+    db,
     startDate,
     endDate,
     scopedDepartmentId,
     scopedEmployeeId,
     filters,
-    scopedDepartmentId ? null : accessDepartmentName,
-    'l'
+    accessDepartmentName,
+    defaultShiftMinutes
   );
 
-  const logsRes = await safeQuery(
-    db,
-    `SELECT
-       l.id,
-       l.employee_id,
-       pe.emp_id,
-       pe.first_name,
-       pe.last_name,
-       pe.department_id,
-       COALESCE(d.name, pe.department, '') AS department_name,
-       COALESCE(r.name, pe.designation, '') AS role_name,
-       l.operation_id,
-       COALESCE(op.operation_code, 'OP-' || l.operation_id) AS operation_code,
-       COALESCE(op.operation_name, 'Operation #' || l.operation_id) AS operation_name,
-       COALESCE(op.uom, 'pcs') AS uom,
-       l.product_id,
-       COALESCE(pr.name, '') AS product_name,
-       l.work_date::text AS work_date,
-       l.standard_time_minutes_snapshot,
-       COALESCE(l.available_productive_minutes, 480) AS available_productive_minutes,
-       COALESCE(l.submitted_qty, 0) AS submitted_qty,
-       COALESCE(l.first_pass_accepted_qty, 0) AS first_pass_accepted_qty,
-       COALESCE(l.rejected_qty, 0) AS rejected_qty,
-       COALESCE(l.rework_qty, 0) AS rework_qty,
-       COALESCE(l.accepted_after_rework_qty, 0) AS accepted_after_rework_qty,
-       COALESCE(l.pending_inspection_qty, 0) AS pending_inspection_qty,
-       COALESCE(l.approved_downtime_minutes, 0) AS approved_downtime_minutes
-     FROM employee_operation_work_logs l
-     INNER JOIN performance_employees pe ON pe.id = l.employee_id
-     LEFT JOIN departments d ON d.id = COALESCE(l.department_id, pe.department_id)
-     LEFT JOIN roles r ON r.id = pe.role_id
-     LEFT JOIN manufacturing_operations op ON op.id = l.operation_id
-     LEFT JOIN products pr ON pr.id = l.product_id
-     WHERE ${whereSql}
-     ORDER BY l.work_date ASC, l.employee_id ASC`,
-    params
-  );
-
-  const rows = logsRes.rows;
   if (rows.length === 0) {
     return {
       employees: [],
@@ -617,19 +911,17 @@ async function computeEmployeePerformanceAnalytics(
     };
   }
 
-  // Filter by quality_status if requested
-  const filteredRows = rows.filter((row: any) => {
+  const filteredRows = rows.filter((row) => {
     if (!filters.quality_status) return true;
     if (filters.quality_status === 'approved') {
-      return Number(row.first_pass_accepted_qty || 0) + Number(row.accepted_after_rework_qty || 0) > 0;
+      return row.first_pass_accepted_qty + row.accepted_after_rework_qty > 0;
     }
-    if (filters.quality_status === 'rejected') return Number(row.rejected_qty || 0) > 0;
-    if (filters.quality_status === 'rework') return Number(row.rework_qty || 0) > 0;
-    if (filters.quality_status === 'pending') return Number(row.pending_inspection_qty || 0) > 0;
+    if (filters.quality_status === 'rejected') return row.rejected_qty > 0;
+    if (filters.quality_status === 'rework') return row.rework_qty > 0;
+    if (filters.quality_status === 'pending') return row.pending_inspection_qty > 0;
     return true;
   });
 
-  // Group by employee -> operation segments & daily summaries
   const empMap = new Map<
     number,
     {
@@ -667,7 +959,7 @@ async function computeEmployeePerformanceAnalytics(
       operation_code: string;
       operation_name: string;
       employeeIds: Set<number>;
-      earnedAccMin: number;
+      earnedPolicyMin: number;
       availMin: number;
       submitted: number;
       fpAcc: number;
@@ -681,31 +973,28 @@ async function computeEmployeePerformanceAnalytics(
   >();
 
   for (const row of filteredRows) {
-    const empId = Number(row.employee_id);
-    const stdMin = Math.max(0.01, Number(row.standard_time_minutes_snapshot || 1));
-    const netAvailMin = Math.max(
-      1,
-      Number(row.available_productive_minutes || 480) - Number(row.approved_downtime_minutes || 0)
-    );
-    const submitted = Number(row.submitted_qty || 0);
-    const fpAcc = Number(row.first_pass_accepted_qty || 0);
-    const rejected = Number(row.rejected_qty || 0);
-    const rework = Number(row.rework_qty || 0);
-    const accAfterRework = Number(row.accepted_after_rework_qty || 0);
-    const pending = Number(row.pending_inspection_qty || 0);
+    const empId = row.employee_id;
+    const stdMin = Math.max(0.01, row.standard_time_minutes);
+    const netAvailMin = Math.max(1, row.available_productive_minutes - row.approved_downtime_minutes);
+    const submitted = row.submitted_qty;
+    const fpAcc = row.first_pass_accepted_qty;
+    const rejected = row.rejected_qty;
+    const rework = row.rework_qty;
+    const accAfterRework = row.accepted_after_rework_qty;
+    const pending = row.pending_inspection_qty;
     const finalAcc = fpAcc + accAfterRework;
     const inspected = fpAcc + rejected + rework;
     const expectedOut = netAvailMin / stdMin;
-    const workDate = String(row.work_date || '').slice(0, 10);
+    const workDate = row.work_date;
 
     if (!empMap.has(empId)) {
       empMap.set(empId, {
         employee_id: empId,
-        emp_id: String(row.emp_id || `EMP-${empId}`),
-        employee_name: `${row.first_name || ''} ${row.last_name || ''}`.trim() || `Employee #${empId}`,
-        department: String(row.department_name || 'Unassigned'),
-        department_id: row.department_id ? Number(row.department_id) : null,
-        role_name: String(row.role_name || ''),
+        emp_id: row.emp_id,
+        employee_name: `${row.first_name} ${row.last_name}`.trim() || row.emp_id,
+        department: row.department_name || 'Unassigned',
+        department_id: row.department_id,
+        role_name: row.role_name,
         segMap: new Map(),
         dayMap: new Map(),
       });
@@ -714,12 +1003,12 @@ async function computeEmployeePerformanceAnalytics(
     const segKey = `${row.operation_id}:${row.product_id || 0}`;
     if (!empEntry.segMap.has(segKey)) {
       empEntry.segMap.set(segKey, {
-        operation_id: Number(row.operation_id),
-        operation_code: String(row.operation_code),
-        operation_name: String(row.operation_name),
-        product_id: row.product_id ? Number(row.product_id) : null,
+        operation_id: row.operation_id,
+        operation_code: row.operation_code,
+        operation_name: row.operation_name,
+        product_id: row.product_id,
         product_name: row.product_name || null,
-        uom: String(row.uom || 'pcs'),
+        uom: row.uom,
         standard_time_minutes: stdMin,
         available_productive_minutes: 0,
         submitted_qty: 0,
@@ -754,7 +1043,6 @@ async function computeEmployeePerformanceAnalytics(
     dayBucket.finalAcc += finalAcc;
     empEntry.dayMap.set(workDate, dayBucket);
 
-    // Daily trend aggregation
     const dAgg = dailyAgg.get(workDate) || {
       earnedGrossMin: 0,
       earnedAccMin: 0,
@@ -779,14 +1067,13 @@ async function computeEmployeePerformanceAnalytics(
     dAgg.expected += expectedOut;
     dailyAgg.set(workDate, dAgg);
 
-    // Operation aggregation
-    const opId = Number(row.operation_id);
+    const opId = row.operation_id;
     const oAgg = opAgg.get(opId) || {
       operation_id: opId,
-      operation_code: String(row.operation_code),
-      operation_name: String(row.operation_name),
+      operation_code: row.operation_code,
+      operation_name: row.operation_name,
       employeeIds: new Set<number>(),
-      earnedAccMin: 0,
+      earnedPolicyMin: 0,
       availMin: 0,
       submitted: 0,
       fpAcc: 0,
@@ -798,7 +1085,7 @@ async function computeEmployeePerformanceAnalytics(
       expected: 0,
     };
     oAgg.employeeIds.add(empId);
-    oAgg.earnedAccMin += finalAcc * stdMin;
+    oAgg.earnedPolicyMin += earnedForPolicy;
     oAgg.availMin += netAvailMin;
     oAgg.submitted += submitted;
     oAgg.fpAcc += fpAcc;
@@ -818,39 +1105,36 @@ async function computeEmployeePerformanceAnalytics(
   const periodType: 'daily' | 'weekly' | 'monthly' | 'custom' =
     periodDays <= 1 ? 'daily' : periodDays <= 7 ? 'weekly' : periodDays <= 31 ? 'monthly' : 'custom';
 
-  const employees = Array.from(empMap.values()).map((entry) => {
-    const dailySummaries: DailyDaySummary[] = Array.from(entry.dayMap.entries()).map(([work_date, d]) => ({
+  const employees: ComputedEmployeeAnalytics['employees'] = [];
+  for (const emp of empMap.values()) {
+    const dailySummaries: DailyDaySummary[] = Array.from(emp.dayMap.entries()).map(([work_date, d]) => ({
       work_date,
-      eligible_working_day: d.availMin > 0,
       productivity_pct: d.availMin > 0 ? round2((d.earnedMin / d.availMin) * 100) : 0,
-      quality_pct:
-        d.inspected > 0
-          ? round2(((policy.quality_metric_mode === 'final_acceptance' ? d.finalAcc : d.fpAcc) / d.inspected) * 100)
-          : null,
+      quality_pct: d.inspected > 0 ? round2((d.finalAcc / d.inspected) * 100) : null,
+      eligible_working_day: d.earnedMin > 0 || d.inspected > 0,
     }));
 
     const score = calculateFairEmployeeScore({
-      employee_id: entry.employee_id,
-      emp_id: entry.emp_id,
-      employee_name: entry.employee_name,
-      department: entry.department,
-      segments: Array.from(entry.segMap.values()),
+      employee_id: emp.employee_id,
+      emp_id: emp.emp_id,
+      employee_name: emp.employee_name,
+      department: emp.department,
+      segments: Array.from(emp.segMap.values()),
       daily_summaries: dailySummaries,
       policy,
       period_type: periodType,
     });
-
-    return {
+    employees.push({
       ...score,
-      department_id: entry.department_id,
-      role_name: entry.role_name,
-    };
-  });
+      department_id: emp.department_id,
+      role_name: emp.role_name,
+    });
+  }
 
   employees.sort((a, b) => b.final_score - a.final_score || b.actual_productivity_pct - a.actual_productivity_pct);
 
   const dailyTrends = Array.from(dailyAgg.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([work_date, d]) => ({
       work_date,
       gross_productivity_pct: d.availMin > 0 ? round2((d.earnedGrossMin / d.availMin) * 100) : 0,
@@ -870,29 +1154,29 @@ async function computeEmployeePerformanceAnalytics(
       operation_name: o.operation_name,
       employees_count: o.employeeIds.size,
       submitted_qty: round2(o.submitted),
-      accepted_qty: round2(o.finalAcc),
+      final_accepted_qty: round2(o.finalAcc),
       rejected_qty: round2(o.rejected),
       rework_qty: round2(o.rework),
-      pending_qty: round2(o.pending),
+      pending_inspection_qty: round2(o.pending),
+      avg_productivity_pct: o.availMin > 0 ? round2((o.earnedPolicyMin / o.availMin) * 100) : 0,
+      first_pass_quality_pct: o.inspected > 0 ? round2((o.fpAcc / o.inspected) * 100) : null,
       expected_output: round2(o.expected),
-      productivity_pct: o.availMin > 0 ? round2((o.earnedAccMin / o.availMin) * 100) : 0,
-      quality_pct: o.inspected > 0 ? round2((o.fpAcc / o.inspected) * 100) : null,
     }))
-    .sort((a, b) => b.productivity_pct - a.productivity_pct);
+    .sort((a, b) => b.avg_productivity_pct - a.avg_productivity_pct);
 
-  const sumSubmitted = employees.reduce((s, e) => s + e.total_submitted_qty, 0);
-  const sumFinalAcc = employees.reduce((s, e) => s + e.total_final_accepted_qty, 0);
-  const sumFpAcc = employees.reduce((s, e) => s + e.total_first_pass_accepted_qty, 0);
-  const sumRejected = employees.reduce((s, e) => s + e.total_rejected_qty, 0);
-  const sumRework = employees.reduce((s, e) => s + e.total_rework_qty, 0);
-  const sumPending = employees.reduce((s, e) => s + e.total_pending_inspection_qty, 0);
-  const sumExpected = employees.reduce((s, e) => s + e.total_expected_output, 0);
-  const totalInspected = sumFpAcc + sumRejected + sumRework;
-
+  const totalSubmitted = employees.reduce((s, e) => s + e.total_submitted_qty, 0);
+  const totalFinalAcc = employees.reduce((s, e) => s + e.total_final_accepted_qty, 0);
+  const totalFpAcc = employees.reduce((s, e) => s + e.total_first_pass_accepted_qty, 0);
+  const totalRej = employees.reduce((s, e) => s + e.total_rejected_qty, 0);
+  const totalRework = employees.reduce((s, e) => s + e.total_rework_qty, 0);
+  const totalPending = employees.reduce((s, e) => s + e.total_pending_inspection_qty, 0);
+  const totalExpected = employees.reduce((s, e) => s + e.total_expected_output, 0);
   const avgProd =
     employees.length > 0
       ? round2(employees.reduce((s, e) => s + e.actual_productivity_pct, 0) / employees.length)
       : 0;
+  const totalInspected = totalFpAcc + totalRej + totalRework;
+  const avgQual = totalInspected > 0 ? round2((totalFinalAcc / totalInspected) * 100) : null;
   const avgFinalScore =
     employees.length > 0 ? round2(employees.reduce((s, e) => s + e.final_score, 0) / employees.length) : 0;
 
@@ -902,23 +1186,34 @@ async function computeEmployeePerformanceAnalytics(
     operationRankings,
     totals: {
       active_employees: employees.length,
-      submitted_qty: round2(sumSubmitted),
-      final_accepted_qty: round2(sumFinalAcc),
-      first_pass_accepted_qty: round2(sumFpAcc),
-      rejected_qty: round2(sumRejected),
-      rework_qty: round2(sumRework),
-      pending_inspection_qty: round2(sumPending),
-      expected_output: round2(sumExpected),
+      submitted_qty: round2(totalSubmitted),
+      final_accepted_qty: round2(totalFinalAcc),
+      first_pass_accepted_qty: round2(totalFpAcc),
+      rejected_qty: round2(totalRej),
+      rework_qty: round2(totalRework),
+      pending_inspection_qty: round2(totalPending),
+      expected_output: round2(totalExpected),
       avg_productivity_pct: avgProd,
-      avg_quality_pct: totalInspected > 0 ? round2((sumFpAcc / totalInspected) * 100) : null,
+      avg_quality_pct: avgQual,
       avg_final_score: avgFinalScore,
     },
   };
 }
 
+/**
+ * Computes Product Readiness & Bottleneck-Constrained Forecasts from REAL PostgreSQL tables:
+ *  - work_orders
+ *  - product_operation_structures
+ *  - wip_quantity_transactions
+ *  - production_assembly_records
+ *  - employee_operation_assignments (status = 'active')
+ *  - hardware_production_events & operation_quality_inspections
+ *  - manufacturing_calendar_settings
+ */
 async function computeOrdersReadinessAndForecast(
   db: DbPoolHandle,
-  filters: ParsedDashboardFilters
+  filters: ParsedDashboardFilters,
+  calendar: CalendarSettings
 ): Promise<{
   readinessOrders: Array<ReturnType<typeof calculateProductionOrderReadiness>>;
   forecasts: Array<{
@@ -930,27 +1225,32 @@ async function computeOrdersReadinessAndForecast(
   }>;
 }> {
   const orderParams: any[] = [];
-  const orderClauses: string[] = [`po.status NOT IN ('cancelled', 'archived')`];
+  const orderClauses: string[] = [`wo.status NOT IN ('cancelled', 'archived')`];
   if (filters.product_id) {
     orderParams.push(filters.product_id);
-    orderClauses.push(`po.product_id = $${orderParams.length}`);
+    orderClauses.push(`wo.product_id = $${orderParams.length}`);
   }
   if (filters.production_order_id) {
     orderParams.push(filters.production_order_id);
-    orderClauses.push(`po.id = $${orderParams.length}`);
+    orderClauses.push(`wo.id = $${orderParams.length}`);
   }
 
-  const ordersRes = await safeQuery(
+  const ordersRes = await execDashboardQuery(
     db,
-    `SELECT po.id, po.order_number, po.product_id, COALESCE(p.name, 'Product #' || po.product_id) AS product_name,
-            COALESCE(po.target_qty, po.planned_quantity, 0) AS target_qty,
-            po.status, po.due_date
-     FROM production_orders po
-     LEFT JOIN products p ON p.id = po.product_id
+    `SELECT wo.id,
+            COALESCE(wo.wo_number, wo.work_order_number, 'WO-' || wo.id) AS order_number,
+            wo.product_id,
+            COALESCE(p.name, p.product_name, 'Product #' || wo.product_id) AS product_name,
+            COALESCE(wo.planned_quantity, wo.planned_qty, 0) AS target_qty,
+            wo.status,
+            COALESCE(wo.planned_end_date, wo.scheduled_end_date) AS planned_end_date
+     FROM work_orders wo
+     LEFT JOIN products p ON p.id = wo.product_id
      WHERE ${orderClauses.join(' AND ')}
-     ORDER BY po.id DESC
+     ORDER BY wo.id DESC
      LIMIT 25`,
-    orderParams
+    orderParams,
+    'compute_readiness_work_orders'
   );
 
   if (ordersRes.rows.length === 0) {
@@ -971,23 +1271,94 @@ async function computeOrdersReadinessAndForecast(
     const orderId = Number(order.id);
     const targetQty = Number(order.target_qty || 0);
 
-    const reqRes = await safeQuery(
-      db,
-      `SELECT pom.operation_id,
-              COALESCE(op.operation_code, 'OP-' || pom.operation_id) AS operation_code,
-              COALESCE(op.operation_name, 'Operation #' || pom.operation_id) AS operation_name,
-              COALESCE(pom.component_name, op.operation_name, 'Component') AS component_name,
-              COALESCE(pom.required_qty_per_unit, 1) AS required_qty_per_unit,
-              COALESCE(pom.standard_time_minutes, op.standard_time_minutes, 1) AS standard_time_minutes,
-              COALESCE(pom.sequence_order, 1) AS sequence_order,
-              COALESCE(pom.is_mandatory, TRUE) AS is_mandatory,
-              COALESCE(pom.is_assembly_stage, FALSE) AS is_assembly_stage
-       FROM product_operation_mappings pom
-       LEFT JOIN manufacturing_operations op ON op.id = pom.operation_id
-       WHERE pom.product_id = $1 AND COALESCE(pom.is_active, TRUE) = TRUE
-       ORDER BY pom.sequence_order ASC, pom.id ASC`,
-      [productId]
-    );
+    const [reqRes, wipTxRes, qcOrderRes, asmRes, assignRes, histHwRes, histQcRes] = await Promise.all([
+      execDashboardQuery(
+        db,
+        `SELECT pos.operation_id,
+                COALESCE(op.operation_code, 'OP-' || pos.operation_id) AS operation_code,
+                COALESCE(op.name, 'Operation #' || pos.operation_id) AS operation_name,
+                COALESCE(pos.component_name, op.name, 'Component') AS component_name,
+                COALESCE(pos.required_qty_per_unit, 1) AS required_qty_per_unit,
+                COALESCE(pos.standard_time_override_minutes, op.standard_time_minutes, 1) AS standard_time_minutes,
+                COALESCE(pos.sequence_order, 1) AS sequence_order,
+                COALESCE(pos.is_mandatory, TRUE) AS is_mandatory,
+                COALESCE(pos.is_assembly_stage, FALSE) AS is_assembly_stage
+         FROM product_operation_structures pos
+         LEFT JOIN manufacturing_operations op ON op.id = pos.operation_id
+         WHERE pos.product_id = $1 AND COALESCE(pos.is_active, TRUE) = TRUE
+         ORDER BY pos.sequence_order ASC, pos.id ASC`,
+        [productId],
+        'compute_readiness_bom'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT operation_id, tx_type, SUM(COALESCE(quantity, 0)) AS total_qty
+         FROM wip_quantity_transactions
+         WHERE production_order_id = $1
+         GROUP BY operation_id, tx_type`,
+        [orderId],
+        'compute_readiness_wip_tx'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT operation_id,
+                SUM(COALESCE(pending_inspection_qty, 0)) AS pending_qty,
+                SUM(COALESCE(rejected_qty, 0)) AS rejected_qty,
+                SUM(COALESCE(rework_qty, 0)) AS rework_qty
+         FROM operation_quality_inspections
+         WHERE production_order_id = $1 AND inspection_scope = 'component'
+         GROUP BY operation_id`,
+        [orderId],
+        'compute_readiness_order_qc'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT
+           COALESCE(SUM(assembled_qty), 0) AS assembled_qty,
+           COALESCE(SUM(final_approved_qty), 0) AS final_approved_qty,
+           COALESCE(SUM(final_rejected_qty), 0) AS final_rejected_qty,
+           COALESCE(SUM(rework_required_qty), 0) AS rework_required_qty
+         FROM production_assembly_records
+         WHERE production_order_id = $1`,
+        [orderId],
+        'compute_readiness_assembly'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT operation_id, COUNT(DISTINCT employee_id)::int AS assigned_count
+         FROM employee_operation_assignments
+         WHERE status = 'active'
+           AND (product_id = $1 OR product_id IS NULL)
+           AND (production_order_id = $2 OR production_order_id IS NULL)
+         GROUP BY operation_id`,
+        [productId, orderId],
+        'compute_forecast_assignments'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT h.operation_id,
+                SUM(COALESCE(h.quantity, 0)) AS sub_qty,
+                SUM(COALESCE(h.quantity, 0) * COALESCE(h.standard_time_snapshot_minutes, op.standard_time_minutes, 1)) AS earned_min,
+                COUNT(DISTINCT (h.employee_id::text || ':' || h.event_timestamp::date::text))::int AS emp_days
+         FROM hardware_production_events h
+         LEFT JOIN manufacturing_operations op ON op.id = h.operation_id
+         WHERE h.product_id = $1 AND h.processing_status IN ('accepted', 'resolved_accepted')
+         GROUP BY h.operation_id`,
+        [productId],
+        'compute_forecast_hist_hw'
+      ),
+      execDashboardQuery(
+        db,
+        `SELECT operation_id,
+                SUM(COALESCE(first_pass_accepted_qty, 0) + COALESCE(accepted_after_rework_qty, 0)) AS acc_qty,
+                SUM(COALESCE(first_pass_accepted_qty, 0) + COALESCE(rejected_qty, 0) + COALESCE(rework_qty, 0)) AS insp_qty
+         FROM operation_quality_inspections
+         WHERE product_id = $1 AND inspection_scope = 'component'
+         GROUP BY operation_id`,
+        [productId],
+        'compute_forecast_hist_qc'
+      ),
+    ]);
 
     const requirements: ProductOperationRequirement[] = reqRes.rows.map((r: any) => ({
       operation_id: Number(r.operation_id),
@@ -1001,51 +1372,49 @@ async function computeOrdersReadinessAndForecast(
       is_assembly_stage: Boolean(r.is_assembly_stage),
     }));
 
-    const wipRes = await safeQuery(
-      db,
-      `SELECT operation_id,
-              COALESCE(completed_qty, 0) AS completed_qty,
-              COALESCE(quality_approved_qty, 0) AS quality_approved_qty,
-              COALESCE(pending_inspection_qty, 0) AS pending_inspection_qty,
-              COALESCE(rejected_qty, 0) AS rejected_qty,
-              COALESCE(rework_qty, 0) AS rework_qty,
-              COALESCE(transferred_qty, 0) AS transferred_qty,
-              COALESCE(consumed_in_assembly_qty, 0) AS consumed_in_assembly_qty
-       FROM production_order_operation_wip
-       WHERE production_order_id = $1`,
-      [orderId]
-    );
-
-    const wipSnapshots: OperationWipSnapshot[] = wipRes.rows.map((w: any) => ({
-      operation_id: Number(w.operation_id),
-      completed_qty: Number(w.completed_qty || 0),
-      quality_approved_qty: Number(w.quality_approved_qty || 0),
-      pending_inspection_qty: Number(w.pending_inspection_qty || 0),
-      rejected_qty: Number(w.rejected_qty || 0),
-      rework_qty: Number(w.rework_qty || 0),
-      transferred_qty: Number(w.transferred_qty || 0),
-      consumed_in_assembly_qty: Number(w.consumed_in_assembly_qty || 0),
-    }));
-
-    const asmRes = await safeQuery(
-      db,
-      `SELECT
-         COALESCE(SUM(assembled_qty), 0) AS assembled_qty,
-         COALESCE(SUM(final_approved_qty), 0) AS final_approved_qty,
-         COALESCE(SUM(final_rejected_qty), 0) AS final_rejected_qty,
-         COALESCE(SUM(rework_required_qty), 0) AS rework_required_qty
-       FROM finished_product_assemblies
-       WHERE production_order_id = $1`,
-      [orderId]
-    );
-    const asmRow = asmRes.rows[0] || {};
-
     const wipMap = new Map<number, OperationWipSnapshot>();
-    for (const w of wipSnapshots) wipMap.set(w.operation_id, w);
+    const ensureWip = (opId: number): OperationWipSnapshot => {
+      if (!wipMap.has(opId)) {
+        wipMap.set(opId, {
+          operation_id: opId,
+          completed_qty: 0,
+          quality_approved_qty: 0,
+          pending_inspection_qty: 0,
+          rejected_qty: 0,
+          rework_qty: 0,
+          transferred_qty: 0,
+          consumed_in_assembly_qty: 0,
+        });
+      }
+      return wipMap.get(opId)!;
+    };
 
+    for (const tx of wipTxRes.rows) {
+      if (!tx.operation_id) continue;
+      const w = ensureWip(Number(tx.operation_id));
+      const qty = Number(tx.total_qty || 0);
+      const t = String(tx.tx_type || '');
+      if (t === 'component_completed') w.completed_qty += qty;
+      else if (t === 'component_qc_accepted' || t === 'component_rework_accepted') w.quality_approved_qty += qty;
+      else if (t === 'component_qc_rejected') w.rejected_qty += qty;
+      else if (t === 'component_rework_started') w.rework_qty += qty;
+      else if (t === 'transferred_next') w.transferred_qty += qty;
+      else if (t === 'consumed_in_assembly') w.consumed_in_assembly_qty += qty;
+      else if (t === 'manual_correction') w.quality_approved_qty += qty;
+    }
+
+    for (const q of qcOrderRes.rows) {
+      if (!q.operation_id) continue;
+      const w = ensureWip(Number(q.operation_id));
+      w.pending_inspection_qty = Math.max(w.pending_inspection_qty, Number(q.pending_qty || 0));
+      w.rejected_qty = Math.max(w.rejected_qty, Number(q.rejected_qty || 0));
+      w.rework_qty = Math.max(w.rework_qty, Number(q.rework_qty || 0));
+    }
+
+    const asmRow = asmRes.rows[0] || {};
     const readiness = calculateProductionOrderReadiness({
       production_order_id: orderId,
-      order_number: String(order.order_number || `ORD-${orderId}`),
+      order_number: String(order.order_number || `WO-${orderId}`),
       product_id: productId,
       product_name: String(order.product_name),
       target_qty: targetQty,
@@ -1058,50 +1427,28 @@ async function computeOrdersReadinessAndForecast(
     });
     readinessOrders.push(readiness);
 
-    // Forecast stage inputs from active assignments + historical logs
-    const assignRes = await safeQuery(
-      db,
-      `SELECT operation_id, COUNT(DISTINCT employee_id)::int AS assigned_count
-       FROM employee_operation_assignments
-       WHERE is_active = TRUE
-         AND (product_id = $1 OR product_id IS NULL)
-         AND (production_order_id = $2 OR production_order_id IS NULL)
-       GROUP BY operation_id`,
-      [productId, orderId]
-    );
     const assignMap = new Map<number, number>();
     for (const a of assignRes.rows) {
       assignMap.set(Number(a.operation_id), Number(a.assigned_count || 0));
     }
 
-    const histRes = await safeQuery(
-      db,
-      `SELECT operation_id,
-              SUM(COALESCE(first_pass_accepted_qty, 0) + COALESCE(accepted_after_rework_qty, 0)) AS acc_qty,
-              SUM(COALESCE(submitted_qty, 0)) AS sub_qty,
-              SUM(COALESCE(first_pass_accepted_qty, 0) + COALESCE(rejected_qty, 0) + COALESCE(rework_qty, 0)) AS insp_qty,
-              SUM(COALESCE(available_productive_minutes, 0) - COALESCE(approved_downtime_minutes, 0)) AS avail_min,
-              SUM((COALESCE(first_pass_accepted_qty, 0) + COALESCE(accepted_after_rework_qty, 0)) * COALESCE(standard_time_minutes_snapshot, 1)) AS earned_min
-       FROM employee_operation_work_logs
-       WHERE product_id = $1
-       GROUP BY operation_id`,
-      [productId]
-    );
-    const histMap = new Map<number, { eff: number | null; yieldRatio: number | null }>();
-    for (const h of histRes.rows) {
-      const avail = Number(h.avail_min || 0);
-      const earned = Number(h.earned_min || 0);
-      const insp = Number(h.insp_qty || 0);
-      const acc = Number(h.acc_qty || 0);
-      histMap.set(Number(h.operation_id), {
-        eff: avail > 0 && earned > 0 ? earned / avail : null,
-        yieldRatio: insp > 0 ? Math.min(1, acc / insp) : null,
-      });
+    const histQcMap = new Map<number, number | null>();
+    for (const hq of histQcRes.rows) {
+      const insp = Number(hq.insp_qty || 0);
+      const acc = Number(hq.acc_qty || 0);
+      histQcMap.set(Number(hq.operation_id), insp > 0 ? Math.min(1, acc / insp) : null);
+    }
+
+    const histEffMap = new Map<number, number | null>();
+    for (const hh of histHwRes.rows) {
+      const empDays = Math.max(1, Number(hh.emp_days || 0));
+      const avail = empDays * calendar.available_productive_minutes;
+      const earned = Number(hh.earned_min || 0);
+      histEffMap.set(Number(hh.operation_id), avail > 0 && earned > 0 ? earned / avail : null);
     }
 
     const stages: ForecastOperationInput[] = requirements.map((r) => {
       const w = wipMap.get(r.operation_id);
-      const hist = histMap.get(r.operation_id);
       const availWip = w ? Math.max(0, w.quality_approved_qty - w.consumed_in_assembly_qty) : 0;
       return {
         operation_id: r.operation_id,
@@ -1113,10 +1460,10 @@ async function computeOrdersReadinessAndForecast(
         is_mandatory: r.is_mandatory,
         is_assembly_stage: r.is_assembly_stage,
         assigned_employees_count: assignMap.get(r.operation_id) || 0,
-        shift_available_productive_minutes: 480,
-        approved_downtime_minutes_per_shift: 0,
-        historical_efficiency_ratio: hist?.eff ?? null,
-        historical_quality_yield_ratio: hist?.yieldRatio ?? null,
+        shift_available_productive_minutes: calendar.available_productive_minutes,
+        approved_downtime_minutes_per_shift: calendar.approved_downtime_minutes,
+        historical_efficiency_ratio: histEffMap.get(r.operation_id) ?? null,
+        historical_quality_yield_ratio: histQcMap.get(r.operation_id) ?? null,
         available_wip_qty: availWip,
         waiting_between_ops_qty: w?.pending_inspection_qty || 0,
       };
@@ -1126,8 +1473,8 @@ async function computeOrdersReadinessAndForecast(
       const forecast = calculateForecastAndBottlenecks({
         target_qty: targetQty,
         already_finished_approved_qty: readiness.final_approved_finished_qty,
-        working_days_per_week: 6,
-        working_days_per_month: 26,
+        working_days_per_week: calendar.working_days_per_week,
+        working_days_per_month: calendar.working_days_per_month,
         stages,
       });
       forecasts.push({
@@ -1144,146 +1491,182 @@ async function computeOrdersReadinessAndForecast(
 }
 
 /**
- * Synchronize real operational events into dashboard_notifications (idempotent via source_key).
- * Never generates fake/dummy notifications — only emits when real operational conditions exist in PG.
+ * Synchronize real operational events into dashboard_notifications (Migration 005 columns).
+ * Uses: notification_uid, notification_type, severity, title, message, target_permission,
+ *       department_id, department_name, employee_id, operation_id, production_order_id, action_route.
  */
 async function syncOperationalNotifications(db: DbPoolHandle): Promise<void> {
   const candidates: Array<{
-    source_key: string;
-    event_type: string;
-    severity: 'info' | 'warning' | 'critical' | 'success';
+    notification_uid: string;
+    notification_type: string;
+    severity: 'info' | 'warning' | 'critical';
     title: string;
     message: string;
-    required_permission: string;
+    target_permission: string;
     department_id: number | null;
+    department_name: string | null;
     employee_id: number | null;
-    target_route: string;
+    operation_id: number | null;
+    production_order_id: number | null;
+    action_route: string;
   }> = [];
 
-  // 1. Pending quality inspections
-  const pendingQcRes = await safeQuery(
+  // 1. Pending quality inspections (real table: operation_quality_inspections)
+  const pendingQcRes = await execDashboardQuery(
     db,
-    `SELECT l.department_id,
-            COALESCE(d.name, 'General') AS department_name,
-            SUM(COALESCE(l.pending_inspection_qty, 0))::numeric AS pending_qty
-     FROM employee_operation_work_logs l
-     LEFT JOIN departments d ON d.id = l.department_id
-     WHERE COALESCE(l.pending_inspection_qty, 0) > 0
-     GROUP BY l.department_id, d.name
-     HAVING SUM(COALESCE(l.pending_inspection_qty, 0)) > 0`
+    `SELECT pe.department_id,
+            COALESCE(d.name, pe.department, 'General') AS department_name,
+            SUM(COALESCE(q.pending_inspection_qty, 0))::numeric AS pending_qty
+     FROM operation_quality_inspections q
+     INNER JOIN performance_employees pe ON pe.id = q.employee_id
+     LEFT JOIN departments d ON d.id = pe.department_id
+     WHERE COALESCE(q.pending_inspection_qty, 0) > 0
+     GROUP BY pe.department_id, COALESCE(d.name, pe.department, 'General')
+     HAVING SUM(COALESCE(q.pending_inspection_qty, 0)) > 0`,
+    [],
+    'sync_notif_pending_qc'
   );
   for (const row of pendingQcRes.rows) {
     const qty = round2(Number(row.pending_qty || 0));
     candidates.push({
-      source_key: `pending_qc_dept_${row.department_id || 0}`,
-      event_type: 'pending_quality_inspection',
+      notification_uid: `pending_qc_dept_${row.department_id || 0}`,
+      notification_type: 'pending_quality_inspection',
       severity: 'warning',
       title: `Pending Quality Inspection (${row.department_name})`,
       message: `${qty} unit(s) awaiting quality inspection in ${row.department_name}.`,
-      required_permission: 'dashboard.quality_reports.view',
+      target_permission: 'dashboard.quality_reports.view',
       department_id: row.department_id ? Number(row.department_id) : null,
+      department_name: String(row.department_name || ''),
       employee_id: null,
-      target_route: '/operations-performance?tab=quality',
+      operation_id: null,
+      production_order_id: null,
+      action_route: '/workforce/operations-engine/quality',
     });
   }
 
-  // 2. High rejection / rework alerts (> 10% defect rate on recent logs)
-  const highDefectRes = await safeQuery(
+  // 2. High rejection / rework alerts (> 10% defect rate on recent inspections)
+  const highDefectRes = await execDashboardQuery(
     db,
-    `SELECT l.operation_id,
-            COALESCE(op.operation_name, 'Operation #' || l.operation_id) AS operation_name,
-            l.department_id,
-            SUM(COALESCE(l.rejected_qty, 0) + COALESCE(l.rework_qty, 0)) AS defect_qty,
-            SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.rejected_qty, 0) + COALESCE(l.rework_qty, 0)) AS inspected_qty
-     FROM employee_operation_work_logs l
-     LEFT JOIN manufacturing_operations op ON op.id = l.operation_id
-     WHERE l.work_date >= CURRENT_DATE - INTERVAL '7 days'
-     GROUP BY l.operation_id, op.operation_name, l.department_id
-     HAVING SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.rejected_qty, 0) + COALESCE(l.rework_qty, 0)) > 0
-        AND (SUM(COALESCE(l.rejected_qty, 0) + COALESCE(l.rework_qty, 0))::numeric /
-             NULLIF(SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.rejected_qty, 0) + COALESCE(l.rework_qty, 0)), 0)) > 0.10`
+    `SELECT q.operation_id,
+            COALESCE(op.name, 'Operation #' || q.operation_id) AS operation_name,
+            pe.department_id,
+            COALESCE(d.name, pe.department, 'General') AS department_name,
+            SUM(COALESCE(q.rejected_qty, 0) + COALESCE(q.rework_qty, 0)) AS defect_qty,
+            SUM(COALESCE(q.first_pass_accepted_qty, 0) + COALESCE(q.rejected_qty, 0) + COALESCE(q.rework_qty, 0)) AS inspected_qty
+     FROM operation_quality_inspections q
+     INNER JOIN performance_employees pe ON pe.id = q.employee_id
+     LEFT JOIN departments d ON d.id = pe.department_id
+     LEFT JOIN manufacturing_operations op ON op.id = q.operation_id
+     WHERE q.inspected_at >= NOW() - INTERVAL '7 days'
+     GROUP BY q.operation_id, op.name, pe.department_id, COALESCE(d.name, pe.department, 'General')
+     HAVING SUM(COALESCE(q.first_pass_accepted_qty, 0) + COALESCE(q.rejected_qty, 0) + COALESCE(q.rework_qty, 0)) > 0
+        AND (SUM(COALESCE(q.rejected_qty, 0) + COALESCE(q.rework_qty, 0))::numeric /
+             NULLIF(SUM(COALESCE(q.first_pass_accepted_qty, 0) + COALESCE(q.rejected_qty, 0) + COALESCE(q.rework_qty, 0)), 0)) > 0.10`,
+    [],
+    'sync_notif_high_defect'
   );
   for (const row of highDefectRes.rows) {
     const rate = round2((Number(row.defect_qty) / Number(row.inspected_qty)) * 100);
     candidates.push({
-      source_key: `high_defect_op_${row.operation_id}_${row.department_id || 0}`,
-      event_type: 'high_rejection_alert',
+      notification_uid: `high_defect_op_${row.operation_id}_${row.department_id || 0}`,
+      notification_type: 'high_rejection_alert',
       severity: 'critical',
       title: `High Defect Rate on ${row.operation_name}`,
       message: `${rate}% rejection/rework rate detected across ${round2(Number(row.inspected_qty))} inspected unit(s).`,
-      required_permission: 'dashboard.quality_reports.view',
+      target_permission: 'dashboard.quality_reports.view',
       department_id: row.department_id ? Number(row.department_id) : null,
+      department_name: String(row.department_name || ''),
       employee_id: null,
-      target_route: '/operations-performance?tab=quality',
+      operation_id: Number(row.operation_id),
+      production_order_id: null,
+      action_route: '/workforce/operations-engine/quality',
     });
   }
 
-  // 3. Pending reward approvals
-  const rewardRes = await safeQuery(
+  // 3. Pending reward approvals (real table: employee_reward_records, approval_status = 'pending_approval')
+  const rewardRes = await execDashboardQuery(
     db,
-    `SELECT COUNT(*)::int AS cnt FROM employee_reward_nominations WHERE status = 'pending'`
+    `SELECT COUNT(*)::int AS cnt FROM employee_reward_records WHERE approval_status = 'pending_approval'`,
+    [],
+    'sync_notif_pending_rewards'
   );
   const pendingRewards = Number(rewardRes.rows[0]?.cnt || 0);
   if (pendingRewards > 0) {
     candidates.push({
-      source_key: `pending_reward_approvals`,
-      event_type: 'reward_approval_pending',
+      notification_uid: `pending_reward_approvals`,
+      notification_type: 'reward_approval_pending',
       severity: 'info',
       title: 'Reward Nominations Awaiting Approval',
       message: `${pendingRewards} employee reward nomination(s) pending management review.`,
-      required_permission: 'dashboard.rewards.view',
+      target_permission: 'dashboard.rewards.view',
       department_id: null,
+      department_name: null,
       employee_id: null,
-      target_route: '/operations-performance?tab=rewards',
+      operation_id: null,
+      production_order_id: null,
+      action_route: '/workforce/operations-engine/rewards',
     });
   }
 
-  // 4. Production orders behind target / assembly ready
-  const orderRes = await safeQuery(
+  // 4. Work orders behind schedule (real table: work_orders, planned_end_date)
+  const orderRes = await execDashboardQuery(
     db,
-    `SELECT id, order_number, status, due_date
-     FROM production_orders
+    `SELECT id,
+            COALESCE(wo_number, work_order_number, 'WO-' || id) AS order_number,
+            status,
+            COALESCE(planned_end_date, scheduled_end_date) AS planned_end_date
+     FROM work_orders
      WHERE status NOT IN ('completed', 'cancelled', 'archived')
-       AND due_date IS NOT NULL
-       AND due_date < CURRENT_DATE
-     LIMIT 5`
+       AND COALESCE(planned_end_date, scheduled_end_date) IS NOT NULL
+       AND COALESCE(planned_end_date, scheduled_end_date) < CURRENT_DATE
+     LIMIT 5`,
+    [],
+    'sync_notif_overdue_orders'
   );
   for (const ord of orderRes.rows) {
     candidates.push({
-      source_key: `order_overdue_${ord.id}`,
-      event_type: 'production_order_behind_target',
+      notification_uid: `order_overdue_${ord.id}`,
+      notification_type: 'production_order_behind_target',
       severity: 'critical',
-      title: `Order ${ord.order_number} Behind Schedule`,
-      message: `Production order ${ord.order_number} passed due date ${String(ord.due_date).slice(0, 10)} (status: ${ord.status}).`,
-      required_permission: 'dashboard.production_summary.view',
+      title: `Work Order ${ord.order_number} Behind Schedule`,
+      message: `Work order ${ord.order_number} passed planned end date ${String(ord.planned_end_date).slice(0, 10)} (status: ${ord.status}).`,
+      target_permission: 'dashboard.production_summary.view',
       department_id: null,
+      department_name: null,
       employee_id: null,
-      target_route: '/operations-performance?tab=readiness',
+      operation_id: null,
+      production_order_id: Number(ord.id),
+      action_route: '/workforce/operations-engine/readiness',
     });
   }
 
   for (const c of candidates) {
-    await safeQuery(
+    await execDashboardQuery(
       db,
       `INSERT INTO dashboard_notifications
-       (source_key, event_type, severity, title, message, required_permission, department_id, employee_id, target_route, is_active, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, NOW())
-       ON CONFLICT (source_key) DO UPDATE SET
+       (notification_uid, notification_type, severity, title, message, target_permission,
+        department_id, department_name, employee_id, operation_id, production_order_id, action_route, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+       ON CONFLICT (notification_uid) DO UPDATE SET
          severity = EXCLUDED.severity,
          title = EXCLUDED.title,
          message = EXCLUDED.message,
-         is_active = TRUE`,
+         action_route = EXCLUDED.action_route`,
       [
-        c.source_key,
-        c.event_type,
+        c.notification_uid,
+        c.notification_type,
         c.severity,
         c.title,
         c.message,
-        c.required_permission,
+        c.target_permission,
         c.department_id,
+        c.department_name,
         c.employee_id,
-        c.target_route,
-      ]
+        c.operation_id,
+        c.production_order_id,
+        c.action_route,
+      ],
+      'upsert_dashboard_notification'
     );
   }
 }
@@ -1341,11 +1724,10 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   const router = express.Router();
   const resolveDb = async (): Promise<DbPoolHandle> => (deps.dbProvider ? deps.dbProvider() : getDb());
 
-  // Enforce JWT auth on every dashboard endpoint
   router.use(deps.authenticateToken);
 
   // =========================================================================
-  // 1. GET /api/dashboard/config — Effective permissions, scope, filters & quick actions
+  // 1. GET /api/dashboard/config
   // =========================================================================
   router.get('/config', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1356,6 +1738,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         employee_summary: hasAnyPerm(access.permissions, [
           'dashboard.employee_summary.view',
           'performance.view',
+          'operations.view',
           'operations.performance.view',
         ]),
         production_summary: hasAnyPerm(access.permissions, [
@@ -1366,6 +1749,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         employee_performance: hasAnyPerm(access.permissions, [
           'dashboard.employee_performance.view',
           'reports.employee_performance.view',
+          'operations.view',
           'operations.performance.view',
           'performance.view',
         ]),
@@ -1379,6 +1763,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           'reports.quality.view',
           'operations.quality.view',
           'operations.quality.inspect',
+          'operations.quality.approve',
         ]),
         product_readiness: hasAnyPerm(access.permissions, [
           'dashboard.product_readiness.view',
@@ -1388,12 +1773,14 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         production_forecast: hasAnyPerm(access.permissions, [
           'dashboard.production_forecast.view',
           'reports.forecast.view',
+          'operations.forecasts.view',
           'operations.forecasting.view',
         ]),
         rewards: hasAnyPerm(access.permissions, [
           'dashboard.rewards.view',
           'operations.rewards.view',
           'operations.rewards.manage',
+          'operations.rewards.approve',
         ]),
         notifications: hasAnyPerm(access.permissions, ['dashboard.notifications.view', 'dashboard.view']),
         recent_activity: hasAnyPerm(access.permissions, ['dashboard.recent_activity.view', 'dashboard.view']),
@@ -1403,7 +1790,6 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
 
       const scopeCheck = await resolveScopeEntities(db, access, parseDashboardFilters(req));
 
-      // Fetch real filter dropdown options from PostgreSQL (scoped strictly to user's authorized scope)
       const deptSql = scopeCheck.scopedDepartmentId
         ? `SELECT id, code, name FROM departments WHERE id = $1 AND COALESCE(is_active, TRUE) = TRUE ORDER BY name ASC`
         : `SELECT id, code, name FROM departments WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY name ASC`;
@@ -1423,46 +1809,42 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           : [];
 
       const [deptsRes, empsRes, opsRes, prodsRes, ordersRes, shiftsRes] = await Promise.all([
-        safeQuery(db, deptSql, deptParams),
-        safeQuery(db, empSql, empParams),
-        safeQuery(
+        execDashboardQuery(db, deptSql, deptParams, 'config_departments'),
+        execDashboardQuery(db, empSql, empParams, 'config_employees'),
+        execDashboardQuery(
           db,
-          `SELECT id, operation_code, operation_name FROM manufacturing_operations WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY operation_name ASC`
+          `SELECT id, operation_code, name AS operation_name FROM manufacturing_operations WHERE status = 'active' ORDER BY name ASC`,
+          [],
+          'config_operations'
         ),
-        safeQuery(db, `SELECT id, sku, name FROM products ORDER BY name ASC`),
-        safeQuery(
+        execDashboardQuery(db, `SELECT id, sku, name FROM products ORDER BY name ASC`, [], 'config_products'),
+        execDashboardQuery(
           db,
-          `SELECT id, order_number, product_id, status FROM production_orders WHERE status NOT IN ('cancelled', 'archived') ORDER BY id DESC LIMIT 100`
+          `SELECT id, COALESCE(wo_number, work_order_number, 'WO-' || id) AS order_number, product_id, status
+           FROM work_orders
+           WHERE status NOT IN ('cancelled', 'archived')
+           ORDER BY id DESC
+           LIMIT 100`,
+          [],
+          'config_work_orders'
         ),
-        safeQuery(db, `SELECT id, shift_code, shift_name FROM manufacturing_shifts WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY id ASC`),
+        execDashboardQuery(
+          db,
+          `SELECT id, shift_code, name AS shift_name FROM manufacturing_shifts WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY id ASC`,
+          [],
+          'config_shifts'
+        ),
       ]);
 
-      // Build permission-gated Quick Actions (never exposes unauthorized actions)
-      const quickActions: Array<{ id: string; label: string; route: string; category: string }> = [];
-      if (hasAnyPerm(access.permissions, ['performance.manage'])) {
-        quickActions.push({ id: 'register_employee', label: 'Register Employee', route: '/performance/registration', category: 'workforce' });
-      }
-      if (hasAnyPerm(access.permissions, ['operations.assignments.manage'])) {
-        quickActions.push({ id: 'assign_operations', label: 'Assign Operations', route: '/operations-performance?tab=assignments', category: 'operations' });
-      }
-      if (hasAnyPerm(access.permissions, ['operations.quality.inspect'])) {
-        quickActions.push({ id: 'quality_inspection', label: 'Record Quality Inspection', route: '/operations-performance?tab=quality', category: 'quality' });
-      }
-      if (hasAnyPerm(access.permissions, ['operations.readiness.view', 'production.manage'])) {
-        quickActions.push({ id: 'production_readiness', label: 'Production & Readiness', route: '/operations-performance?tab=readiness', category: 'production' });
-      }
-      if (hasAnyPerm(access.permissions, ['operations.forecasting.view', 'dashboard.production_forecast.view'])) {
-        quickActions.push({ id: 'forecasting', label: 'Production Forecast', route: '/operations-performance?tab=forecasting', category: 'forecast' });
-      }
-      if (hasAnyPerm(access.permissions, ['operations.rewards.manage', 'operations.rewards.view'])) {
-        quickActions.push({ id: 'rewards', label: 'Rewards & Nominations', route: '/operations-performance?tab=rewards', category: 'rewards' });
-      }
-      if (hasAnyPerm(access.permissions, ['roles.manage'])) {
-        quickActions.push({ id: 'roles', label: 'Role Permissions', route: '/roles', category: 'governance' });
-      }
-      if (hasAnyPerm(access.permissions, ['settings.view'])) {
-        quickActions.push({ id: 'settings', label: 'System Settings', route: '/settings', category: 'governance' });
-      }
+      // Sidebar menu is the single navigation surface; no duplicate quick-action module cards on Dashboard.
+      const quickActions: Array<{
+        id: string;
+        label: string;
+        description: string;
+        route: string;
+        category: string;
+        icon: string;
+      }> = [];
 
       res.json({
         success: true,
@@ -1505,7 +1887,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 2. GET /api/dashboard/summary — Permission-gated KPI summary cards with deltas
+  // 2. GET /api/dashboard/summary
   // =========================================================================
   router.get('/summary', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1528,10 +1910,15 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
       }
 
-      const policy = await loadActiveScoringPolicy(db);
+      const [policy, calendar] = await Promise.all([
+        loadActiveScoringPolicy(db),
+        loadCalendarSettings(db),
+      ]);
+
       const canEmployeeSummary = hasAnyPerm(access.permissions, [
         'dashboard.employee_summary.view',
         'performance.view',
+        'operations.view',
         'operations.performance.view',
       ]);
       const canProductionSummary = hasAnyPerm(access.permissions, [
@@ -1542,11 +1929,13 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
       const canReadiness = hasAnyPerm(access.permissions, [
         'dashboard.product_readiness.view',
         'operations.readiness.view',
+        'readiness.view',
       ]);
       const canForecast = hasAnyPerm(access.permissions, [
         'dashboard.production_forecast.view',
-        'operations.forecasting.view',
         'reports.forecast.view',
+        'operations.forecasts.view',
+        'operations.forecasting.view',
       ]);
 
       const sections: Record<string, any> = {};
@@ -1561,7 +1950,8 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
             scopeCheck.scopedDepartmentId,
             scopeCheck.scopedEmployeeId,
             filters,
-            access.department
+            access.department,
+            calendar.available_productive_minutes
           ),
           computeEmployeePerformanceAnalytics(
             db,
@@ -1571,33 +1961,35 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
             scopeCheck.scopedDepartmentId,
             scopeCheck.scopedEmployeeId,
             filters,
-            access.department
+            access.department,
+            calendar.available_productive_minutes
           ),
         ]);
 
         if (canEmployeeSummary) {
-          // Total active roster in authorized scope
-          const rosterSql =
+          const activeRosterSql =
             access.scope === 'self'
               ? `SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE id = $1 AND is_active = TRUE`
               : scopeCheck.scopedDepartmentId
               ? `SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE department_id = $1 AND is_active = TRUE`
               : `SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE is_active = TRUE`;
-          const rosterParams =
+          const activeRosterParams =
             access.scope === 'self'
               ? [scopeCheck.scopedEmployeeId ?? -1]
               : scopeCheck.scopedDepartmentId
               ? [scopeCheck.scopedDepartmentId]
               : [];
-          const rosterRes = await safeQuery(db, rosterSql, rosterParams);
+          const rosterRes = await execDashboardQuery(db, activeRosterSql, activeRosterParams, 'summary_active_roster');
           const totalActiveEmployees = Number(rosterRes.rows[0]?.cnt || 0);
+
           const topPerformer = currentAnalytics.employees[0] || null;
           const belowTargetCount = currentAnalytics.employees.filter((e) => e.actual_productivity_pct < 85).length;
 
           sections.employee_kpis = {
             period_label: filters.dateRange.label,
-            total_active_employees: totalActiveEmployees,
-            active_working_employees: currentAnalytics.totals.active_employees,
+            productivity_metric_mode: policy.productivity_metric_mode,
+            active_employees: totalActiveEmployees,
+            evaluated_employees: currentAnalytics.employees.length,
             avg_productivity_pct: currentAnalytics.totals.avg_productivity_pct,
             avg_productivity_delta_pct: pctDelta(
               currentAnalytics.totals.avg_productivity_pct,
@@ -1608,27 +2000,31 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
               currentAnalytics.totals.avg_quality_pct !== null && prevAnalytics.totals.avg_quality_pct !== null
                 ? pctDelta(currentAnalytics.totals.avg_quality_pct, prevAnalytics.totals.avg_quality_pct)
                 : null,
+            avg_final_score: currentAnalytics.totals.avg_final_score,
             top_performer: topPerformer
               ? {
                   employee_id: topPerformer.employee_id,
                   emp_id: topPerformer.emp_id,
-                  name: topPerformer.employee_name,
+                  employee_name: topPerformer.employee_name,
+                  department: topPerformer.department,
                   final_score: topPerformer.final_score,
                   productivity_pct: topPerformer.actual_productivity_pct,
                 }
               : null,
-            employees_below_target: belowTargetCount,
-            drilldown_route: '/operations-performance?tab=reports',
+            below_target_count: belowTargetCount,
+            drilldown_route: '/workforce/operations-engine',
           };
         }
 
         if (canProductionSummary) {
+          const activeOrdersRes = await execDashboardQuery(
+            db,
+            `SELECT COUNT(*)::int AS cnt FROM work_orders WHERE status NOT IN ('completed', 'cancelled', 'archived')`,
+            [],
+            'summary_active_work_orders'
+          );
           const t = currentAnalytics.totals;
           const pt = prevAnalytics.totals;
-          const activeOrdersRes = await safeQuery(
-            db,
-            `SELECT COUNT(*)::int AS cnt FROM production_orders WHERE status NOT IN ('completed', 'cancelled', 'archived')`
-          );
           const totalInspected = t.first_pass_accepted_qty + t.rejected_qty + t.rework_qty;
           const rejectionRatePct = totalInspected > 0 ? round2((t.rejected_qty / totalInspected) * 100) : null;
           const prevInspected = pt.first_pass_accepted_qty + pt.rejected_qty + pt.rework_qty;
@@ -1649,13 +2045,13 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
                 ? pctDelta(rejectionRatePct, prevRejectionRate)
                 : null,
             rework_qty: t.rework_qty,
-            drilldown_route: '/operations-performance?tab=quality',
+            drilldown_route: '/workforce/operations-engine/quality',
           };
         }
       }
 
       if (canReadiness || canForecast) {
-        const { readinessOrders, forecasts } = await computeOrdersReadinessAndForecast(db, filters);
+        const { readinessOrders, forecasts } = await computeOrdersReadinessAndForecast(db, filters, calendar);
         if (canReadiness) {
           const totalTarget = readinessOrders.reduce((s, o) => s + o.target_qty, 0);
           const totalReadySets = readinessOrders.reduce((s, o) => s + o.potential_assembly_ready_qty, 0);
@@ -1673,7 +2069,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
             awaiting_final_inspection_qty: round2(totalAwaitingFinal),
             final_approved_finished_qty: round2(totalApprovedFinished),
             finished_product_readiness_pct: readinessPct,
-            drilldown_route: '/operations-performance?tab=readiness',
+            drilldown_route: '/workforce/operations-engine/readiness',
           };
         }
 
@@ -1699,7 +2095,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
             primary_bottleneck: bottlenecks[0] || null,
             bottleneck_count: bottlenecks.length,
             additional_staff_recommended: additionalStaff,
-            drilldown_route: '/operations-performance?tab=forecasting',
+            drilldown_route: '/workforce/operations-engine/forecasting',
           };
         }
       }
@@ -1718,7 +2114,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 3. GET /api/dashboard/employee-performance — Fair standard-time charts + leaderboard
+  // 3. GET /api/dashboard/employee-performance
   // =========================================================================
   router.get('/employee-performance', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1727,6 +2123,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         !hasAnyPerm(access.permissions, [
           'dashboard.employee_performance.view',
           'reports.employee_performance.view',
+          'operations.view',
           'operations.performance.view',
           'performance.view',
         ])
@@ -1744,7 +2141,10 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
       }
 
-      const policy = await loadActiveScoringPolicy(db);
+      const [policy, calendar] = await Promise.all([
+        loadActiveScoringPolicy(db),
+        loadCalendarSettings(db),
+      ]);
       const analytics = await computeEmployeePerformanceAnalytics(
         db,
         policy,
@@ -1753,10 +2153,10 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         scopeCheck.scopedDepartmentId,
         scopeCheck.scopedEmployeeId,
         filters,
-        access.department
+        access.department,
+        calendar.available_productive_minutes
       );
 
-      // Leaderboard sorting by reward category
       const rewardCategory = String(req.query.reward_category || 'overall_best_employee').toLowerCase();
       const ranked = [...analytics.employees];
       if (rewardCategory === 'best_quality_performer') {
@@ -1782,6 +2182,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         standard_time_productivity_pct: emp.actual_productivity_pct,
         gross_productivity_pct: emp.gross_productivity_pct,
         accepted_productivity_pct: emp.accepted_productivity_pct,
+        productivity_metric_mode: policy.productivity_metric_mode,
         first_pass_quality_pct: emp.first_pass_quality_pct,
         final_acceptance_pct: emp.final_acceptance_pct,
         consistency_pct: emp.consistency_pct,
@@ -1792,6 +2193,9 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         expected_output: emp.total_expected_output,
         rejected_qty: emp.total_rejected_qty,
         rework_qty: emp.total_rework_qty,
+        is_provisional: emp.is_provisional,
+        provisional_reasons: emp.provisional_reasons,
+        time_basis_label: emp.time_basis_label,
         reward_eligible: emp.reward_eligible,
         eligibility_reasons: emp.eligibility_reasons,
       }));
@@ -1804,10 +2208,14 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           fair_comparison_basis: 'standard_time_normalized_productivity_pct',
           scoring_policy: {
             policy_name: policy.policy_name,
+            version_number: policy.version_number ?? 1,
+            productivity_metric_mode: policy.productivity_metric_mode,
+            quality_metric_mode: policy.quality_metric_mode,
             productivity_weight: policy.productivity_weight,
             quality_weight: policy.quality_weight,
             consistency_weight: policy.consistency_weight,
             max_productivity_score_cap: policy.max_productivity_score_cap,
+            min_reward_quality_pct: policy.min_reward_quality_pct,
           },
           totals: analytics.totals,
           charts: {
@@ -1854,7 +2262,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 4. GET /api/dashboard/production — Production analytics + Manufacturing Process Pipeline
+  // 4. GET /api/dashboard/production
   // =========================================================================
   router.get('/production', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1880,149 +2288,153 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
       }
 
-      const { whereSql, params } = buildWorkLogFilterSql(
-        filters.dateRange.startDate,
-        filters.dateRange.endDate,
-        scopeCheck.scopedDepartmentId,
-        scopeCheck.scopedEmployeeId,
-        filters,
-        scopedDepartmentIdOrNull(scopeCheck.scopedDepartmentId, access.department),
-        'l'
-      );
-
-      const [dailyRes, productRes, opRes, shiftRes, orderProgressRes] = await Promise.all([
-        safeQuery(
+      const calendar = await loadCalendarSettings(db);
+      const [rows, orderProgressRes] = await Promise.all([
+        fetchAggregatedWorkRows(
           db,
-          `SELECT l.work_date::text AS work_date,
-                  SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.accepted_after_rework_qty, 0)) AS accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty,
-                  SUM(COALESCE(l.pending_inspection_qty, 0)) AS pending_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           WHERE ${whereSql}
-           GROUP BY l.work_date
-           ORDER BY l.work_date ASC`,
-          params
+          filters.dateRange.startDate,
+          filters.dateRange.endDate,
+          scopeCheck.scopedDepartmentId,
+          scopeCheck.scopedEmployeeId,
+          filters,
+          access.department,
+          calendar.available_productive_minutes
         ),
-        safeQuery(
+        execDashboardQuery(
           db,
-          `SELECT COALESCE(l.product_id, 0) AS product_id,
-                  COALESCE(pr.name, 'Unassigned Product') AS product_name,
-                  SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.accepted_after_rework_qty, 0)) AS accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           LEFT JOIN products pr ON pr.id = l.product_id
-           WHERE ${whereSql}
-           GROUP BY l.product_id, pr.name
-           ORDER BY accepted_qty DESC`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT l.operation_id,
-                  COALESCE(op.operation_code, 'OP-' || l.operation_id) AS operation_code,
-                  COALESCE(op.operation_name, 'Operation #' || l.operation_id) AS operation_name,
-                  COUNT(DISTINCT l.employee_id)::int AS assigned_employees,
-                  SUM(CASE WHEN COALESCE(l.standard_time_minutes_snapshot, 0) > 0
-                      THEN (COALESCE(l.available_productive_minutes, 480) - COALESCE(l.approved_downtime_minutes, 0)) / l.standard_time_minutes_snapshot
-                      ELSE 0 END) AS target_qty,
-                  SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.accepted_after_rework_qty, 0)) AS approved_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.pending_inspection_qty, 0)) AS pending_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           LEFT JOIN manufacturing_operations op ON op.id = l.operation_id
-           WHERE ${whereSql}
-           GROUP BY l.operation_id, op.operation_code, op.operation_name
-           ORDER BY l.operation_id ASC`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT COALESCE(l.shift_id, 0) AS shift_id,
-                  COALESCE(s.shift_name, 'Unassigned Shift') AS shift_name,
-                  SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0) + COALESCE(l.accepted_after_rework_qty, 0)) AS accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           LEFT JOIN manufacturing_shifts s ON s.id = l.shift_id
-           WHERE ${whereSql}
-           GROUP BY l.shift_id, s.shift_name
-           ORDER BY accepted_qty DESC`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT po.id, po.order_number,
-                  COALESCE(p.name, 'Product #' || po.product_id) AS product_name,
-                  COALESCE(po.target_qty, po.planned_quantity, 0) AS target_qty,
-                  po.status,
-                  COALESCE((SELECT SUM(final_approved_qty) FROM finished_product_assemblies f WHERE f.production_order_id = po.id), 0) AS completed_qty
-           FROM production_orders po
-           LEFT JOIN products p ON p.id = po.product_id
-           WHERE po.status NOT IN ('cancelled', 'archived')
-           ORDER BY po.id DESC
-           LIMIT 15`
+          `SELECT wo.id,
+                  COALESCE(wo.wo_number, wo.work_order_number, 'WO-' || wo.id) AS order_number,
+                  COALESCE(p.name, p.product_name, 'Product #' || wo.product_id) AS product_name,
+                  COALESCE(wo.planned_quantity, wo.planned_qty, 0) AS target_qty,
+                  wo.status,
+                  COALESCE((SELECT SUM(final_approved_qty) FROM production_assembly_records f WHERE f.production_order_id = wo.id), 0) AS completed_qty
+           FROM work_orders wo
+           LEFT JOIN products p ON p.id = wo.product_id
+           WHERE wo.status NOT IN ('cancelled', 'archived')
+           ORDER BY wo.id DESC
+           LIMIT 15`,
+          [],
+          'production_order_progress'
         ),
       ]);
 
-      const pipelineStages = opRes.rows.map((r: any) => {
-        const target = round2(Number(r.target_qty || 0));
-        const approved = round2(Number(r.approved_qty || 0));
-        const submitted = round2(Number(r.submitted_qty || 0));
-        const completionPct = target > 0 ? round2(Math.min(100, (approved / target) * 100)) : 0;
-        return {
-          operation_id: Number(r.operation_id),
-          operation_code: String(r.operation_code),
-          operation_name: String(r.operation_name),
-          assigned_employees: Number(r.assigned_employees || 0),
-          target_qty: target,
-          submitted_qty: submitted,
-          approved_qty: approved,
-          rejected_qty: round2(Number(r.rejected_qty || 0)),
-          pending_qty: round2(Number(r.pending_qty || 0)),
-          rework_qty: round2(Number(r.rework_qty || 0)),
-          completion_pct: completionPct,
+      const dailyMap = new Map<string, { submitted: number; accepted: number; rejected: number; rework: number; pending: number }>();
+      const prodMap = new Map<number, { product_id: number; product_name: string; submitted: number; accepted: number; rejected: number; rework: number }>();
+      const opMap = new Map<number, { operation_id: number; operation_code: string; operation_name: string; emps: Set<number>; target: number; submitted: number; approved: number; rejected: number; pending: number; rework: number }>();
+      const shiftMap = new Map<number, { shift_id: number; shift_name: string; submitted: number; accepted: number; rejected: number }>();
+
+      for (const r of rows) {
+        const accepted = r.first_pass_accepted_qty + r.accepted_after_rework_qty;
+        const netAvail = Math.max(1, r.available_productive_minutes - r.approved_downtime_minutes);
+        const target = r.standard_time_minutes > 0 ? netAvail / r.standard_time_minutes : 0;
+
+        const d = dailyMap.get(r.work_date) || { submitted: 0, accepted: 0, rejected: 0, rework: 0, pending: 0 };
+        d.submitted += r.submitted_qty;
+        d.accepted += accepted;
+        d.rejected += r.rejected_qty;
+        d.rework += r.rework_qty;
+        d.pending += r.pending_inspection_qty;
+        dailyMap.set(r.work_date, d);
+
+        const pId = r.product_id || 0;
+        const pr = prodMap.get(pId) || {
+          product_id: pId,
+          product_name: r.product_name || 'Unassigned Product',
+          submitted: 0,
+          accepted: 0,
+          rejected: 0,
+          rework: 0,
         };
-      });
+        pr.submitted += r.submitted_qty;
+        pr.accepted += accepted;
+        pr.rejected += r.rejected_qty;
+        pr.rework += r.rework_qty;
+        prodMap.set(pId, pr);
+
+        const op = opMap.get(r.operation_id) || {
+          operation_id: r.operation_id,
+          operation_code: r.operation_code,
+          operation_name: r.operation_name,
+          emps: new Set<number>(),
+          target: 0,
+          submitted: 0,
+          approved: 0,
+          rejected: 0,
+          pending: 0,
+          rework: 0,
+        };
+        op.emps.add(r.employee_id);
+        op.target += target;
+        op.submitted += r.submitted_qty;
+        op.approved += accepted;
+        op.rejected += r.rejected_qty;
+        op.pending += r.pending_inspection_qty;
+        op.rework += r.rework_qty;
+        opMap.set(r.operation_id, op);
+
+        const sId = r.shift_id || 0;
+        const sh = shiftMap.get(sId) || {
+          shift_id: sId,
+          shift_name: r.shift_name || 'Default Shift',
+          submitted: 0,
+          accepted: 0,
+          rejected: 0,
+        };
+        sh.submitted += r.submitted_qty;
+        sh.accepted += accepted;
+        sh.rejected += r.rejected_qty;
+        shiftMap.set(sId, sh);
+      }
 
       res.json({
         success: true,
         data: {
           scope: access.scope,
           period: filters.dateRange,
-          daily_trend: dailyRes.rows.map((r: any) => ({
-            work_date: String(r.work_date).slice(0, 10),
-            submitted_qty: round2(Number(r.submitted_qty || 0)),
-            accepted_qty: round2(Number(r.accepted_qty || 0)),
-            rejected_qty: round2(Number(r.rejected_qty || 0)),
-            rework_qty: round2(Number(r.rework_qty || 0)),
-            pending_qty: round2(Number(r.pending_qty || 0)),
-          })),
-          product_wise: productRes.rows.map((r: any) => ({
-            product_id: Number(r.product_id),
-            product_name: String(r.product_name),
-            submitted_qty: round2(Number(r.submitted_qty || 0)),
-            accepted_qty: round2(Number(r.accepted_qty || 0)),
-            rejected_qty: round2(Number(r.rejected_qty || 0)),
-            rework_qty: round2(Number(r.rework_qty || 0)),
-          })),
-          operation_wise: pipelineStages,
-          shift_wise: shiftRes.rows.map((r: any) => ({
-            shift_id: Number(r.shift_id),
-            shift_name: String(r.shift_name),
-            submitted_qty: round2(Number(r.submitted_qty || 0)),
-            accepted_qty: round2(Number(r.accepted_qty || 0)),
-            rejected_qty: round2(Number(r.rejected_qty || 0)),
-          })),
+          daily_trend: Array.from(dailyMap.entries())
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([work_date, d]) => ({
+              work_date,
+              submitted_qty: round2(d.submitted),
+              accepted_qty: round2(d.accepted),
+              rejected_qty: round2(d.rejected),
+              rework_qty: round2(d.rework),
+              pending_qty: round2(d.pending),
+            })),
+          product_wise: Array.from(prodMap.values())
+            .sort((a, b) => b.accepted - a.accepted)
+            .map((p) => ({
+              product_id: p.product_id,
+              product_name: p.product_name,
+              submitted_qty: round2(p.submitted),
+              accepted_qty: round2(p.accepted),
+              rejected_qty: round2(p.rejected),
+              rework_qty: round2(p.rework),
+            })),
+          operation_wise: Array.from(opMap.values())
+            .sort((a, b) => a.operation_id - b.operation_id)
+            .map((o) => ({
+              operation_id: o.operation_id,
+              operation_code: o.operation_code,
+              operation_name: o.operation_name,
+              assigned_employees: o.emps.size,
+              target_qty: round2(o.target),
+              submitted_qty: round2(o.submitted),
+              approved_qty: round2(o.approved),
+              rejected_qty: round2(o.rejected),
+              pending_qty: round2(o.pending),
+              rework_qty: round2(o.rework),
+              completion_pct: o.target > 0 ? round2(Math.min(100, (o.approved / o.target) * 100)) : 0,
+            })),
+          shift_wise: Array.from(shiftMap.values())
+            .sort((a, b) => b.accepted - a.accepted)
+            .map((s) => ({
+              shift_id: s.shift_id,
+              shift_name: s.shift_name,
+              submitted_qty: round2(s.submitted),
+              accepted_qty: round2(s.accepted),
+              rejected_qty: round2(s.rejected),
+            })),
           order_progress: orderProgressRes.rows.map((o: any) => {
             const target = Number(o.target_qty || 0);
             const completed = Number(o.completed_qty || 0);
@@ -2030,13 +2442,12 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
               id: Number(o.id),
               order_number: String(o.order_number),
               product_name: String(o.product_name),
-              status: String(o.status),
               target_qty: round2(target),
               completed_qty: round2(completed),
-              completion_pct: target > 0 ? round2(Math.min(100, (completed / target) * 100)) : 0,
+              progress_pct: target > 0 ? round2(Math.min(100, (completed / target) * 100)) : 0,
+              status: o.status,
             };
           }),
-          process_pipeline: pipelineStages,
         },
       });
     } catch (err: any) {
@@ -2045,7 +2456,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 5. GET /api/dashboard/quality — Quality analytics (zero double-counting)
+  // 5. GET /api/dashboard/quality
   // =========================================================================
   router.get('/quality', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2056,6 +2467,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           'reports.quality.view',
           'operations.quality.view',
           'operations.quality.inspect',
+          'operations.quality.approve',
         ])
       ) {
         return res.status(403).json({
@@ -2071,95 +2483,76 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
       }
 
-      const { whereSql, params } = buildWorkLogFilterSql(
+      const calendar = await loadCalendarSettings(db);
+      const rows = await fetchAggregatedWorkRows(
+        db,
         filters.dateRange.startDate,
         filters.dateRange.endDate,
         scopeCheck.scopedDepartmentId,
         scopeCheck.scopedEmployeeId,
         filters,
-        scopedDepartmentIdOrNull(scopeCheck.scopedDepartmentId, access.department),
-        'l'
+        access.department,
+        calendar.available_productive_minutes
       );
 
-      const [totalsRes, opDefectsRes, empQualityRes, trendRes] = await Promise.all([
-        safeQuery(
-          db,
-          `SELECT
-             SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-             SUM(COALESCE(l.first_pass_accepted_qty, 0)) AS fp_accepted_qty,
-             SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-             SUM(COALESCE(l.rework_qty, 0)) AS rework_qty,
-             SUM(COALESCE(l.accepted_after_rework_qty, 0)) AS acc_after_rework_qty,
-             SUM(COALESCE(l.pending_inspection_qty, 0)) AS pending_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           WHERE ${whereSql}`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT l.operation_id,
-                  COALESCE(op.operation_name, 'Operation #' || l.operation_id) AS operation_name,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0)) AS fp_accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty,
-                  SUM(COALESCE(l.accepted_after_rework_qty, 0)) AS acc_after_rework_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           LEFT JOIN manufacturing_operations op ON op.id = l.operation_id
-           WHERE ${whereSql}
-           GROUP BY l.operation_id, op.operation_name
-           ORDER BY rejected_qty DESC, rework_qty DESC`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT l.employee_id,
-                  pe.emp_id,
-                  TRIM(COALESCE(pe.first_name, '') || ' ' || COALESCE(pe.last_name, '')) AS employee_name,
-                  SUM(COALESCE(l.submitted_qty, 0)) AS submitted_qty,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0)) AS fp_accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty,
-                  SUM(COALESCE(l.accepted_after_rework_qty, 0)) AS acc_after_rework_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           WHERE ${whereSql}
-           GROUP BY l.employee_id, pe.emp_id, pe.first_name, pe.last_name
-           ORDER BY fp_accepted_qty DESC
-           LIMIT 20`,
-          params
-        ),
-        safeQuery(
-          db,
-          `SELECT l.work_date::text AS work_date,
-                  SUM(COALESCE(l.first_pass_accepted_qty, 0)) AS fp_accepted_qty,
-                  SUM(COALESCE(l.rejected_qty, 0)) AS rejected_qty,
-                  SUM(COALESCE(l.rework_qty, 0)) AS rework_qty,
-                  SUM(COALESCE(l.accepted_after_rework_qty, 0)) AS acc_after_rework_qty
-           FROM employee_operation_work_logs l
-           INNER JOIN performance_employees pe ON pe.id = l.employee_id
-           WHERE ${whereSql}
-           GROUP BY l.work_date
-           ORDER BY l.work_date ASC`,
-          params
-        ),
-      ]);
+      let totalSub = 0;
+      let totalFp = 0;
+      let totalRej = 0;
+      let totalRw = 0;
+      let totalAar = 0;
+      let totalPending = 0;
 
-      const t = totalsRes.rows[0] || {};
-      const fp = Number(t.fp_accepted_qty || 0);
-      const rej = Number(t.rejected_qty || 0);
-      const rw = Number(t.rework_qty || 0);
-      const aar = Number(t.acc_after_rework_qty || 0);
-      const inspected = fp + rej + rw;
+      const opMap = new Map<number, { operation_id: number; operation_name: string; fp: number; rej: number; rw: number; aar: number }>();
+      const empMap = new Map<number, { employee_id: number; emp_id: string; employee_name: string; fp: number; rej: number; rw: number; aar: number }>();
+      const dayMap = new Map<string, { fp: number; rej: number; rw: number; aar: number }>();
+
+      for (const r of rows) {
+        totalSub += r.submitted_qty;
+        totalFp += r.first_pass_accepted_qty;
+        totalRej += r.rejected_qty;
+        totalRw += r.rework_qty;
+        totalAar += r.accepted_after_rework_qty;
+        totalPending += r.pending_inspection_qty;
+
+        const op = opMap.get(r.operation_id) || { operation_id: r.operation_id, operation_name: r.operation_name, fp: 0, rej: 0, rw: 0, aar: 0 };
+        op.fp += r.first_pass_accepted_qty;
+        op.rej += r.rejected_qty;
+        op.rw += r.rework_qty;
+        op.aar += r.accepted_after_rework_qty;
+        opMap.set(r.operation_id, op);
+
+        const emp = empMap.get(r.employee_id) || {
+          employee_id: r.employee_id,
+          emp_id: r.emp_id,
+          employee_name: `${r.first_name} ${r.last_name}`.trim() || r.emp_id,
+          fp: 0,
+          rej: 0,
+          rw: 0,
+          aar: 0,
+        };
+        emp.fp += r.first_pass_accepted_qty;
+        emp.rej += r.rejected_qty;
+        emp.rw += r.rework_qty;
+        emp.aar += r.accepted_after_rework_qty;
+        empMap.set(r.employee_id, emp);
+
+        const d = dayMap.get(r.work_date) || { fp: 0, rej: 0, rw: 0, aar: 0 };
+        d.fp += r.first_pass_accepted_qty;
+        d.rej += r.rejected_qty;
+        d.rw += r.rework_qty;
+        d.aar += r.accepted_after_rework_qty;
+        dayMap.set(r.work_date, d);
+      }
+
+      const inspected = totalFp + totalRej + totalRw;
       const summaryMetrics = calculateQualityMetrics({
-        submitted_qty: Number(t.submitted_qty || 0),
+        submitted_qty: totalSub,
         inspected_qty: inspected,
-        first_pass_accepted_qty: fp,
-        rejected_qty: rej,
-        rework_qty: rw,
-        accepted_after_rework_qty: aar,
-        pending_inspection_qty: Number(t.pending_qty || 0),
+        first_pass_accepted_qty: totalFp,
+        rejected_qty: totalRej,
+        rework_qty: totalRw,
+        accepted_after_rework_qty: totalAar,
+        pending_inspection_qty: totalPending,
       });
 
       res.json({
@@ -2179,52 +2572,48 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
             first_pass_quality_pct: summaryMetrics.first_pass_quality_pct,
             final_acceptance_pct: summaryMetrics.final_acceptance_pct,
           },
-          operation_defects: opDefectsRes.rows.map((r: any) => {
-            const rFp = Number(r.fp_accepted_qty || 0);
-            const rRej = Number(r.rejected_qty || 0);
-            const rRw = Number(r.rework_qty || 0);
-            const rInsp = rFp + rRej + rRw;
-            return {
-              operation_id: Number(r.operation_id),
-              operation_name: String(r.operation_name),
-              first_pass_accepted_qty: round2(rFp),
-              rejected_qty: round2(rRej),
-              rework_qty: round2(rRw),
-              first_pass_quality_pct: rInsp > 0 ? round2((rFp / rInsp) * 100) : null,
-            };
-          }),
-          employee_quality: empQualityRes.rows.map((r: any) => {
-            const rFp = Number(r.fp_accepted_qty || 0);
-            const rRej = Number(r.rejected_qty || 0);
-            const rRw = Number(r.rework_qty || 0);
-            const rAar = Number(r.acc_after_rework_qty || 0);
-            const rInsp = rFp + rRej + rRw;
-            return {
-              employee_id: Number(r.employee_id),
-              emp_id: String(r.emp_id),
-              employee_name: String(r.employee_name || r.emp_id),
-              first_pass_accepted_qty: round2(rFp),
-              final_accepted_qty: round2(rFp + rAar),
-              rejected_qty: round2(rRej),
-              rework_qty: round2(rRw),
-              first_pass_quality_pct: rInsp > 0 ? round2((rFp / rInsp) * 100) : null,
-              final_acceptance_pct: rInsp > 0 ? round2(((rFp + rAar) / rInsp) * 100) : null,
-            };
-          }),
-          quality_trend: trendRes.rows.map((r: any) => {
-            const rFp = Number(r.fp_accepted_qty || 0);
-            const rRej = Number(r.rejected_qty || 0);
-            const rRw = Number(r.rework_qty || 0);
-            const rAar = Number(r.acc_after_rework_qty || 0);
-            const rInsp = rFp + rRej + rRw;
-            return {
-              work_date: String(r.work_date).slice(0, 10),
-              first_pass_quality_pct: rInsp > 0 ? round2((rFp / rInsp) * 100) : null,
-              final_acceptance_pct: rInsp > 0 ? round2(((rFp + rAar) / rInsp) * 100) : null,
-              rework_qty: round2(rRw),
-              rejected_qty: round2(rRej),
-            };
-          }),
+          operation_defects: Array.from(opMap.values())
+            .sort((a, b) => b.rej - a.rej || b.rw - a.rw)
+            .map((r) => {
+              const rInsp = r.fp + r.rej + r.rw;
+              return {
+                operation_id: r.operation_id,
+                operation_name: r.operation_name,
+                first_pass_accepted_qty: round2(r.fp),
+                rejected_qty: round2(r.rej),
+                rework_qty: round2(r.rw),
+                first_pass_quality_pct: rInsp > 0 ? round2((r.fp / rInsp) * 100) : null,
+              };
+            }),
+          employee_quality: Array.from(empMap.values())
+            .sort((a, b) => b.fp - a.fp)
+            .slice(0, 20)
+            .map((r) => {
+              const rInsp = r.fp + r.rej + r.rw;
+              return {
+                employee_id: r.employee_id,
+                emp_id: r.emp_id,
+                employee_name: r.employee_name,
+                first_pass_accepted_qty: round2(r.fp),
+                final_accepted_qty: round2(r.fp + r.aar),
+                rejected_qty: round2(r.rej),
+                rework_qty: round2(r.rw),
+                first_pass_quality_pct: rInsp > 0 ? round2((r.fp / rInsp) * 100) : null,
+                final_acceptance_pct: rInsp > 0 ? round2(((r.fp + r.aar) / rInsp) * 100) : null,
+              };
+            }),
+          quality_trend: Array.from(dayMap.entries())
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([work_date, r]) => {
+              const rInsp = r.fp + r.rej + r.rw;
+              return {
+                work_date,
+                first_pass_quality_pct: rInsp > 0 ? round2((r.fp / rInsp) * 100) : null,
+                final_acceptance_pct: rInsp > 0 ? round2(((r.fp + r.aar) / rInsp) * 100) : null,
+                rework_qty: round2(r.rw),
+                rejected_qty: round2(r.rej),
+              };
+            }),
         },
       });
     } catch (err: any) {
@@ -2233,7 +2622,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 6. GET /api/dashboard/product-readiness — Component vs Assembly vs Finished Toys
+  // 6. GET /api/dashboard/product-readiness
   // =========================================================================
   router.get('/product-readiness', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2253,7 +2642,8 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
 
       const filters = parseDashboardFilters(req);
       const db = await resolveDb();
-      const { readinessOrders } = await computeOrdersReadinessAndForecast(db, filters);
+      const calendar = await loadCalendarSettings(db);
+      const { readinessOrders } = await computeOrdersReadinessAndForecast(db, filters, calendar);
 
       res.json({
         success: true,
@@ -2268,7 +2658,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 7. GET /api/dashboard/forecast — Bottleneck-constrained forecasts (clearly labeled Estimate)
+  // 7. GET /api/dashboard/forecast
   // =========================================================================
   router.get('/forecast', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2277,6 +2667,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         !hasAnyPerm(access.permissions, [
           'dashboard.production_forecast.view',
           'reports.forecast.view',
+          'operations.forecasts.view',
           'operations.forecasting.view',
         ])
       ) {
@@ -2288,13 +2679,15 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
 
       const filters = parseDashboardFilters(req);
       const db = await resolveDb();
-      const { forecasts } = await computeOrdersReadinessAndForecast(db, filters);
+      const calendar = await loadCalendarSettings(db);
+      const { forecasts } = await computeOrdersReadinessAndForecast(db, filters, calendar);
 
       res.json({
         success: true,
         data: {
           scope: access.scope,
           is_estimate: true,
+          calendar_settings: calendar,
           forecasts,
         },
       });
@@ -2304,7 +2697,167 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 8. NOTIFICATIONS CENTRE — Real operational alerts, persisted read/unread per user
+  // 8. GET /api/dashboard/multi-period — Multi-period comparison & actual vs forecast
+  // =========================================================================
+  router.get('/multi-period', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const access = resolveDashboardAccess(req);
+      if (
+        !hasAnyPerm(access.permissions, [
+          'dashboard.view',
+          'dashboard.production_summary.view',
+          'dashboard.employee_performance.view',
+          'operations.view',
+        ])
+      ) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Missing dashboard comparison permission.' });
+      }
+
+      const filters = parseDashboardFilters(req);
+      const db = await resolveDb();
+      const scopeCheck = await resolveScopeEntities(db, access, filters);
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+
+      const [policy, calendar] = await Promise.all([
+        loadActiveScoringPolicy(db),
+        loadCalendarSettings(db),
+      ]);
+
+      const presets: Array<{ key: DatePreset; label: string }> = [
+        { key: 'today', label: 'Today' },
+        { key: 'this_week', label: 'This Week' },
+        { key: 'last_week', label: 'Last Week' },
+        { key: 'this_month', label: 'This Month' },
+      ];
+
+      const comparisons = await Promise.all(
+        presets.map(async (p) => {
+          const r = resolveDateRange(p.key);
+          const a = await computeEmployeePerformanceAnalytics(
+            db,
+            policy,
+            r.startDate,
+            r.endDate,
+            scopeCheck.scopedDepartmentId,
+            scopeCheck.scopedEmployeeId,
+            filters,
+            access.department,
+            calendar.available_productive_minutes
+          );
+          return {
+            period: p.key,
+            label: p.label,
+            start_date: r.startDate,
+            end_date: r.endDate,
+            submitted_qty: a.totals.submitted_qty,
+            accepted_qty: a.totals.final_accepted_qty,
+            expected_output: a.totals.expected_output,
+            avg_productivity_pct: a.totals.avg_productivity_pct,
+            avg_quality_pct: a.totals.avg_quality_pct,
+            avg_final_score: a.totals.avg_final_score,
+          };
+        })
+      );
+
+      res.json({
+        success: true,
+        data: {
+          scope: access.scope,
+          productivity_metric_mode: policy.productivity_metric_mode,
+          periods: comparisons,
+        },
+      });
+    } catch (err: any) {
+      sendDashboardError(res, err, 'Failed to load multi-period comparison');
+    }
+  });
+
+  // =========================================================================
+  // 9. SAVED DASHBOARD FILTER PRESETS (Per-User, PostgreSQL)
+  // =========================================================================
+  router.get('/filter-presets', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const access = resolveDashboardAccess(req);
+      const db = await resolveDb();
+      const moduleKey = String(req.query.module_key || 'dashboard').slice(0, 60);
+      const result = await execDashboardQuery(
+        db,
+        `SELECT id, preset_name, module_key, filter_json, is_default, created_at, updated_at
+         FROM dashboard_filter_presets
+         WHERE user_id = $1 AND module_key = $2
+         ORDER BY is_default DESC, preset_name ASC`,
+        [access.userId, moduleKey],
+        'list_filter_presets'
+      );
+      res.json({ success: true, data: result.rows });
+    } catch (err: any) {
+      sendDashboardError(res, err, 'Failed to load saved filter presets');
+    }
+  });
+
+  router.post('/filter-presets', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const access = resolveDashboardAccess(req);
+      const db = await resolveDb();
+      const presetName = String(req.body?.preset_name || '').trim().slice(0, 120);
+      const moduleKey = String(req.body?.module_key || 'dashboard').trim().slice(0, 60) || 'dashboard';
+      const rawFilterJson = req.body?.filter_json ?? req.body?.filters_json;
+      const filterJson = rawFilterJson && typeof rawFilterJson === 'object' ? rawFilterJson : {};
+      const isDefault = Boolean(req.body?.is_default);
+
+      if (!presetName) {
+        return res.status(400).json({ success: false, message: 'Preset name is required.' });
+      }
+
+      if (isDefault) {
+        await execDashboardQuery(
+          db,
+          `UPDATE dashboard_filter_presets SET is_default = FALSE WHERE user_id = $1 AND module_key = $2`,
+          [access.userId, moduleKey],
+          'clear_default_preset'
+        );
+      }
+
+      const result = await execDashboardQuery(
+        db,
+        `INSERT INTO dashboard_filter_presets (user_id, preset_name, module_key, filter_json, is_default, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, NOW())
+         ON CONFLICT (user_id, module_key, preset_name) DO UPDATE SET
+           filter_json = EXCLUDED.filter_json,
+           is_default = EXCLUDED.is_default,
+           updated_at = NOW()
+         RETURNING id, preset_name, module_key, filter_json, is_default, created_at, updated_at`,
+        [access.userId, presetName, moduleKey, JSON.stringify(filterJson), isDefault],
+        'save_filter_preset'
+      );
+      res.status(201).json({ success: true, data: result.rows[0] });
+    } catch (err: any) {
+      sendDashboardError(res, err, 'Failed to save filter preset');
+    }
+  });
+
+  router.delete('/filter-presets/:id', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const access = resolveDashboardAccess(req);
+      const id = parsePositiveInt(req.params.id);
+      if (!id) return res.status(400).json({ success: false, message: 'Invalid preset ID.' });
+      const db = await resolveDb();
+      await execDashboardQuery(
+        db,
+        `DELETE FROM dashboard_filter_presets WHERE id = $1 AND user_id = $2`,
+        [id, access.userId],
+        'delete_filter_preset'
+      );
+      res.json({ success: true, message: 'Filter preset deleted.' });
+    } catch (err: any) {
+      sendDashboardError(res, err, 'Failed to delete filter preset');
+    }
+  });
+
+  // =========================================================================
+  // 10. NOTIFICATIONS CENTRE (Real Migration 005 columns)
   // =========================================================================
   router.get('/notifications', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2319,28 +2872,26 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
       const db = await resolveDb();
       const scopeCheck = await resolveScopeEntities(db, access, parseDashboardFilters(req));
 
-      // Sync live operational conditions into dashboard_notifications (real records only)
       await syncOperationalNotifications(db);
 
-      const notifRes = await safeQuery(
+      const notifRes = await execDashboardQuery(
         db,
-        `SELECT n.id, n.source_key, n.event_type, n.severity, n.title, n.message,
-                n.required_permission, n.department_id, n.employee_id, n.target_route,
+        `SELECT n.id, n.notification_uid, n.notification_type, n.severity, n.title, n.message,
+                n.target_permission, n.department_id, n.employee_id, n.action_route,
                 n.created_at,
                 (r.read_at IS NOT NULL) AS is_read,
                 r.read_at
          FROM dashboard_notifications n
          LEFT JOIN dashboard_notification_reads r
            ON r.notification_id = n.id AND r.user_id = $1
-         WHERE n.is_active = TRUE
          ORDER BY n.created_at DESC, n.id DESC
          LIMIT 50`,
-        [access.userId]
+        [access.userId],
+        'list_dashboard_notifications'
       );
 
-      // Strict permission & scope filtering
       const authorized = notifRes.rows.filter((n: any) => {
-        if (n.required_permission && !hasAnyPerm(access.permissions, [String(n.required_permission)])) {
+        if (n.target_permission && !hasAnyPerm(access.permissions, [String(n.target_permission)])) {
           return false;
         }
         if (access.scope === 'department' && n.department_id && scopeCheck.scopedDepartmentId) {
@@ -2361,11 +2912,13 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           unread_count: unreadCount,
           notifications: authorized.map((n: any) => ({
             id: Number(n.id),
-            event_type: n.event_type,
+            event_type: n.notification_type,
+            notification_type: n.notification_type,
             severity: n.severity,
             title: n.title,
             message: n.message,
-            target_route: n.target_route || null,
+            target_route: n.action_route || null,
+            action_route: n.action_route || null,
             created_at: n.created_at,
             is_read: Boolean(n.is_read),
             read_at: n.read_at || null,
@@ -2388,16 +2941,22 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(400).json({ success: false, message: 'Invalid notification ID.' });
       }
       const db = await resolveDb();
-      const existsRes = await safeQuery(db, `SELECT id FROM dashboard_notifications WHERE id = $1 LIMIT 1`, [notifId]);
+      const existsRes = await execDashboardQuery(
+        db,
+        `SELECT id FROM dashboard_notifications WHERE id = $1 LIMIT 1`,
+        [notifId],
+        'check_notification_exists'
+      );
       if (existsRes.rows.length === 0) {
         return res.status(404).json({ success: false, message: 'Notification not found.' });
       }
-      await safeQuery(
+      await execDashboardQuery(
         db,
         `INSERT INTO dashboard_notification_reads (notification_id, user_id, read_at)
          VALUES ($1, $2, NOW())
          ON CONFLICT (notification_id, user_id) DO UPDATE SET read_at = NOW()`,
-        [notifId, access.userId]
+        [notifId, access.userId],
+        'mark_notification_read'
       );
       res.json({ success: true, message: 'Notification marked as read.', data: { id: notifId, is_read: true } });
     } catch (err: any) {
@@ -2412,15 +2971,21 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: 'Forbidden: Missing notifications permission.' });
       }
       const db = await resolveDb();
-      const activeRes = await safeQuery(db, `SELECT id FROM dashboard_notifications WHERE is_active = TRUE`);
+      const activeRes = await execDashboardQuery(
+        db,
+        `SELECT id FROM dashboard_notifications`,
+        [],
+        'list_notifications_for_read_all'
+      );
       let marked = 0;
       for (const row of activeRes.rows) {
-        await safeQuery(
+        await execDashboardQuery(
           db,
           `INSERT INTO dashboard_notification_reads (notification_id, user_id, read_at)
            VALUES ($1, $2, NOW())
            ON CONFLICT (notification_id, user_id) DO NOTHING`,
-          [Number(row.id), access.userId]
+          [Number(row.id), access.userId],
+          'mark_all_notifications_read'
         );
         marked++;
       }
@@ -2431,7 +2996,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 9. GET /api/dashboard/recent-activity — Scoped authorized operational events
+  // 11. GET /api/dashboard/recent-activity (Real column: manufacturing_audit_logs.reason)
   // =========================================================================
   router.get('/recent-activity', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2444,12 +3009,14 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
       }
 
       const db = await resolveDb();
-      const mfgLogsRes = await safeQuery(
+      const mfgLogsRes = await execDashboardQuery(
         db,
-        `SELECT id, entity_type, action, actor_email, details, created_at
+        `SELECT id, entity_type, action, actor_email, reason, created_at
          FROM manufacturing_audit_logs
          ORDER BY created_at DESC, id DESC
-         LIMIT 20`
+         LIMIT 20`,
+        [],
+        'recent_activity_mfg_audit'
       );
 
       let activities = mfgLogsRes.rows.map((r: any) => ({
@@ -2457,16 +3024,14 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         module: r.entity_type || 'Operations',
         action: r.action,
         actor: r.actor_email || 'System',
-        details: typeof r.details === 'string' ? r.details : JSON.stringify(r.details || {}),
+        details: String(r.reason || ''),
         timestamp: r.created_at,
       }));
 
-      // Scope filter for self users
       if (access.scope === 'self') {
         activities = activities.filter((a) => String(a.actor).toLowerCase() === access.email.toLowerCase());
       }
 
-      // Include store audit logs if authorized and no PG mfg logs yet
       if (activities.length === 0) {
         const auditLogs = store.getAuditTrail({});
         const filteredAudit =
@@ -2493,7 +3058,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   // =========================================================================
-  // 10. GET /api/dashboard/export — Separate Excel & PDF permission enforcement
+  // 12. GET /api/dashboard/export — Multi-Sheet Excel & PDF (Strictly Separate Permissions)
   // =========================================================================
   router.get('/export', async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2503,7 +3068,6 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(400).json({ success: false, message: 'Invalid export format. Supported formats: xlsx, pdf.' });
       }
 
-      // Strictly separate Excel and PDF export permissions
       if (format === 'xlsx') {
         if (!hasAnyPerm(access.permissions, ['reports.export.excel', 'operations.reports.export'])) {
           return res.status(403).json({
@@ -2527,7 +3091,10 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
       }
 
-      const policy = await loadActiveScoringPolicy(db);
+      const [policy, calendar] = await Promise.all([
+        loadActiveScoringPolicy(db),
+        loadCalendarSettings(db),
+      ]);
       const analytics = await computeEmployeePerformanceAnalytics(
         db,
         policy,
@@ -2536,19 +3103,27 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
         scopeCheck.scopedDepartmentId,
         scopeCheck.scopedEmployeeId,
         filters,
-        access.department
+        access.department,
+        calendar.available_productive_minutes
       );
 
       const dateTag = new Date().toISOString().slice(0, 10);
 
       if (format === 'xlsx') {
-        const sheetRows = analytics.employees.map((e, idx) => ({
+        const wb = XLSX.utils.book_new();
+
+        // Sheet 1: Employee Performance
+        const empRows = analytics.employees.map((e, idx) => ({
           Rank: idx + 1,
           'Employee ID': e.emp_id,
           'Employee Name': e.employee_name,
           Department: e.department,
-          'Standard-Time Productivity (%)': e.actual_productivity_pct,
+          'Policy Mode': policy.productivity_metric_mode,
+          'Active Productivity (%)': e.actual_productivity_pct,
+          'Gross Productivity (%)': e.gross_productivity_pct,
+          'Accepted Productivity (%)': e.accepted_productivity_pct,
           'First-Pass Quality (%)': e.first_pass_quality_pct ?? 'N/A',
+          'Final Acceptance (%)': e.final_acceptance_pct ?? 'N/A',
           'Consistency (%)': e.consistency_pct,
           'Final Score': e.final_score,
           Band: e.scoring_band,
@@ -2558,21 +3133,78 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
           'Rework Qty': e.total_rework_qty,
           'Reward Eligible': e.reward_eligible ? 'Yes' : 'No',
         }));
-
-        const wb = XLSX.utils.book_new();
-        const ws = XLSX.utils.json_to_sheet(
-          sheetRows.length > 0
-            ? sheetRows
-            : [{ Notice: 'No employee performance records available for the selected filters.' }]
+        XLSX.utils.book_append_sheet(
+          wb,
+          XLSX.utils.json_to_sheet(
+            empRows.length > 0 ? empRows : [{ Notice: 'No employee performance records for the selected period.' }]
+          ),
+          'Employee Performance'
         );
-        XLSX.utils.book_append_sheet(wb, ws, 'Dashboard Report');
+
+        // Sheet 2: Operation Summary
+        const opRows = analytics.operationRankings.map((o) => ({
+          'Operation Code': o.operation_code,
+          Operation: o.operation_name,
+          'Active Operators': o.employees_count,
+          'Expected Output': o.expected_output,
+          'Submitted Qty': o.submitted_qty,
+          'Final Accepted Qty': o.final_accepted_qty,
+          'Rejected Qty': o.rejected_qty,
+          'Rework Qty': o.rework_qty,
+          'Pending QC Qty': o.pending_inspection_qty,
+          'Avg Productivity (%)': o.avg_productivity_pct,
+          'First-Pass Quality (%)': o.first_pass_quality_pct ?? 'N/A',
+        }));
+        XLSX.utils.book_append_sheet(
+          wb,
+          XLSX.utils.json_to_sheet(
+            opRows.length > 0 ? opRows : [{ Notice: 'No operation summary records for the selected period.' }]
+          ),
+          'Operations Summary'
+        );
+
+        // Sheet 3: Readiness & Forecast (only if authorized)
+        if (
+          hasAnyPerm(access.permissions, [
+            'dashboard.product_readiness.view',
+            'operations.readiness.view',
+            'dashboard.production_forecast.view',
+            'operations.forecasts.view',
+          ])
+        ) {
+          const { readinessOrders, forecasts } = await computeOrdersReadinessAndForecast(db, filters, calendar);
+          const rfRows = readinessOrders.map((o) => {
+            const f = forecasts.find((x) => x.production_order_id === o.production_order_id);
+            return {
+              'Work Order': o.order_number,
+              Product: o.product_name,
+              'Target Qty': o.target_qty,
+              'Assembly-Ready Sets': o.potential_assembly_ready_qty,
+              'Assembled Qty': o.assembled_qty,
+              'Finished Approved Qty': o.final_approved_finished_qty,
+              'Readiness (%)': o.finished_product_readiness_pct,
+              'Est. Daily Output': f?.forecast.expected_daily_finished_toys ?? 0,
+              'Est. Weekly Output': f?.forecast.expected_weekly_finished_toys ?? 0,
+              'Est. Monthly Output': f?.forecast.expected_monthly_finished_toys ?? 0,
+              'Bottleneck Stage': f?.forecast.bottleneck_operation || 'None',
+              'Additional Staff Rec.': f?.forecast.additional_employee_capacity_required ?? 0,
+            };
+          });
+          XLSX.utils.book_append_sheet(
+            wb,
+            XLSX.utils.json_to_sheet(
+              rfRows.length > 0 ? rfRows : [{ Notice: 'No active work orders found for readiness/forecasting.' }]
+            ),
+            'Readiness & Forecast'
+          );
+        }
+
         const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.setHeader('Content-Disposition', `attachment; filename="Nexora_Dashboard_${dateTag}.xlsx"`);
         return res.send(buf);
       }
 
-      // PDF Export
       const headers = ['Rank', 'Emp ID', 'Employee', 'Dept', 'Prod%', 'Qual%', 'Score', 'Band'];
       const pdfRows =
         analytics.employees.length > 0
@@ -2590,7 +3222,7 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
 
       const pdfBuf = buildSimplePdfBuffer(
         'NEXORA ERP - Role-Based Manufacturing Dashboard Report',
-        `Period: ${filters.dateRange.startDate} to ${filters.dateRange.endDate} | Scope: ${access.scope.toUpperCase()} | Generated: ${dateTag}`,
+        `Period: ${filters.dateRange.startDate} to ${filters.dateRange.endDate} | Policy: ${policy.productivity_metric_mode} | Scope: ${access.scope.toUpperCase()}`,
         headers,
         pdfRows
       );
@@ -2603,8 +3235,4 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   });
 
   return router;
-}
-
-function scopedDepartmentIdOrNull(scopedDepartmentId: number | null, accessDepartment: string | null): string | null {
-  return scopedDepartmentId ? null : accessDepartment;
 }

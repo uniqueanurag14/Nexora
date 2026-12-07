@@ -464,7 +464,9 @@ export const api = {
   // Role-Specific Dashboard (Section 2)
   getDashboardWidgets: () =>
     request<{
-      summaryCards: SummaryCardData[];
+      persona?: { persona: string; title: string; subtitle: string; focusLabel: string };
+      summaryCards: (SummaryCardData & { route?: string })[];
+      governanceOverview?: Record<string, number> | null;
       recentActivity: AuditLogItem[];
       systemReadiness: Record<string, string>;
     }>('/dashboard/widgets', {
@@ -1228,6 +1230,11 @@ export const api = {
       departments: Array<{ id: number; code: string; name: string }>;
       roles: Array<{ id: number; code: string; name: string }>;
       employee_types: Array<{ value: 'full_time' | 'training' | 'third_party'; label: string }>;
+      latest_defaults?: {
+        employee_type: 'full_time' | 'training' | 'third_party' | null;
+        department_id: number | null;
+        role_id: number | null;
+      };
     }>('/performance/options', { method: 'GET' }),
 
   getNextPerformanceEmployeeId: () =>
@@ -1285,6 +1292,22 @@ export const api = {
     request<any>(`/performance/roster/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  getPerformanceEmployeeHistory: (id: number | string) =>
+    request<{ employee: any; edit_history: any[]; assignment_history: any[] }>(
+      `/performance/roster/${encodeURIComponent(String(id))}/history`,
+      { method: 'GET' }
+    ),
+
+  bulkImportPerformanceEmployees: (payload: {
+    mode?: 'create_only' | 'upsert';
+    rows?: any[];
+    csv_text?: string;
+  }) =>
+    request<any>('/performance/roster/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   getPerformanceEmployees: (period: string = 'today') =>
@@ -1720,11 +1743,14 @@ export const api = {
     createOperation: (payload: {
       name: string;
       department_id?: number | null;
-      standard_time_minutes: number;
+      standard_time_minutes?: number;
+      standard_time_value?: number;
+      time_unit?: 'Minutes' | 'Seconds';
       uom?: string;
       quality_requirements?: string;
       is_assembly_operation?: boolean;
       description?: string;
+      approved_by?: string;
     }) =>
       request<any>('/operations-engine/operations', {
         method: 'POST',
@@ -1740,9 +1766,13 @@ export const api = {
     updateOperationStandardTime: (
       id: number,
       payload: {
-        standard_time_minutes: number;
+        standard_time_minutes?: number;
+        standard_time_value?: number;
+        time_unit?: 'Minutes' | 'Seconds';
+        product_id?: number | null;
         uom?: string;
         effective_from?: string;
+        approved_by?: string;
         change_reason: string;
       }
     ) =>
@@ -1784,11 +1814,17 @@ export const api = {
 
     createShift: (payload: {
       name: string;
+      description?: string;
       start_time: string;
       end_time: string;
-      gross_minutes: number;
+      gross_minutes?: number;
       break_minutes?: number;
+      is_overnight?: boolean;
+      breaks?: Array<{ name: string; start_time?: string; end_time?: string; duration_minutes: number; is_paid: boolean }>;
       working_days?: number[];
+      effective_from?: string | null;
+      effective_to?: string | null;
+      is_active?: boolean;
     }) =>
       request<any>('/operations-engine/shifts', {
         method: 'POST',
@@ -1799,27 +1835,38 @@ export const api = {
     listAssignments: (params?: {
       status?: string;
       employee_id?: number;
+      department_id?: number;
       operation_id?: number;
       product_id?: number;
+      shift_id?: number;
+      production_order_id?: number;
+      search?: string;
     }) => {
       const q = new URLSearchParams();
       if (params?.status && params.status !== 'all') q.set('status', params.status);
       if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.department_id) q.set('department_id', String(params.department_id));
       if (params?.operation_id) q.set('operation_id', String(params.operation_id));
       if (params?.product_id) q.set('product_id', String(params.product_id));
+      if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+      if (params?.production_order_id) q.set('production_order_id', String(params.production_order_id));
+      if (params?.search) q.set('search', params.search);
       const qs = q.toString();
       return request<any[]>(`/operations-engine/assignments${qs ? `?${qs}` : ''}`, { method: 'GET' });
     },
 
     createAssignment: (payload: {
       employee_id: number;
-      product_id: number;
+      product_id?: number | null;
       operation_id: number;
       production_order_id?: number | null;
       shift_id?: number | null;
       workstation?: string;
       daily_target?: number | null;
       start_at?: string;
+      end_at?: string | null;
+      supervisor_name?: string;
+      close_previous_active?: boolean;
       notes?: string;
     }) =>
       request<any>('/operations-engine/assignments', {
@@ -1833,8 +1880,10 @@ export const api = {
         operation_id: number;
         product_id?: number | null;
         production_order_id?: number | null;
+        shift_id?: number | null;
         workstation?: string;
         transfer_at?: string;
+        transfer_reason?: string;
         notes?: string;
       }
     ) =>
@@ -1844,8 +1893,9 @@ export const api = {
       }),
 
     // Hardware Production Events & Supervisor Exception Queue
-    listHardwareEvents: (params?: { status?: string; limit?: number }) => {
+    listHardwareEvents: (params?: { status?: string; exceptions_only?: boolean; limit?: number }) => {
       const q = new URLSearchParams();
+      if (params?.exceptions_only) q.set('exceptions_only', 'true');
       if (params?.status && params.status !== 'all') q.set('status', params.status);
       if (params?.limit) q.set('limit', String(params.limit));
       const qs = q.toString();
@@ -1855,10 +1905,13 @@ export const api = {
     resolveHardwareException: (
       id: number,
       payload: {
-        action: 'resolve_accept' | 'reject';
+        action: 'resolve_accept' | 'discard';
+        employee_id?: number;
         operation_id?: number;
         product_id?: number | null;
         production_order_id?: number | null;
+        workstation?: string;
+        update_hardware_mapping?: boolean;
         resolution_notes: string;
       }
     ) =>
@@ -1893,15 +1946,19 @@ export const api = {
 
     createDowntime: (payload: {
       employee_id?: number | null;
+      department_id?: number | null;
       operation_id?: number | null;
       production_order_id?: number | null;
-      workstation?: string;
-      reason_category: string;
-      started_at?: string;
-      ended_at?: string | null;
+      workstation?: string | null;
+      affected_employee_ids?: number[];
+      scope_type?: 'employee' | 'workstation' | 'department';
+      downtime_category?: 'planned' | 'unplanned';
+      downtime_type: string;
+      start_at?: string;
+      end_at?: string | null;
       duration_minutes: number;
-      approved_exclusion?: boolean;
-      notes?: string;
+      reason?: string;
+      auto_approve?: boolean;
     }) =>
       request<any>('/operations-engine/downtime', {
         method: 'POST',
@@ -1911,23 +1968,31 @@ export const api = {
     // Quality Inspection & Rework
     listQualityInspections: (params?: {
       employee_id?: number;
+      department_id?: number;
       operation_id?: number;
       product_id?: number;
       production_order_id?: number;
+      workflow_status?: string;
+      rework_status?: string;
     }) => {
       const q = new URLSearchParams();
       if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.department_id) q.set('department_id', String(params.department_id));
       if (params?.operation_id) q.set('operation_id', String(params.operation_id));
       if (params?.product_id) q.set('product_id', String(params.product_id));
       if (params?.production_order_id) q.set('production_order_id', String(params.production_order_id));
+      if (params?.workflow_status && params.workflow_status !== 'all') q.set('workflow_status', params.workflow_status);
+      if (params?.rework_status && params.rework_status !== 'all') q.set('rework_status', params.rework_status);
       const qs = q.toString();
       return request<any[]>(`/operations-engine/quality-inspections${qs ? `?${qs}` : ''}`, { method: 'GET' });
     },
 
     createQualityInspection: (payload: {
       employee_id: number;
-      product_id: number;
+      assignment_id?: number | null;
+      product_id?: number | null;
       operation_id: number;
+      responsible_operation_id?: number | null;
       production_order_id?: number | null;
       submitted_qty: number;
       inspected_qty: number;
@@ -1935,15 +2000,22 @@ export const api = {
       rejected_qty: number;
       rework_qty: number;
       accepted_after_rework_qty?: number;
+      rework_minutes?: number;
       defect_reason?: string;
+      defect_reason_id?: number | null;
+      defect_category?: string;
       remarks?: string;
+      idempotency_key?: string;
     }) =>
       request<any>('/operations-engine/quality-inspections', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
 
-    updateInspectionRework: (id: number, payload: { accepted_after_rework_qty: number; remarks?: string }) =>
+    updateInspectionRework: (
+      id: number,
+      payload: { accepted_after_rework_qty: number; rework_minutes?: number; remarks?: string }
+    ) =>
       request<any>(`/operations-engine/quality-inspections/${id}/rework`, {
         method: 'PUT',
         body: JSON.stringify(payload),
@@ -1952,17 +2024,26 @@ export const api = {
     // Scoring Policy & Fair Performance Reports
     getScoringPolicy: () => request<any>('/operations-engine/scoring-policy', { method: 'GET' }),
 
+    getScoringPolicyHistory: () =>
+      request<any[]>('/operations-engine/scoring-policy/history', { method: 'GET' }),
+
     saveScoringPolicy: (payload: {
       policy_name?: string;
       productivity_weight: number;
       quality_weight: number;
       consistency_weight: number;
+      productivity_metric_mode?: 'gross_output' | 'accepted_output';
+      quality_metric_mode?: 'first_pass' | 'final_acceptance';
       max_productivity_score_cap: number;
+      max_final_score_scale?: number;
       consistency_min_productivity_pct?: number;
       consistency_min_quality_pct?: number;
+      min_eligible_workdays_weekly?: number;
+      min_eligible_workdays_monthly?: number;
       min_reward_productivity_pct?: number;
       min_reward_quality_pct?: number;
       hardware_debounce_seconds: number;
+      change_reason?: string;
     }) =>
       request<any>('/operations-engine/scoring-policy', {
         method: 'PUT',
@@ -1978,6 +2059,9 @@ export const api = {
       product_id?: number;
       production_order_id?: number;
       employee_id?: number;
+      shift_id?: number;
+      workstation?: string;
+      quality_status?: string;
       sort_by?: string;
       sort_dir?: 'asc' | 'desc';
       page?: number;
@@ -1992,6 +2076,9 @@ export const api = {
       if (params?.product_id) q.set('product_id', String(params.product_id));
       if (params?.production_order_id) q.set('production_order_id', String(params.production_order_id));
       if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+      if (params?.workstation) q.set('workstation', params.workstation);
+      if (params?.quality_status && params.quality_status !== 'all') q.set('quality_status', params.quality_status);
       if (params?.sort_by) q.set('sort_by', params.sort_by);
       if (params?.sort_dir) q.set('sort_dir', params.sort_dir);
       if (params?.page) q.set('page', String(params.page));
@@ -1999,6 +2086,29 @@ export const api = {
       const qs = q.toString();
       return request<any>(`/operations-engine/performance/reports${qs ? `?${qs}` : ''}`, { method: 'GET' });
     },
+
+    listPerformanceSnapshots: (params?: { period_type?: string; department_id?: number; employee_id?: number }) => {
+      const q = new URLSearchParams();
+      if (params?.period_type) q.set('period_type', params.period_type);
+      if (params?.department_id) q.set('department_id', String(params.department_id));
+      if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      const qs = q.toString();
+      return request<any[]>(`/operations-engine/performance/snapshots${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    },
+
+    createPerformanceSnapshot: (payload: {
+      period?: string;
+      start_date?: string;
+      end_date?: string;
+      department_id?: number;
+      employee_id?: number;
+      operation_id?: number;
+      product_id?: number;
+    }) =>
+      request<any>('/operations-engine/performance/snapshots', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
 
     exportPerformanceReport: async (
       format: 'xlsx' | 'pdf',
@@ -2010,6 +2120,10 @@ export const api = {
         operation_id?: number;
         product_id?: number;
         production_order_id?: number;
+        employee_id?: number;
+        shift_id?: number;
+        workstation?: string;
+        quality_status?: string;
       }
     ) => {
       const q = new URLSearchParams({ format });
@@ -2020,6 +2134,10 @@ export const api = {
       if (params?.operation_id) q.set('operation_id', String(params.operation_id));
       if (params?.product_id) q.set('product_id', String(params.product_id));
       if (params?.production_order_id) q.set('production_order_id', String(params.production_order_id));
+      if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+      if (params?.workstation) q.set('workstation', params.workstation);
+      if (params?.quality_status && params.quality_status !== 'all') q.set('quality_status', params.quality_status);
       const token = getAuthToken();
       const res = await fetch(buildApiUrl(`/operations-engine/performance/reports/export?${q.toString()}`), {
         headers: {
@@ -2046,6 +2164,15 @@ export const api = {
 
     // Group Production Readiness, WIP Transfers & Atomic Assembly
     listOrderReadiness: () => request<any[]>('/operations-engine/readiness/orders', { method: 'GET' }),
+
+    getOrderReadinessDetail: (orderId: number) =>
+      request<any>(`/operations-engine/readiness/orders/${orderId}`, { method: 'GET' }),
+
+    transferOrderWip: (orderId: number, payload: { operation_id: number; quantity: number; notes?: string }) =>
+      request<any>(`/operations-engine/readiness/orders/${orderId}/transfer-wip`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
 
     recordAssembly: (orderId: number, payload: { assembled_qty: number; notes?: string }) =>
       request<any>(`/operations-engine/readiness/orders/${orderId}/assemble`, {
@@ -2079,7 +2206,7 @@ export const api = {
     saveRewardRule: (payload: {
       rule_name: string;
       category: string;
-      frequency: 'daily' | 'weekly' | 'monthly' | 'custom';
+      frequency: 'daily' | 'weekly' | 'monthly' | 'annual' | 'custom';
       min_productivity_pct: number;
       min_quality_pct: number;
       min_working_days: number;
@@ -2127,12 +2254,452 @@ export const api = {
       }),
 
     listAuditLogs: () => request<any[]>('/operations-engine/audit-logs', { method: 'GET' }),
+
+    // Phase 1 Completion Extensions
+    updateShift: (id: number, payload: any) =>
+      request<any>(`/operations-engine/shifts/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    updateProductStructureStage: (stageId: number, payload: any) =>
+      request<any>(`/operations-engine/structure/${stageId}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    getProductBomHistory: (productId: number) =>
+      request<any[]>(`/operations-engine/products/${productId}/bom-history`, { method: 'GET' }),
+
+    updateAssignment: (id: number, payload: any) =>
+      request<any>(`/operations-engine/assignments/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    cancelAssignment: (id: number, reason: string, close_mode: 'cancelled' | 'completed' = 'cancelled') =>
+      request<any>(`/operations-engine/assignments/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason, close_mode }),
+      }),
+
+    bulkAssignShift: (payload: any) =>
+      request<any>('/operations-engine/assignments/bulk', { method: 'POST', body: JSON.stringify(payload) }),
+
+    getRosterCalendar: (date?: string) =>
+      request<any>(`/operations-engine/assignments/roster-calendar${date ? `?date=${encodeURIComponent(date)}` : ''}`, {
+        method: 'GET',
+      }),
+
+    listDefectReasons: () => request<any[]>('/operations-engine/quality/defect-reasons', { method: 'GET' }),
+
+    createDefectReason: (payload: any) =>
+      request<any>('/operations-engine/quality/defect-reasons', { method: 'POST', body: JSON.stringify(payload) }),
+
+    updateDefectReason: (id: number, payload: any) =>
+      request<any>(`/operations-engine/quality/defect-reasons/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    getDefectPareto: (days = 30) =>
+      request<any>(`/operations-engine/quality/pareto?days=${days}`, { method: 'GET' }),
+
+    holdQualityBatch: (id: number, hold_reason: string) =>
+      request<any>(`/operations-engine/quality-inspections/${id}/hold`, {
+        method: 'POST',
+        body: JSON.stringify({ hold_reason }),
+      }),
+
+    releaseQualityBatch: (id: number, release_notes: string) =>
+      request<any>(`/operations-engine/quality-inspections/${id}/release`, {
+        method: 'POST',
+        body: JSON.stringify({ release_notes }),
+      }),
+
+    listQualityAttachments: (inspectionId: number) =>
+      request<any[]>(`/operations-engine/quality-inspections/${inspectionId}/attachments`, { method: 'GET' }),
+
+    uploadQualityAttachment: (inspectionId: number, payload: { filename: string; mime_type: string; data_base64: string; caption?: string }) =>
+      request<any>(`/operations-engine/quality-inspections/${inspectionId}/attachments`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    getQualityAttachmentUrl: (fileUid: string) => buildApiUrl(`/operations-engine/quality/attachments/${encodeURIComponent(fileUid)}`),
+
+    adjustOrderWip: (orderId: number, payload: { operation_id: number; quantity_delta: number; reason: string }) =>
+      request<any>(`/operations-engine/readiness/orders/${orderId}/wip-adjust`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    getWipAging: () => request<any>('/operations-engine/readiness/wip-aging', { method: 'GET' }),
+
+    getAssemblyTraveler: (orderId: number) =>
+      request<any>(`/operations-engine/readiness/orders/${orderId}/traveler`, { method: 'GET' }),
+
+    getCalendarSettings: () => request<any>('/operations-engine/forecasting/calendar-settings', { method: 'GET' }),
+
+    saveCalendarSettings: (payload: any) =>
+      request<any>('/operations-engine/forecasting/calendar-settings', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    listHolidays: () => request<any[]>('/operations-engine/forecasting/holidays', { method: 'GET' }),
+
+    saveHoliday: (payload: { holiday_date: string; name: string; is_planned_shutdown?: boolean; notes?: string }) =>
+      request<any>('/operations-engine/forecasting/holidays', { method: 'POST', body: JSON.stringify(payload) }),
+
+    deleteHoliday: (id: number) =>
+      request<any>(`/operations-engine/forecasting/holidays/${id}`, { method: 'DELETE' }),
+
+    simulateForecast: (payload: any) =>
+      request<any>('/operations-engine/forecasting/simulate', { method: 'POST', body: JSON.stringify(payload) }),
+
+    getForecastHistory: (orderId?: number) =>
+      request<any[]>(`/operations-engine/forecasting/history${orderId ? `?production_order_id=${orderId}` : ''}`, {
+        method: 'GET',
+      }),
+
+    recordForecastSnapshot: (production_order_id: number) =>
+      request<any>('/operations-engine/forecasting/snapshot', {
+        method: 'POST',
+        body: JSON.stringify({ production_order_id }),
+      }),
+
+    exportForecast: async (format: 'xlsx' | 'pdf', orderId?: number) => {
+      const q = new URLSearchParams({ format });
+      if (orderId) q.set('order_id', String(orderId));
+      const token = getAuthToken();
+      const res = await fetch(buildApiUrl(`/operations-engine/forecasting/export?${q.toString()}`), {
+        headers: {
+          'X-Nexora-Device-Id': getClientDeviceId(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: 'Forecast export failed' }));
+        throw new Error(err.message || 'Forecast export failed');
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Nexora_Forecast_${new Date().toISOString().split('T')[0]}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    },
+
+    updateRewardRule: (id: number, payload: any) =>
+      request<any>(`/operations-engine/rewards/rules/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    disburseReward: (id: number, payload: { payout_reference: string; payout_notes?: string }) =>
+      request<any>(`/operations-engine/rewards/${id}/disburse`, { method: 'POST', body: JSON.stringify(payload) }),
+
+    getRewardPayoutSummary: () => request<any>('/operations-engine/rewards/payout-summary', { method: 'GET' }),
+
+    getRewardCertificate: (id: number) =>
+      request<any>(`/operations-engine/rewards/${id}/certificate`, { method: 'GET' }),
+
+    getSelfScorecard: () => request<any>('/operations-engine/performance/self-scorecard', { method: 'GET' }),
+
+    getProductionSummaryReport: (params?: { period?: string; start_date?: string; end_date?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.period) q.set('period', params.period);
+      if (params?.start_date) q.set('start_date', params.start_date);
+      if (params?.end_date) q.set('end_date', params.end_date);
+      const qs = q.toString();
+      return request<any>(`/operations-engine/reports/production-summary${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    },
+
+    listScheduledReports: () => request<any[]>('/operations-engine/reports/schedules', { method: 'GET' }),
+
+    createScheduledReport: (payload: any) =>
+      request<any>('/operations-engine/reports/schedules', { method: 'POST', body: JSON.stringify(payload) }),
+
+    updateScheduledReport: (id: number, payload: any) =>
+      request<any>(`/operations-engine/reports/schedules/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+    deleteScheduledReport: (id: number) =>
+      request<any>(`/operations-engine/reports/schedules/${id}`, { method: 'DELETE' }),
+
+    runScheduledReportNow: (id: number) =>
+      request<any>(`/operations-engine/reports/schedules/${id}/run`, { method: 'POST' }),
+
+    listScheduledReportRuns: (scheduleId?: number) =>
+      request<any[]>(`/operations-engine/reports/schedules/runs${scheduleId ? `?schedule_id=${scheduleId}` : ''}`, {
+        method: 'GET',
+      }),
+
+    // Shifts & Working Time Extensions
+    getWorkingTimeSummary: () =>
+      request<any>('/operations-engine/shifts/working-time-summary', { method: 'GET' }),
+
+    listShiftEmployees: (shiftId: number) =>
+      request<any[]>(`/operations-engine/shifts/${shiftId}/employees`, { method: 'GET' }),
+
+    assignShiftEmployee: (
+      shiftId: number,
+      payload: { employee_id: number; effective_from?: string; effective_to?: string | null; notes?: string }
+    ) =>
+      request<any>(`/operations-engine/shifts/${shiftId}/employees`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    removeShiftEmployee: (assignmentId: number) =>
+      request<any>(`/operations-engine/shifts/employee-assignments/${assignmentId}`, { method: 'DELETE' }),
+
+    // Assignment History
+    getAssignmentHistory: (assignmentId: number) =>
+      request<any[]>(`/operations-engine/assignments/${assignmentId}/history`, { method: 'GET' }),
+
+    // Hardware Device Mappings, Exception Retry, History & Software Simulator
+    listHardwareMappings: () =>
+      request<any[]>('/operations-engine/hardware/mappings', { method: 'GET' }),
+
+    createHardwareMapping: (payload: {
+      hardware_id: string;
+      device_label?: string;
+      employee_id?: number | null;
+      operation_id?: number | null;
+      product_id?: number | null;
+      production_order_id?: number | null;
+      workstation?: string;
+      is_active?: boolean;
+      notes?: string;
+    }) =>
+      request<any>('/operations-engine/hardware/mappings', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateHardwareMapping: (id: number, payload: any) =>
+      request<any>(`/operations-engine/hardware/mappings/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    getHardwareExceptionHistory: (eventId: number) =>
+      request<any[]>(`/operations-engine/hardware/exceptions/${eventId}/history`, { method: 'GET' }),
+
+    retryHardwareException: (eventId: number) =>
+      request<any>(`/operations-engine/hardware/exceptions/${eventId}/retry`, { method: 'POST' }),
+
+    simulateHardwareEvent: (payload: {
+      hardware_id: string;
+      quantity?: number;
+      event_timestamp?: string;
+      production_order_id?: number | null;
+      event_uid?: string;
+      notes?: string;
+    }) =>
+      request<any>('/operations-engine/hardware/simulate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    // Downtime Lifecycle (Start, End, Edit, Approve)
+    startDowntime: (payload: {
+      employee_id?: number | null;
+      department_id?: number | null;
+      operation_id?: number | null;
+      production_order_id?: number | null;
+      workstation?: string | null;
+      affected_employee_ids?: number[];
+      scope_type?: 'employee' | 'workstation' | 'department';
+      downtime_category?: 'planned' | 'unplanned';
+      downtime_type: string;
+      start_at?: string;
+      reason?: string;
+    }) =>
+      request<any>('/operations-engine/downtime/start', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    endDowntime: (id: number, payload?: { end_at?: string; reason?: string; auto_approve?: boolean }) =>
+      request<any>(`/operations-engine/downtime/${id}/end`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+
+    updateDowntime: (id: number, payload: any) =>
+      request<any>(`/operations-engine/downtime/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    approveDowntime: (id: number, payload: { decision: 'approve' | 'reject'; remarks?: string }) =>
+      request<any>(`/operations-engine/downtime/${id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    // Quality Inspection Lifecycle & Final Assembly QC Queue
+    listFinalQcQueue: () =>
+      request<any[]>('/operations-engine/quality-inspections/final-qc-queue', { method: 'GET' }),
+
+    getQualityInspectionHistory: (id: number) =>
+      request<any[]>(`/operations-engine/quality-inspections/${id}/history`, { method: 'GET' }),
+
+    updateQualityInspection: (id: number, payload: any) =>
+      request<any>(`/operations-engine/quality-inspections/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    completeQualityRework: (
+      id: number,
+      payload: {
+        rework_completed_qty?: number;
+        accepted_after_rework_qty: number;
+        rejected_after_rework_qty?: number;
+        rework_minutes?: number;
+        remarks?: string;
+      }
+    ) =>
+      request<any>(`/operations-engine/quality-inspections/${id}/rework-complete`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    approveQualityInspection: (id: number, remarks?: string) =>
+      request<any>(`/operations-engine/quality-inspections/${id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ remarks }),
+      }),
+
+    // Overtime Management (Section 13)
+    listOvertimePolicies: () =>
+      request<any[]>('/operations-engine/overtime/policies', { method: 'GET' }),
+
+    createOvertimePolicy: (payload: any) =>
+      request<any>('/operations-engine/overtime/policies', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateOvertimePolicy: (id: number, payload: any) =>
+      request<any>(`/operations-engine/overtime/policies/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    listOvertimeRecords: (params?: {
+      status?: string;
+      employee_id?: number;
+      department_id?: number;
+      overtime_type?: string;
+      start_date?: string;
+      end_date?: string;
+    }) => {
+      const q = new URLSearchParams();
+      if (params?.status && params.status !== 'all') q.set('status', params.status);
+      if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.department_id) q.set('department_id', String(params.department_id));
+      if (params?.overtime_type && params.overtime_type !== 'all') q.set('overtime_type', params.overtime_type);
+      if (params?.start_date) q.set('start_date', params.start_date);
+      if (params?.end_date) q.set('end_date', params.end_date);
+      const qs = q.toString();
+      return request<any[]>(`/operations-engine/overtime/records${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    },
+
+    createOvertimeRecord: (payload: any) =>
+      request<any>('/operations-engine/overtime/records', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateOvertimeRecord: (id: number, payload: any) =>
+      request<any>(`/operations-engine/overtime/records/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    decideOvertimeRecord: (id: number, payload: { decision: 'approve' | 'reject' | 'cancel'; decision_notes?: string }) =>
+      request<any>(`/operations-engine/overtime/records/${id}/decision`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    recordOvertimeActual: (
+      id: number,
+      payload: {
+        actual_start_at?: string;
+        actual_end_at?: string;
+        overtime_downtime_minutes?: number;
+        mark_completed?: boolean;
+        notes?: string;
+      }
+    ) =>
+      request<any>(`/operations-engine/overtime/records/${id}/actual`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    getOvertimeRecordHistory: (id: number) =>
+      request<any[]>(`/operations-engine/overtime/records/${id}/history`, { method: 'GET' }),
+
+    getOvertimeReports: (params?: {
+      start_date?: string;
+      end_date?: string;
+      department_id?: number;
+      employee_id?: number;
+      shift_id?: number;
+      operation_id?: number;
+    }) => {
+      const q = new URLSearchParams();
+      if (params?.start_date) q.set('start_date', params.start_date);
+      if (params?.end_date) q.set('end_date', params.end_date);
+      if (params?.department_id) q.set('department_id', String(params.department_id));
+      if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+      if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+      const qs = q.toString();
+      return request<any>(`/operations-engine/overtime/reports${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    },
+
+    exportOvertimeReport: async (
+      format: 'xlsx' | 'pdf',
+      params?: { start_date?: string; end_date?: string; department_id?: number; employee_id?: number }
+    ) => {
+      const q = new URLSearchParams({ format });
+      if (params?.start_date) q.set('start_date', params.start_date);
+      if (params?.end_date) q.set('end_date', params.end_date);
+      if (params?.department_id) q.set('department_id', String(params.department_id));
+      if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+      const token = getAuthToken();
+      const res = await fetch(buildApiUrl(`/operations-engine/overtime/reports/export?${q.toString()}`), {
+        headers: {
+          'X-Nexora-Device-Id': getClientDeviceId(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: 'Overtime export failed' }));
+        throw new Error(err.message || 'Overtime export failed');
+      }
+      const blob = await res.blob();
+      const dateStr = new Date().toISOString().split('T')[0];
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Nexora_Overtime_Report_${dateStr}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    },
   },
 
   // ==========================================================================
   // DYNAMIC ROLE-BASED & PERMISSION-BASED VISUAL DASHBOARD API
   // ==========================================================================
   dashboard: {
+    getWidgets: () =>
+      request<{
+        persona?: { persona: string; title: string; subtitle: string; focusLabel: string };
+        summaryCards: (SummaryCardData & { route?: string })[];
+        governanceOverview?: Record<string, number> | null;
+        recentActivity: AuditLogItem[];
+        systemReadiness: Record<string, string>;
+      }>('/dashboard/widgets', { method: 'GET' }),
+
     getConfig: () => request<any>('/dashboard/config', { method: 'GET' }),
 
     getSummary: (params?: Record<string, string | number | undefined>) => {
@@ -2227,5 +2794,28 @@ export const api = {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     },
+
+    getMultiPeriod: (params?: Record<string, string | number | undefined>) => {
+      const q = new URLSearchParams();
+      Object.entries(params || {}).forEach(([k, v]) => {
+        if (v !== undefined && v !== '' && v !== 'all') q.set(k, String(v));
+      });
+      const qs = q.toString();
+      return request<any>(`/dashboard/multi-period${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    },
+
+    listFilterPresets: () => request<any[]>('/dashboard/filter-presets', { method: 'GET' }),
+
+    saveFilterPreset: (payload: { preset_name: string; filter_json?: Record<string, any>; filters_json?: Record<string, any>; is_default?: boolean }) =>
+      request<any>('/dashboard/filter-presets', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          filter_json: payload.filter_json || payload.filters_json || {},
+        }),
+      }),
+
+    deleteFilterPreset: (id: number) =>
+      request<any>(`/dashboard/filter-presets/${id}`, { method: 'DELETE' }),
   },
 };

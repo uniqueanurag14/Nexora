@@ -27,14 +27,21 @@ import {
   ProductOperationRequirement,
   OperationWipSnapshot,
   ForecastOperationInput,
+  TimeBasisType,
+  convertStandardTimeToMinutes,
+  allocateMultiOperationShiftMinutes,
   calculateQualityMetrics,
   calculateFairEmployeeScore,
   calculateProductionOrderReadiness,
   calculateForecastAndBottlenecks,
+  calculateShiftDurationMinutes,
+  computeNonOverlappingDowntimeMinutes,
   resolveApplicableStandardTime,
   round2,
   round4,
 } from './services/manufacturingEngine';
+import { registerOperationsPhase1Extensions, loadCalendarSettings } from './operationsPhase1Extensions';
+import { registerOperationsWorkforceRoutes } from './operationsWorkforceRoutes';
 import type { AuthenticatedRequest } from '../server';
 
 interface RouterDeps {
@@ -50,7 +57,181 @@ const VALID_REWARD_CATEGORIES = [
   'best_quality_performer',
   'most_consistent_employee',
   'overall_best_employee',
+  'annual_recognition',
 ] as const;
+
+export type OperationsDataScope = 'company' | 'department' | 'self';
+
+export interface OperationsAccessContext {
+  userId: number;
+  email: string;
+  role: string;
+  roles: string[];
+  department: string | null;
+  employeeId: string | null;
+  isSuperAdmin: boolean;
+  permissions: Set<string>;
+  scope: OperationsDataScope;
+}
+
+export function resolveOperationsAccess(req: AuthenticatedRequest): OperationsAccessContext {
+  const reqUser = req.user!;
+  const storeUser = store.findUserById(reqUser.id);
+  const roles = storeUser?.roles?.length ? storeUser.roles : [reqUser.role];
+  const isSuperAdmin = reqUser.role === 'super_admin' || roles.includes('super_admin');
+  const rawPerms = isSuperAdmin
+    ? ['*']
+    : storeUser
+    ? store.getUserEffectivePermissions(storeUser)
+    : store.getRolePermissions(reqUser.role);
+  const permissions = new Set<string>(rawPerms);
+
+  const hasCompanyScope =
+    isSuperAdmin ||
+    roles.includes('admin') ||
+    roles.includes('auditor') ||
+    roles.includes('production_manager') ||
+    roles.includes('management') ||
+    permissions.has('*') ||
+    permissions.has('operations.forecasts.view') ||
+    permissions.has('operations.rewards.manage') ||
+    permissions.has('operations.rewards.approve') ||
+    permissions.has('reports.production.view');
+
+  const hasDepartmentScope =
+    !hasCompanyScope &&
+    (roles.includes('department_supervisor') ||
+      roles.includes('supervisor') ||
+      roles.includes('quality_inspector') ||
+      roles.includes('performance_user') ||
+      permissions.has('performance.view_department') ||
+      permissions.has('operations.assignments.manage') ||
+      permissions.has('operations.quality.approve') ||
+      permissions.has('performance.manage'));
+
+  const scope: OperationsDataScope = hasCompanyScope
+    ? 'company'
+    : hasDepartmentScope
+    ? 'department'
+    : 'self';
+
+  return {
+    userId: reqUser.id,
+    email: reqUser.email,
+    role: reqUser.role,
+    roles,
+    department: storeUser?.department?.trim() || null,
+    employeeId: String((storeUser as any)?.employee_id || '').trim() || null,
+    isSuperAdmin,
+    permissions,
+    scope,
+  };
+}
+
+export async function enforceOperationsScope(
+  db: { query: DbClientLike['query'] },
+  access: OperationsAccessContext,
+  requestedDepartmentId?: number,
+  requestedEmployeeId?: number
+): Promise<{
+  allowed: boolean;
+  denyMessage?: string;
+  departmentId?: number;
+  employeeId?: number;
+}> {
+  if (access.scope === 'company') {
+    return {
+      allowed: true,
+      departmentId: requestedDepartmentId,
+      employeeId: requestedEmployeeId,
+    };
+  }
+
+  if (access.scope === 'department') {
+    let userDeptId: number | undefined;
+    if (access.department) {
+      const deptRes = await db
+        .query(`SELECT id FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`, [access.department])
+        .catch(() => ({ rows: [] }));
+      if (deptRes.rows?.[0]?.id) {
+        userDeptId = Number(deptRes.rows[0].id);
+      }
+    }
+
+    if (requestedDepartmentId && userDeptId && requestedDepartmentId !== userDeptId) {
+      return {
+        allowed: false,
+        denyMessage: 'Forbidden: You are only authorized to access performance data within your assigned department.',
+      };
+    }
+
+    if (requestedEmployeeId && (userDeptId || access.department)) {
+      const empCheck = await db
+        .query(`SELECT id, department_id, department FROM performance_employees WHERE id = $1 LIMIT 1`, [requestedEmployeeId])
+        .catch(() => ({ rows: [] }));
+      const emp = empCheck.rows?.[0];
+      if (emp) {
+        const sameId = userDeptId && Number(emp.department_id || 0) === userDeptId;
+        const sameName =
+          access.department &&
+          String(emp.department || '').trim().toLowerCase() === access.department.trim().toLowerCase();
+        if (!sameId && !sameName) {
+          return {
+            allowed: false,
+            denyMessage: 'Forbidden: Requested employee belongs to another department.',
+          };
+        }
+      }
+    }
+
+    return {
+      allowed: true,
+      departmentId: userDeptId ?? requestedDepartmentId,
+      employeeId: requestedEmployeeId,
+    };
+  }
+
+  // Self scope: employee may ONLY view their own records
+  let selfEmpId: number | undefined;
+  if (access.employeeId) {
+    const empRes = await db
+      .query(`SELECT id FROM performance_employees WHERE UPPER(TRIM(emp_id)) = UPPER(TRIM($1)) LIMIT 1`, [access.employeeId])
+      .catch(() => ({ rows: [] }));
+    if (empRes.rows?.[0]?.id) selfEmpId = Number(empRes.rows[0].id);
+  }
+  if (!selfEmpId) {
+    const empRes = await db
+      .query(`SELECT id FROM performance_employees WHERE LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM($1)) LIMIT 1`, [access.email])
+      .catch(() => ({ rows: [] }));
+    if (empRes.rows?.[0]?.id) selfEmpId = Number(empRes.rows[0].id);
+  }
+  if (!selfEmpId) {
+    const empRes = await db
+      .query(`SELECT id FROM performance_employees WHERE id = $1 LIMIT 1`, [access.userId])
+      .catch(() => ({ rows: [] }));
+    if (empRes.rows?.[0]?.id) selfEmpId = Number(empRes.rows[0].id);
+  }
+
+  if (requestedDepartmentId) {
+    return {
+      allowed: false,
+      denyMessage: 'Forbidden: You are only authorized to view your own performance data.',
+    };
+  }
+  if (requestedEmployeeId && (!selfEmpId || requestedEmployeeId !== selfEmpId)) {
+    return {
+      allowed: false,
+      denyMessage: 'Forbidden: You are only authorized to view your own performance data.',
+    };
+  }
+
+  return {
+    allowed: true,
+    departmentId: undefined,
+    // If no linked performance_employees row exists for a self-scoped user, bind to -1 so zero other employees leak
+    employeeId: selfEmpId ?? -1,
+  };
+}
 
 function sendApiError(res: Response, err: any, fallbackMessage: string) {
   const isDbUnavailable = err?.code === 'DB_UNAVAILABLE' || err?.statusCode === 503;
@@ -197,12 +378,14 @@ async function loadActiveScoringPolicy(db: { query: DbClientLike['query'] }): Pr
         id: Number(r.id),
         persisted: true,
         policy_name: String(r.policy_name),
+        version_number: Number(r.version_number || 1),
         productivity_weight: Number(r.productivity_weight),
         quality_weight: Number(r.quality_weight),
         consistency_weight: Number(r.consistency_weight),
-        productivity_metric_mode: r.productivity_metric_mode === 'gross_output' ? 'gross_output' : 'accepted_output',
+        productivity_metric_mode: r.productivity_metric_mode === 'accepted_output' ? 'accepted_output' : 'gross_output',
         quality_metric_mode: r.quality_metric_mode === 'first_pass' ? 'first_pass' : 'final_acceptance',
         max_productivity_score_cap: Number(r.max_productivity_score_cap),
+        max_final_score_scale: Number(r.max_final_score_scale || 100),
         consistency_min_productivity_pct: Number(r.consistency_min_productivity_pct),
         consistency_min_quality_pct: Number(r.consistency_min_quality_pct),
         min_eligible_workdays_weekly: Number(r.min_eligible_workdays_weekly),
@@ -310,6 +493,7 @@ export async function processHardwareButtonEvent(
     workstation?: string;
     quantity?: number;
     timestamp?: string;
+    event_timestamp?: string;
     source?: string;
     notes?: string;
   },
@@ -334,18 +518,19 @@ export async function processHardwareButtonEvent(
   const qty = Math.max(1, Number(payload.quantity) || 1);
   const source = String(payload.source || 'HARDWARE').toUpperCase();
 
+  const rawTs = payload.event_timestamp || payload.timestamp;
   let eventTime = new Date();
-  if (payload.timestamp) {
-    const parsed = new Date(payload.timestamp);
+  let timestampExceptionReason: string | null = null;
+  if (rawTs) {
+    const parsed = new Date(rawTs);
     if (Number.isNaN(parsed.getTime())) {
-      client.release();
-      return { httpStatus: 400, success: false, is_duplicate: false, exception_queued: false, message: 'Invalid timestamp format.', data: null };
+      timestampExceptionReason = `Invalid event timestamp format: "${String(rawTs)}". Logged to hardware exception queue.`;
+    } else if (parsed.getTime() > Date.now() + 60_000) {
+      timestampExceptionReason = `Event timestamp "${parsed.toISOString()}" is in the future. Logged to hardware exception queue.`;
+      eventTime = parsed;
+    } else {
+      eventTime = parsed;
     }
-    if (parsed.getTime() > Date.now() + 60_000) {
-      client.release();
-      return { httpStatus: 400, success: false, is_duplicate: false, exception_queued: false, message: 'Event timestamp cannot be in the future.', data: null };
-    }
-    eventTime = parsed;
   }
 
   try {
@@ -376,15 +561,86 @@ export async function processHardwareButtonEvent(
       }
     }
 
+    // 1b. Never silently discard invalid or future timestamps -> log to exception queue
+    if (timestampExceptionReason) {
+      const tsErrRes = await client.query(
+        `INSERT INTO hardware_production_events
+         (event_uid, idempotency_key, hardware_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+         VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, NOW(), 'exception_invalid_timestamp', 'unique', $7, $8, $9::jsonb)
+         RETURNING *`,
+        [
+          eventUid,
+          idempotencyKey,
+          rawHw || 'UNKNOWN',
+          payload.workstation || null,
+          qty,
+          eventTime.toISOString(),
+          source,
+          timestampExceptionReason,
+          JSON.stringify(payload),
+        ]
+      );
+      await client.query('COMMIT');
+      return {
+        httpStatus: 400,
+        success: false,
+        is_duplicate: false,
+        exception_queued: true,
+        message: timestampExceptionReason,
+        data: tsErrRes.rows[0],
+      };
+    }
+
     const policy = await loadActiveScoringPolicy(client);
 
-    // 2. Resolve employee by hardware_id (preferred) or emp_id
+    // 2. Check hardware_device_mappings (for inactive device detection & fallback mapping) + resolve employee
+    let deviceMapping: any = null;
+    if (rawHw) {
+      const mapRes = await client
+        .query(`SELECT * FROM hardware_device_mappings WHERE UPPER(TRIM(hardware_id)) = $1 LIMIT 1`, [rawHw])
+        .catch(() => ({ rows: [] }));
+      deviceMapping = mapRes.rows?.[0] || null;
+      if (deviceMapping && deviceMapping.is_active === false) {
+        const inactHwRes = await client.query(
+          `INSERT INTO hardware_production_events
+           (event_uid, idempotency_key, hardware_id, employee_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+           VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, NOW(), 'inactive_hardware', 'unique', $8, $9, $10::jsonb)
+           RETURNING *`,
+          [
+            eventUid,
+            idempotencyKey,
+            rawHw,
+            deviceMapping.employee_id || null,
+            payload.workstation || deviceMapping.workstation || null,
+            qty,
+            eventTime.toISOString(),
+            source,
+            `Hardware device "${rawHw}" is marked inactive and cannot record production.`,
+            JSON.stringify(payload),
+          ]
+        );
+        await client.query('COMMIT');
+        return {
+          httpStatus: 400,
+          success: false,
+          is_duplicate: false,
+          exception_queued: true,
+          message: `Hardware device "${rawHw}" is inactive. Logged to hardware exception queue.`,
+          data: inactHwRes.rows[0],
+        };
+      }
+    }
+
     let empRow: any = null;
     if (rawHw) {
       const res = await client.query(
         `SELECT * FROM performance_employees WHERE UPPER(TRIM(hardware_id)) = $1 ORDER BY is_active DESC, id DESC LIMIT 1`,
         [rawHw]
       );
+      empRow = res.rows[0] || null;
+    }
+    if (!empRow && deviceMapping?.employee_id) {
+      const res = await client.query(`SELECT * FROM performance_employees WHERE id = $1 LIMIT 1`, [deviceMapping.employee_id]);
       empRow = res.rows[0] || null;
     }
     if (!empRow && rawEmp) {
@@ -502,10 +758,49 @@ export async function processHardwareButtonEvent(
       }
     }
 
+    // 3b. If payload explicitly specifies operation_id, verify it exists and is active
+    if (payload.operation_id) {
+      const explicitOpRes = await client
+        .query(`SELECT id, status FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(payload.operation_id)])
+        .catch(() => ({ rows: [] }));
+      if (!explicitOpRes.rows || explicitOpRes.rows.length === 0 || explicitOpRes.rows[0].status === 'inactive') {
+        const invOpRes = await client.query(
+          `INSERT INTO hardware_production_events
+           (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, operation_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+           VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, NOW(), 'exception_invalid_operation', 'unique', $11, $12, $13::jsonb)
+           RETURNING *`,
+          [
+            eventUid,
+            idempotencyKey,
+            resolvedHw,
+            empRow.id,
+            empRow.emp_id,
+            empRow.department_id || null,
+            explicitOpRes.rows?.[0]?.id || null,
+            payload.workstation || deviceMapping?.workstation || null,
+            qty,
+            eventTime.toISOString(),
+            source,
+            `Operation #${payload.operation_id} is invalid or inactive. Sent to supervisor exception queue.`,
+            JSON.stringify(payload),
+          ]
+        );
+        await client.query('COMMIT');
+        return {
+          httpStatus: 400,
+          success: false,
+          is_duplicate: false,
+          exception_queued: true,
+          message: `Operation #${payload.operation_id} is invalid or inactive. Logged to hardware exception queue.`,
+          data: invOpRes.rows[0],
+        };
+      }
+    }
+
     // 4. Identify employee's valid operation assignment at event_timestamp
     const assignParams: any[] = [empRow.id, eventTime.toISOString()];
     let assignSql = `
-      SELECT a.*, mo.standard_time_minutes AS op_standard_time, mo.uom AS op_uom
+      SELECT a.*, mo.standard_time_minutes AS op_standard_time, mo.uom AS op_uom, mo.status AS op_status
       FROM employee_operation_assignments a
       JOIN manufacturing_operations mo ON mo.id = a.operation_id
       WHERE a.employee_id = $1
@@ -526,13 +821,66 @@ export async function processHardwareButtonEvent(
     const assignRes = await client.query(assignSql, assignParams);
     const matchingAssignments = assignRes.rows || [];
 
-    // 4a. Unassigned OR Ambiguous -> NEVER GUESS; send directly to Supervisor Exception Queue
+    // 4a-0. Guard against assignment pointing to a retired/inactive operation
+    if (matchingAssignments.length === 1 && matchingAssignments[0].op_status === 'inactive') {
+      const invOpAssign = matchingAssignments[0];
+      const invOpRes = await client.query(
+        `INSERT INTO hardware_production_events
+         (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, product_id, operation_id, production_order_id, assignment_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+         VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), 'exception_invalid_operation', 'unique', $14, $15, $16::jsonb)
+         RETURNING *`,
+        [
+          eventUid,
+          idempotencyKey,
+          resolvedHw,
+          empRow.id,
+          empRow.emp_id,
+          invOpAssign.department_id || empRow.department_id || null,
+          invOpAssign.product_id || null,
+          invOpAssign.operation_id,
+          invOpAssign.production_order_id || null,
+          invOpAssign.id,
+          payload.workstation || invOpAssign.workstation || deviceMapping?.workstation || null,
+          qty,
+          eventTime.toISOString(),
+          source,
+          `Assigned operation #${invOpAssign.operation_id} is inactive. Sent to supervisor exception queue.`,
+          JSON.stringify(payload),
+        ]
+      );
+      await client.query('COMMIT');
+      return {
+        httpStatus: 202,
+        success: true,
+        is_duplicate: false,
+        exception_queued: true,
+        message: `Assigned operation #${invOpAssign.operation_id} is inactive. Sent to supervisor exception queue.`,
+        data: invOpRes.rows[0],
+      };
+    }
+
+    // 4a. Unassigned / Expired Assignment OR Ambiguous -> NEVER GUESS; send directly to Supervisor Exception Queue
     if (matchingAssignments.length === 0 || matchingAssignments.length > 1) {
       const isAmbiguous = matchingAssignments.length > 1;
-      const procStatus = isAmbiguous ? 'exception_ambiguous' : 'exception_unassigned';
-      const excReason = isAmbiguous
+      let procStatus = isAmbiguous ? 'exception_ambiguous' : 'exception_unassigned';
+      let excReason = isAmbiguous
         ? `Ambiguous operation: employee "${empRow.emp_id}" had ${matchingAssignments.length} overlapping active assignments at ${eventTime.toISOString()}. Sent to supervisor exception queue.`
         : `No active operation assignment found for employee "${empRow.emp_id}" (Hardware ID "${resolvedHw}") at ${eventTime.toISOString()}. Sent to supervisor exception queue.`;
+
+      if (!isAmbiguous) {
+        const expiredRes = await client
+          .query(
+            `SELECT assignment_code, end_at FROM employee_operation_assignments
+             WHERE employee_id = $1 AND end_at IS NOT NULL AND end_at <= $2::timestamptz
+             ORDER BY end_at DESC LIMIT 1`,
+            [empRow.id, eventTime.toISOString()]
+          )
+          .catch(() => ({ rows: [] }));
+        if (expiredRes.rows && expiredRes.rows.length > 0) {
+          procStatus = 'exception_expired_assignment';
+          excReason = `Expired assignment: employee "${empRow.emp_id}" last assignment (${expiredRes.rows[0].assignment_code}) ended before ${eventTime.toISOString()}. Sent to supervisor exception queue.`;
+        }
+      }
 
       const excRes = await client.query(
         `INSERT INTO hardware_production_events
@@ -577,18 +925,35 @@ export async function processHardwareButtonEvent(
     const stdSnapshot = resolveApplicableStandardTime(
       histRes.rows || [],
       Number(assignment.operation_id),
-      Number(assignment.product_id),
+      assignment.product_id ? Number(assignment.product_id) : null,
       eventTime,
       Number(assignment.op_standard_time)
     );
 
     const resolvedOrderId = payload.production_order_id ? Number(payload.production_order_id) : (assignment.production_order_id || null);
 
+    // 5b. Check if event_timestamp falls within an approved/in_progress/completed overtime window for this employee
+    let matchedOvertimeId: number | null = null;
+    const otMatchRes = await client
+      .query(
+        `SELECT id FROM employee_overtime_records
+         WHERE employee_id = $1
+           AND status IN ('approved', 'in_progress', 'completed')
+           AND COALESCE(actual_start_at, planned_start_at) <= $2::timestamptz
+           AND COALESCE(actual_end_at, planned_end_at) >= $2::timestamptz
+         ORDER BY id DESC LIMIT 1`,
+        [empRow.id, eventTime.toISOString()]
+      )
+      .catch(() => ({ rows: [] }));
+    if (otMatchRes.rows?.[0]?.id) {
+      matchedOvertimeId = Number(otMatchRes.rows[0].id);
+    }
+
     // 6. Insert verified accepted production event
     const accRes = await client.query(
       `INSERT INTO hardware_production_events
-       (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, product_id, operation_id, production_order_id, assignment_id, workstation, shift_id, quantity, standard_time_snapshot_minutes, event_timestamp, received_at, processing_status, duplicate_status, source, raw_payload)
-       VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), 'accepted', 'unique', $16, $17::jsonb)
+       (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, product_id, operation_id, production_order_id, assignment_id, workstation, shift_id, overtime_record_id, quantity, standard_time_snapshot_minutes, event_timestamp, received_at, processing_status, duplicate_status, source, raw_payload)
+       VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), 'accepted', 'unique', $17, $18::jsonb)
        RETURNING *`,
       [
         eventUid,
@@ -597,12 +962,13 @@ export async function processHardwareButtonEvent(
         empRow.id,
         empRow.emp_id,
         assignment.department_id || empRow.department_id || null,
-        assignment.product_id,
+        assignment.product_id || null,
         assignment.operation_id,
         resolvedOrderId,
         assignment.id,
         payload.workstation || assignment.workstation || '',
         assignment.shift_id || null,
+        matchedOvertimeId,
         qty,
         stdSnapshot,
         eventTime.toISOString(),
@@ -721,7 +1087,13 @@ async function evaluateEmployeePerformanceReport(
   const empRes = await db.query(empSql, empParams);
   const employees = empRes.rows || [];
   if (employees.length === 0) {
-    return { policy, records: [], operation_summary: [] };
+    return {
+      policy,
+      records: [],
+      operation_summary: [],
+      daily_trends: [],
+      best_performers_by_operation: [],
+    };
   }
 
   // 2. Fetch accepted hardware production events in date range
@@ -776,13 +1148,14 @@ async function evaluateEmployeePerformanceReport(
   const evRes = await db.query(evSql, evParams);
   const events = evRes.rows || [];
 
-  // 3. Fetch quality inspections in date range
+  // 3. Fetch quality inspections in date range (including rework_minutes)
   const qcParams: any[] = [startIso, endIso];
   let qcSql = `
     SELECT employee_id, COALESCE(responsible_operation_id, operation_id) AS operation_id,
            product_id, production_order_id,
            submitted_qty, inspected_qty, first_pass_accepted_qty,
            rejected_qty, rework_qty, accepted_after_rework_qty, pending_inspection_qty,
+           COALESCE(rework_minutes, 0) AS rework_minutes,
            rework_status, inspected_at
     FROM operation_quality_inspections
     WHERE inspection_scope = 'component'
@@ -808,31 +1181,148 @@ async function evaluateEmployeePerformanceReport(
   const qcRes = await db.query(qcSql, qcParams);
   const inspections = qcRes.rows || [];
 
-  // 4. Fetch shift definitions & employee assignments for available productive minutes
-  const shiftRes = await db.query(`SELECT id, available_productive_minutes FROM manufacturing_shifts WHERE is_active = TRUE`);
+  // 4. Fetch shift definitions, employee shift schedules, holidays, overlapping assignments, and verified task timing sessions
+  const [shiftRes, empShiftRes, holidayRes, assignOverlapRes, taskSessRes, dtRes] = await Promise.all([
+    db.query(`SELECT id, gross_minutes, break_minutes, available_productive_minutes, working_days FROM manufacturing_shifts WHERE is_active = TRUE`),
+    db
+      .query(
+        `SELECT employee_id, shift_id, effective_from, effective_to
+         FROM employee_shift_assignments
+         WHERE is_active = TRUE`
+      )
+      .catch(() => ({ rows: [] })),
+    db
+      .query(
+        `SELECT holiday_date, name, is_planned_shutdown
+         FROM manufacturing_holidays
+         WHERE holiday_date >= $1::date AND holiday_date <= $2::date`,
+        [startIso.slice(0, 10), endIso.slice(0, 10)]
+      )
+      .catch(() => ({ rows: [] })),
+    db
+      .query(
+        `SELECT employee_id, operation_id, product_id, shift_id, workstation, start_at, end_at
+         FROM employee_operation_assignments
+         WHERE start_at <= $2::timestamptz
+           AND (end_at IS NULL OR end_at >= $1::timestamptz)`,
+        [startIso, endIso]
+      )
+      .catch(() => ({ rows: [] })),
+    db
+      .query(
+        `SELECT employee_id, operation_id, product_id, DATE(started_at) AS work_date,
+                SUM(accumulated_active_seconds) AS total_active_seconds
+         FROM task_time_sessions
+         WHERE status = 'completed'
+           AND accumulated_active_seconds > 0
+           AND started_at >= $1::timestamptz
+           AND started_at <= $2::timestamptz
+         GROUP BY employee_id, operation_id, product_id, DATE(started_at)`,
+        [startIso, endIso]
+      )
+      .catch(() => ({ rows: [] })),
+    db.query(
+      `SELECT employee_id, department_id, workstation, scope_type, affected_employee_ids,
+              start_at, end_at, duration_minutes
+       FROM production_downtime_logs
+       WHERE is_approved = TRUE
+         AND start_at <= $2::timestamptz
+         AND COALESCE(end_at, start_at + (COALESCE(duration_minutes, 0) * INTERVAL '1 minute')) >= $1::timestamptz`,
+      [startIso, endIso]
+    ),
+  ]);
+
   const shiftMinMap = new Map<number, number>();
+  const shiftDetailMap = new Map<number, { gross: number; brk: number; avail: number }>();
   let fallbackShiftMinutes = 0;
+  let fallbackShiftGross = 0;
+  let fallbackShiftBreak = 0;
   for (const s of shiftRes.rows || []) {
-    const mins = Number(s.available_productive_minutes) || 0;
-    shiftMinMap.set(Number(s.id), mins);
-    if (fallbackShiftMinutes === 0 && mins > 0) fallbackShiftMinutes = mins;
+    const avail = Number(s.available_productive_minutes) || 0;
+    const gross = Number(s.gross_minutes) || avail;
+    const brk = Number(s.break_minutes) || Math.max(0, gross - avail);
+    shiftMinMap.set(Number(s.id), avail);
+    shiftDetailMap.set(Number(s.id), { gross, brk, avail });
+    if (fallbackShiftMinutes === 0 && avail > 0) {
+      fallbackShiftMinutes = avail;
+      fallbackShiftGross = gross;
+      fallbackShiftBreak = brk;
+    }
   }
 
-  // 5. Fetch approved downtime in date range
-  const dtRes = await db.query(
-    `SELECT employee_id, DATE(start_at) AS work_date, SUM(duration_minutes) AS total_downtime
-     FROM production_downtime_logs
-     WHERE is_approved = TRUE
-       AND start_at >= $1::timestamptz
-       AND start_at <= $2::timestamptz
-     GROUP BY employee_id, DATE(start_at)`,
-    [startIso, endIso]
+  const empShiftSchedules = empShiftRes.rows || [];
+  const holidayDateSet = new Set<string>(
+    (holidayRes.rows || []).map((h: any) => new Date(h.holiday_date).toISOString().slice(0, 10))
   );
-  const downtimeByEmpDay = new Map<string, number>();
-  for (const d of dtRes.rows || []) {
-    const dayStr = new Date(d.work_date).toISOString().slice(0, 10);
-    downtimeByEmpDay.set(`${d.employee_id}:${dayStr}`, Number(d.total_downtime || 0));
-  }
+  const assignmentsInRange = assignOverlapRes.rows || [];
+  const taskSessionsInRange = taskSessRes.rows || [];
+  const rawDowntimeRows = dtRes.rows || [];
+
+  const resolveEmployeeShiftForDay = (empId: number, dayKey: string, eventShiftId?: number | null) => {
+    if (eventShiftId && shiftDetailMap.has(Number(eventShiftId))) {
+      return { ...shiftDetailMap.get(Number(eventShiftId))!, configured: true };
+    }
+    const scheduled = empShiftSchedules.find((s: any) => {
+      if (Number(s.employee_id) !== empId) return false;
+      const fromStr = s.effective_from ? new Date(s.effective_from).toISOString().slice(0, 10) : '0000-01-01';
+      const toStr = s.effective_to ? new Date(s.effective_to).toISOString().slice(0, 10) : '9999-12-31';
+      return dayKey >= fromStr && dayKey <= toStr;
+    });
+    if (scheduled && shiftDetailMap.has(Number(scheduled.shift_id))) {
+      return { ...shiftDetailMap.get(Number(scheduled.shift_id))!, configured: true };
+    }
+    if (fallbackShiftMinutes > 0) {
+      return { gross: fallbackShiftGross, brk: fallbackShiftBreak, avail: fallbackShiftMinutes, configured: false };
+    }
+    return { gross: 480, brk: 0, avail: 480, configured: false };
+  };
+
+  // Helper: computes non-overlapping approved downtime for an employee on a specific day
+  // merging employee-specific, affected_employee_ids, shared workstation, and department downtime.
+  const getEmployeeDayDowntimeMinutes = (
+    empId: number,
+    deptId: number | null | undefined,
+    dayKey: string,
+    empWorkstations: Set<string>
+  ): number => {
+    const dayStartMs = new Date(`${dayKey}T00:00:00.000Z`).getTime();
+    const dayEndMs = new Date(`${dayKey}T23:59:59.999Z`).getTime();
+    let legacyTotal = 0;
+    const intervals: Array<{ start_at: string; end_at?: string | null; duration_minutes?: number | null }> = [];
+
+    for (const d of rawDowntimeRows) {
+      // Backwards compatibility for pre-aggregated mock rows ({ employee_id, work_date, total_downtime })
+      if (d.total_downtime !== undefined && !d.start_at) {
+        const dKey = d.work_date ? new Date(d.work_date).toISOString().slice(0, 10) : '';
+        if (Number(d.employee_id) === empId && dKey === dayKey) {
+          legacyTotal += Number(d.total_downtime || 0);
+        }
+        continue;
+      }
+
+      const matchesEmp = Number(d.employee_id) === empId;
+      const matchesAffected =
+        Array.isArray(d.affected_employee_ids) && d.affected_employee_ids.map(Number).includes(empId);
+      const matchesWs =
+        d.scope_type === 'workstation' &&
+        d.workstation &&
+        empWorkstations.has(String(d.workstation).trim().toUpperCase());
+      const matchesDept =
+        d.scope_type === 'department' && deptId && Number(d.department_id) === Number(deptId);
+
+      if (matchesEmp || matchesAffected || matchesWs || matchesDept) {
+        intervals.push({
+          start_at: d.start_at,
+          end_at: d.end_at,
+          duration_minutes: d.duration_minutes ? Number(d.duration_minutes) : null,
+        });
+      }
+    }
+
+    if (intervals.length === 0) return round2(legacyTotal);
+    const merged = computeNonOverlappingDowntimeMinutes(intervals, dayStartMs, dayEndMs);
+    return round2(merged.total_minutes + legacyTotal);
+  };
 
   // 6. Aggregate per employee -> per (operation, product, snapshotStd) segment + per work_date
   const operationRollup = new Map<
@@ -845,8 +1335,47 @@ async function evaluateEmployeePerformanceReport(
       accepted_qty: number;
       rejected_qty: number;
       rework_qty: number;
+      std_minutes_earned_gross: number;
       std_minutes_earned_accepted: number;
       employee_ids: Set<number>;
+    }
+  >();
+
+  // Global daily trend accumulator
+  const trendByDate = new Map<
+    string,
+    {
+      date: string;
+      prodSum: number;
+      prodCount: number;
+      qualSum: number;
+      qualCount: number;
+      consistentCount: number;
+      eligibleCount: number;
+      submitted_qty: number;
+      accepted_qty: number;
+      employeeIds: Set<number>;
+    }
+  >();
+
+  // Per-operation candidate ranking for Best Performer in Each Operation
+  const bestByOperation = new Map<
+    number,
+    {
+      operation_id: number;
+      operation_code: string;
+      operation_name: string;
+      employee_id: number;
+      emp_id: string;
+      employee_name: string;
+      department: string;
+      submitted_qty: number;
+      accepted_qty: number;
+      productivity_pct: number;
+      quality_pct: number | null;
+      final_score: number;
+      scoring_band: string;
+      is_provisional: boolean;
     }
   >();
 
@@ -855,6 +1384,8 @@ async function evaluateEmployeePerformanceReport(
   for (const emp of employees) {
     const empEvents = events.filter((e: any) => Number(e.employee_id) === Number(emp.id));
     const empQc = inspections.filter((q: any) => Number(q.employee_id) === Number(emp.id));
+    const empAssigns = assignmentsInRange.filter((a: any) => Number(a.employee_id) === Number(emp.id));
+    const empSessions = taskSessionsInRange.filter((ts: any) => Number(ts.employee_id) === Number(emp.id));
 
     if (empEvents.length === 0 && empQc.length === 0) {
       continue;
@@ -863,20 +1394,42 @@ async function evaluateEmployeePerformanceReport(
     // Group distinct eligible working days from actual recorded work
     const daySet = new Set<string>();
     const dayShiftMin = new Map<string, number>();
+    const dayHasConfiguredShift = new Set<string>();
     const dayStdMinAccepted = new Map<string, number>();
+    const dayStdMinGross = new Map<string, number>();
     const daySubmitted = new Map<string, number>();
     const dayAccepted = new Map<string, number>();
+    // Track per-day segment keys for honest duration-based shift allocation
+    const daySegKeys = new Map<string, Set<string>>();
 
     // Segment map keyed by operation_id + product_id + standard_time_snapshot
     const segMap = new Map<string, OperationWorkSegment>();
 
+    const empWorkstations = new Set<string>();
+    for (const ev of empEvents) {
+      if (ev.workstation) empWorkstations.add(String(ev.workstation).trim().toUpperCase());
+    }
+    for (const asgn of empAssigns) {
+      if (asgn.workstation) empWorkstations.add(String(asgn.workstation).trim().toUpperCase());
+    }
+
+    const dayGrossMin = new Map<string, number>();
+    const dayBreakMin = new Map<string, number>();
+    const dayDowntimeMin = new Map<string, number>();
+    let workedHolidayDays = 0;
+
     for (const ev of empEvents) {
       const dayKey = new Date(ev.event_timestamp).toISOString().slice(0, 10);
       daySet.add(dayKey);
-      const shiftMins = (ev.shift_id && shiftMinMap.get(Number(ev.shift_id))) || fallbackShiftMinutes || 480;
+      const shiftSpec = resolveEmployeeShiftForDay(Number(emp.id), dayKey, ev.shift_id);
+      if (shiftSpec.configured) dayHasConfiguredShift.add(dayKey);
       if (!dayShiftMin.has(dayKey)) {
-        const dt = downtimeByEmpDay.get(`${emp.id}:${dayKey}`) || 0;
-        dayShiftMin.set(dayKey, Math.max(1, shiftMins - dt));
+        if (holidayDateSet.has(dayKey)) workedHolidayDays++;
+        const dt = getEmployeeDayDowntimeMinutes(Number(emp.id), emp.department_id, dayKey, empWorkstations);
+        dayGrossMin.set(dayKey, shiftSpec.gross);
+        dayBreakMin.set(dayKey, shiftSpec.brk);
+        dayDowntimeMin.set(dayKey, dt);
+        dayShiftMin.set(dayKey, Math.max(1, shiftSpec.avail - dt));
       }
 
       const stdMin = Number(ev.standard_time_snapshot_minutes || ev.current_std_min || 1);
@@ -900,27 +1453,46 @@ async function evaluateEmployeePerformanceReport(
           rework_qty: 0,
           accepted_after_rework_qty: 0,
           pending_inspection_qty: 0,
+          rework_minutes: 0,
         };
         segMap.set(segKey, seg);
       }
       seg.submitted_qty += qty;
       daySubmitted.set(dayKey, (daySubmitted.get(dayKey) || 0) + qty);
+      dayStdMinGross.set(dayKey, (dayStdMinGross.get(dayKey) || 0) + qty * stdMin);
+      if (!daySegKeys.has(dayKey)) daySegKeys.set(dayKey, new Set());
+      daySegKeys.get(dayKey)!.add(segKey);
     }
 
     // Merge QC inspection records into segments without double-counting
     const qcUsedOpProd = new Set<string>();
+    const lastProductionDay =
+      daySet.size > 0 ? Array.from(daySet).sort()[daySet.size - 1] : null;
     for (const q of empQc) {
-      const dayKey = new Date(q.inspected_at).toISOString().slice(0, 10);
-      daySet.add(dayKey);
+      const inspectedDayKey = new Date(q.inspected_at).toISOString().slice(0, 10);
+      // Do not inflate an employee's productive working days when QC happens on a later day than production
+      const dayKey =
+        empEvents.length > 0 && !daySet.has(inspectedDayKey) && lastProductionDay
+          ? lastProductionDay
+          : inspectedDayKey;
+      if (!daySet.has(dayKey)) {
+        daySet.add(dayKey);
+      }
       if (!dayShiftMin.has(dayKey)) {
-        const dt = downtimeByEmpDay.get(`${emp.id}:${dayKey}`) || 0;
-        dayShiftMin.set(dayKey, Math.max(1, (fallbackShiftMinutes || 480) - dt));
+        const shiftSpec = resolveEmployeeShiftForDay(Number(emp.id), dayKey, null);
+        if (shiftSpec.configured) dayHasConfiguredShift.add(dayKey);
+        if (holidayDateSet.has(dayKey)) workedHolidayDays++;
+        const dt = getEmployeeDayDowntimeMinutes(Number(emp.id), emp.department_id, dayKey, empWorkstations);
+        dayGrossMin.set(dayKey, shiftSpec.gross);
+        dayBreakMin.set(dayKey, shiftSpec.brk);
+        dayDowntimeMin.set(dayKey, dt);
+        dayShiftMin.set(dayKey, Math.max(1, shiftSpec.avail - dt));
       }
 
       // Find matching segment by operation_id + product_id
       let targetSeg: OperationWorkSegment | undefined;
       for (const s of segMap.values()) {
-        if (s.operation_id === Number(q.operation_id) && (s.product_id === Number(q.product_id) || !q.product_id)) {
+        if (s.operation_id === Number(q.operation_id) && (!q.product_id || s.product_id === Number(q.product_id) || !s.product_id)) {
           targetSeg = s;
           break;
         }
@@ -932,6 +1504,7 @@ async function evaluateEmployeePerformanceReport(
         targetSeg.rework_qty += Number(q.rework_qty || 0);
         targetSeg.accepted_after_rework_qty += Number(q.accepted_after_rework_qty || 0);
         targetSeg.pending_inspection_qty += Number(q.pending_inspection_qty || 0);
+        targetSeg.rework_minutes = round2((targetSeg.rework_minutes || 0) + Number(q.rework_minutes || 0));
         const acceptedInQc = Number(q.first_pass_accepted_qty || 0) + Number(q.accepted_after_rework_qty || 0);
         dayAccepted.set(dayKey, (dayAccepted.get(dayKey) || 0) + acceptedInQc);
         dayStdMinAccepted.set(
@@ -941,22 +1514,92 @@ async function evaluateEmployeePerformanceReport(
       }
     }
 
-    // For segments that have button completions recorded but no formal QC rejections yet,
-    // track uninspected quantity cleanly in pending_inspection_qty; if no QC records exist at all for that segment,
-    // reflect submitted quantity in pending_inspection_qty while preserving accurate accepted vs gross visibility.
-    const totalAvailMinutes = Array.from(dayShiftMin.values()).reduce((a, b) => a + b, 0);
+    // Allocate available productive minutes across multi-operation segments HONESTLY by:
+    // 1. Verified completed task timing sessions (if recorded), OR
+    // 2. Actual overlapping operation assignment durations per day (never circularly by output!), OR
+    // 3. Equal split across segments active on that day when no duration metadata exists.
+    let usedVerifiedTaskSessions = false;
+    const segAllocatedMinutes = new Map<string, number>();
+
+    for (const dayKey of daySet) {
+      const dayStartMs = new Date(`${dayKey}T00:00:00.000Z`).getTime();
+      const dayEndMs = new Date(`${dayKey}T23:59:59.999Z`).getTime();
+      const dayAvail = dayShiftMin.get(dayKey) || fallbackShiftMinutes || 480;
+      const activeKeys = Array.from(daySegKeys.get(dayKey) || []);
+      if (activeKeys.length === 0) continue;
+
+      const daySessionRows = empSessions.filter(
+        (ts: any) => new Date(ts.work_date).toISOString().slice(0, 10) === dayKey
+      );
+
+      if (daySessionRows.length > 0) {
+        let daySessMinsTotal = 0;
+        const perKeySess = new Map<string, number>();
+        for (const k of activeKeys) {
+          const seg = segMap.get(k)!;
+          const matchingSec = daySessionRows
+            .filter(
+              (ts: any) =>
+                Number(ts.operation_id) === seg.operation_id &&
+                (!seg.product_id || !ts.product_id || Number(ts.product_id) === seg.product_id)
+            )
+            .reduce((acc: number, ts: any) => acc + Number(ts.total_active_seconds || 0), 0);
+          if (matchingSec > 0) {
+            const mins = round2(matchingSec / 60);
+            perKeySess.set(k, mins);
+            daySessMinsTotal += mins;
+          }
+        }
+        if (daySessMinsTotal > 0) {
+          usedVerifiedTaskSessions = true;
+          dayShiftMin.set(dayKey, round2(daySessMinsTotal));
+          for (const [k, mins] of perKeySess.entries()) {
+            segAllocatedMinutes.set(k, round2((segAllocatedMinutes.get(k) || 0) + mins));
+          }
+          continue;
+        }
+      }
+
+      // Compute actual assignment overlap durations for each active segment on this day
+      const segDurationInputs = activeKeys.map((k) => {
+        const seg = segMap.get(k)!;
+        let overlapMins = 0;
+        for (const a of empAssigns) {
+          if (Number(a.operation_id) !== seg.operation_id) continue;
+          if (seg.product_id && a.product_id && Number(a.product_id) !== seg.product_id) continue;
+          const aStart = Math.max(dayStartMs, new Date(a.start_at).getTime());
+          const aEnd = Math.min(dayEndMs, a.end_at ? new Date(a.end_at).getTime() : dayEndMs);
+          if (aEnd > aStart) {
+            overlapMins += (aEnd - aStart) / 60000;
+          }
+        }
+        return { key: k, duration_minutes: overlapMins };
+      });
+
+      const allocated = allocateMultiOperationShiftMinutes(dayAvail, segDurationInputs);
+      for (const [k, mins] of allocated.entries()) {
+        segAllocatedMinutes.set(k, round2((segAllocatedMinutes.get(k) || 0) + mins));
+      }
+    }
+
+    const totalAvailMinutes = round2(Array.from(dayShiftMin.values()).reduce((a, b) => a + b, 0));
     const segments = Array.from(segMap.values());
-    const totalSegStdGross = segments.reduce((a, s) => a + s.submitted_qty * s.standard_time_minutes, 0);
 
-    for (const seg of segments) {
-      const share = totalSegStdGross > 0 ? (seg.submitted_qty * seg.standard_time_minutes) / totalSegStdGross : 1 / Math.max(1, segments.length);
-      seg.available_productive_minutes = round2(totalAvailMinutes * share);
-
+    for (const [k, seg] of segMap.entries()) {
+      seg.available_productive_minutes = round2(
+        segAllocatedMinutes.get(k) || totalAvailMinutes / Math.max(1, segments.length)
+      );
       if (!qcUsedOpProd.has(`${seg.operation_id}:${seg.product_id || 0}`)) {
-        // No QC inspection submitted yet for this operation -> pending inspection
+        // No QC inspection submitted yet for this operation -> pending inspection (never auto-rejected)
         seg.pending_inspection_qty = seg.submitted_qty;
       }
     }
+
+    const timeBasis: TimeBasisType = usedVerifiedTaskSessions
+      ? 'verified_task_session'
+      : dayHasConfiguredShift.size > 0 || fallbackShiftMinutes > 0
+      ? 'scheduled_assignment_shift'
+      : 'policy_default_shift';
 
     // Build daily consistency summaries across eligible working days
     const dailySummaries: DailyDaySummary[] = Array.from(daySet)
@@ -966,18 +1609,44 @@ async function evaluateEmployeePerformanceReport(
         const sub = daySubmitted.get(dayKey) || 0;
         const acc = dayAccepted.get(dayKey) || 0;
         const stdAcc = dayStdMinAccepted.get(dayKey) || 0;
-        // If no QC recorded for that day, compute gross standard minutes for daily productivity visibility
-        let dayStdGross = 0;
-        for (const ev of empEvents) {
-          if (new Date(ev.event_timestamp).toISOString().slice(0, 10) === dayKey) {
-            dayStdGross += Number(ev.quantity || 1) * Number(ev.standard_time_snapshot_minutes || ev.current_std_min || 1);
-          }
-        }
+        const stdGross = dayStdMinGross.get(dayKey) || 0;
         const dayProd =
-          policy.productivity_metric_mode === 'gross_output'
-            ? round2((dayStdGross / avail) * 100)
-            : round2(((stdAcc > 0 ? stdAcc : 0) / avail) * 100);
+          policy.productivity_metric_mode === 'accepted_output'
+            ? round2((stdAcc / avail) * 100)
+            : round2((stdGross / avail) * 100);
         const dayQual = sub > 0 && acc > 0 ? round2((Math.min(sub, acc) / sub) * 100) : null;
+
+        // Accumulate daily trend series
+        let trend = trendByDate.get(dayKey);
+        if (!trend) {
+          trend = {
+            date: dayKey,
+            prodSum: 0,
+            prodCount: 0,
+            qualSum: 0,
+            qualCount: 0,
+            consistentCount: 0,
+            eligibleCount: 0,
+            submitted_qty: 0,
+            accepted_qty: 0,
+            employeeIds: new Set<number>(),
+          };
+          trendByDate.set(dayKey, trend);
+        }
+        trend.prodSum += dayProd;
+        trend.prodCount += 1;
+        if (dayQual !== null) {
+          trend.qualSum += dayQual;
+          trend.qualCount += 1;
+        }
+        trend.eligibleCount += 1;
+        const metP = dayProd >= policy.consistency_min_productivity_pct;
+        const metQ = dayQual === null || dayQual >= policy.consistency_min_quality_pct;
+        if (metP && metQ) trend.consistentCount += 1;
+        trend.submitted_qty += sub;
+        trend.accepted_qty += acc;
+        trend.employeeIds.add(Number(emp.id));
+
         return {
           work_date: dayKey,
           eligible_working_day: true,
@@ -996,6 +1665,7 @@ async function evaluateEmployeePerformanceReport(
       daily_summaries: dailySummaries,
       period_type: filters.period,
       policy,
+      time_basis: timeBasis,
     });
 
     // Optional quality status filter
@@ -1006,9 +1676,20 @@ async function evaluateEmployeePerformanceReport(
       if (filters.qualityStatus === 'clean_pass' && (scored.total_rejected_qty > 0 || scored.total_rework_qty > 0)) continue;
     }
 
-    evaluatedRecords.push(scored);
+    const totalScheduledGrossMinutes = round2(Array.from(dayGrossMin.values()).reduce((a, b) => a + b, 0));
+    const totalScheduledBreakMinutes = round2(Array.from(dayBreakMin.values()).reduce((a, b) => a + b, 0));
+    const totalApprovedDowntimeMinutes = round2(Array.from(dayDowntimeMin.values()).reduce((a, b) => a + b, 0));
 
-    // Update operation-wise rollup
+    evaluatedRecords.push({
+      ...scored,
+      scheduled_working_minutes: totalScheduledGrossMinutes,
+      scheduled_break_minutes: totalScheduledBreakMinutes,
+      approved_downtime_minutes: totalApprovedDowntimeMinutes,
+      eligible_available_productive_minutes: totalAvailMinutes,
+      worked_holiday_days: workedHolidayDays,
+    });
+
+    // Update operation-wise rollup & Best Performer per Operation
     for (const seg of scored.segments) {
       let op = operationRollup.get(seg.operation_id);
       if (!op) {
@@ -1020,6 +1701,7 @@ async function evaluateEmployeePerformanceReport(
           accepted_qty: 0,
           rejected_qty: 0,
           rework_qty: 0,
+          std_minutes_earned_gross: 0,
           std_minutes_earned_accepted: 0,
           employee_ids: new Set<number>(),
         };
@@ -1029,10 +1711,51 @@ async function evaluateEmployeePerformanceReport(
       op.accepted_qty += seg.final_accepted_qty;
       op.rejected_qty += seg.rejected_qty;
       op.rework_qty += seg.rework_qty;
+      op.std_minutes_earned_gross += seg.standard_minutes_earned_gross;
       op.std_minutes_earned_accepted += seg.standard_minutes_earned_accepted;
       op.employee_ids.add(scored.employee_id);
+
+      const segProdPct =
+        policy.productivity_metric_mode === 'accepted_output'
+          ? seg.accepted_productivity_pct
+          : seg.gross_productivity_pct;
+      const existingBest = bestByOperation.get(seg.operation_id);
+      const isBetter =
+        !existingBest ||
+        scored.final_score > existingBest.final_score ||
+        (scored.final_score === existingBest.final_score && segProdPct > existingBest.productivity_pct);
+      if (isBetter) {
+        bestByOperation.set(seg.operation_id, {
+          operation_id: seg.operation_id,
+          operation_code: seg.operation_code,
+          operation_name: seg.operation_name,
+          employee_id: scored.employee_id,
+          emp_id: scored.emp_id,
+          employee_name: scored.employee_name,
+          department: scored.department,
+          submitted_qty: seg.submitted_qty,
+          accepted_qty: seg.final_accepted_qty,
+          productivity_pct: segProdPct,
+          quality_pct: seg.final_acceptance_pct,
+          final_score: scored.final_score,
+          scoring_band: scored.scoring_band,
+          is_provisional: scored.is_provisional,
+        });
+      }
     }
   }
+
+  const daily_trends = Array.from(trendByDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((t) => ({
+      date: t.date,
+      avg_productivity_pct: t.prodCount > 0 ? round2(t.prodSum / t.prodCount) : 0,
+      avg_quality_pct: t.qualCount > 0 ? round2(t.qualSum / t.qualCount) : null,
+      consistency_rate_pct: t.eligibleCount > 0 ? round2((t.consistentCount / t.eligibleCount) * 100) : 0,
+      submitted_qty: round4(t.submitted_qty),
+      accepted_qty: round4(t.accepted_qty),
+      active_employees: t.employeeIds.size,
+    }));
 
   return {
     policy,
@@ -1046,8 +1769,13 @@ async function evaluateEmployeePerformanceReport(
       accepted_qty: round4(o.accepted_qty),
       rejected_qty: round4(o.rejected_qty),
       rework_qty: round4(o.rework_qty),
+      std_minutes_earned_gross: round2(o.std_minutes_earned_gross),
       std_minutes_earned_accepted: round2(o.std_minutes_earned_accepted),
     })),
+    daily_trends,
+    best_performers_by_operation: Array.from(bestByOperation.values()).sort(
+      (a, b) => b.final_score - a.final_score
+    ),
   };
 }
 
@@ -1185,6 +1913,22 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   const router = express.Router();
   const { authenticateToken, requirePermission } = deps;
 
+  const requireAnyPermission = (codes: string[]) => (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized.' });
+    }
+    const access = resolveOperationsAccess(req);
+    if (access.isSuperAdmin || access.permissions.has('*') || codes.some((c) => access.permissions.has(c))) {
+      return next();
+    }
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: You do not have permission to access this operations resource.',
+    });
+  };
+
+  const READ_SCOPED_PERMS = ['operations.view', 'performance.view', 'performance.view_department', 'performance.view_self'];
+
   // =========================================================================
   // 1. HARDWARE GATEWAY INGESTION (Device-Token Authenticated for Python Gateway)
   // =========================================================================
@@ -1227,7 +1971,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 2. REFERENCE OPTIONS (Real active departments, products, employees, orders, shifts)
   // =========================================================================
-  router.get('/options', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/options', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const [deptsRes, prodsRes, empsRes, ordersRes, opsRes, shiftsRes] = await Promise.all([
@@ -1309,22 +2053,27 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         description,
         uom,
         standard_time_minutes,
+        standard_time_value,
+        time_unit,
+        approved_by,
         quality_requirements,
         is_assembly_operation,
         status,
       } = req.body || {};
 
       const cleanName = String(name || '').trim();
-      const stdMinutes = Number(standard_time_minutes);
+      const resolvedUnit: 'Minutes' | 'Seconds' = String(time_unit || 'Minutes').trim() === 'Seconds' ? 'Seconds' : 'Minutes';
+      const rawValue = Number(standard_time_value !== undefined && standard_time_value !== '' ? standard_time_value : standard_time_minutes);
+      const stdMinutes = convertStandardTimeToMinutes(rawValue, resolvedUnit);
       const cleanUom = String(uom || 'Piece').trim();
 
       if (!cleanName || cleanName.length < 2) {
         client.release();
         return res.status(400).json({ success: false, message: 'Operation Name is required (minimum 2 characters).' });
       }
-      if (!Number.isFinite(stdMinutes) || stdMinutes <= 0) {
+      if (!Number.isFinite(rawValue) || rawValue <= 0 || !Number.isFinite(stdMinutes) || stdMinutes <= 0) {
         client.release();
-        return res.status(400).json({ success: false, message: 'Standard Completion Time must be a positive number of minutes.' });
+        return res.status(400).json({ success: false, message: `Standard Completion Time must be a positive number of ${resolvedUnit.toLowerCase()}.` });
       }
       if (!cleanUom) {
         client.release();
@@ -1358,8 +2107,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
 
       const insRes = await client.query(
         `INSERT INTO manufacturing_operations
-         (operation_code, name, department_id, department_name, description, uom, standard_time_minutes, time_unit, quality_requirements, is_assembly_operation, status, created_by, updated_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'Minutes', $8, $9, $10, $11, $11, NOW(), NOW())
+         (operation_code, name, department_id, department_name, description, uom, standard_time_minutes, standard_time_value, time_unit, quality_requirements, is_assembly_operation, status, created_by, updated_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, NOW(), NOW())
          RETURNING *`,
         [
           opCode,
@@ -1369,6 +2118,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           String(description || '').trim(),
           cleanUom,
           stdMinutes,
+          round4(rawValue),
+          resolvedUnit,
           String(quality_requirements || '').trim(),
           Boolean(is_assembly_operation),
           status === 'inactive' ? 'inactive' : 'active',
@@ -1380,9 +2131,9 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       // Create Version 1 effective-dated standard time history record
       await client.query(
         `INSERT INTO operation_standard_history
-         (operation_id, product_id, version_number, standard_time_minutes, uom, effective_from, effective_to, changed_by, change_reason, created_at)
-         VALUES ($1, NULL, 1, $2, $3, NOW(), NULL, $4, 'Initial approved operation standard', NOW())`,
-        [op.id, stdMinutes, cleanUom, req.user!.email]
+         (operation_id, product_id, version_number, standard_time_minutes, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+         VALUES ($1, NULL, 1, $2, $3, $4, $5, NOW(), NULL, $6, $7, 'Initial approved operation standard', NOW())`,
+        [op.id, stdMinutes, round4(rawValue), resolvedUnit, cleanUom, req.user!.email, String(approved_by || req.user!.email).trim()]
       );
 
       await logManufacturingAudit(client, {
@@ -1476,23 +2227,37 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  // Update Operation Standard Time (strictly authorised + effective-dated version history)
+  // Update Operation Standard Time (strictly authorised + effective-dated version history + optional product-specific override)
   router.put('/operations/:id/standard-time', requirePermission('operations.standard_time.manage'), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
       const id = Number(req.params.id);
-      const { standard_time_minutes, uom, change_reason, effective_from } = req.body || {};
-      const newStd = Number(standard_time_minutes);
-      if (!Number.isFinite(newStd) || newStd <= 0) {
+      const {
+        standard_time_minutes,
+        standard_time_value,
+        time_unit,
+        product_id,
+        uom,
+        approved_by,
+        change_reason,
+        effective_from,
+      } = req.body || {};
+
+      const resolvedUnit: 'Minutes' | 'Seconds' = String(time_unit || 'Minutes').trim() === 'Seconds' ? 'Seconds' : 'Minutes';
+      const rawVal = Number(standard_time_value !== undefined && standard_time_value !== '' ? standard_time_value : standard_time_minutes);
+      const newStd = convertStandardTimeToMinutes(rawVal, resolvedUnit);
+      if (!Number.isFinite(rawVal) || rawVal <= 0 || !Number.isFinite(newStd) || newStd <= 0) {
         client.release();
-        return res.status(400).json({ success: false, message: 'New standard time must be a positive number of minutes.' });
+        return res.status(400).json({ success: false, message: `New standard time must be a positive number of ${resolvedUnit.toLowerCase()}.` });
       }
       const effFrom = effective_from ? new Date(effective_from) : new Date();
       if (Number.isNaN(effFrom.getTime())) {
         client.release();
         return res.status(400).json({ success: false, message: 'Invalid effective_from timestamp.' });
       }
+
+      const targetProdId = product_id !== undefined && product_id !== null && product_id !== '' ? Number(product_id) : null;
 
       await client.query('BEGIN');
       const prevRes = await client.query(`SELECT * FROM manufacturing_operations WHERE id = $1 FOR UPDATE`, [id]);
@@ -1502,38 +2267,81 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       }
       const prev = prevRes.rows[0];
       const nextUom = uom ? String(uom).trim() : prev.uom;
+      const approver = String(approved_by || req.user!.email).trim();
 
-      // Close previous active standard version without touching historical records
-      await client.query(
-        `UPDATE operation_standard_history
-         SET effective_to = $1
-         WHERE operation_id = $2 AND product_id IS NULL AND effective_to IS NULL`,
-        [effFrom.toISOString(), id]
-      );
+      // Close previous active standard version for this (operation, product_id) without touching historical records
+      if (targetProdId) {
+        await client.query(
+          `UPDATE operation_standard_history
+           SET effective_to = $1
+           WHERE operation_id = $2 AND product_id = $3 AND effective_to IS NULL`,
+          [effFrom.toISOString(), id, targetProdId]
+        );
+      } else {
+        await client.query(
+          `UPDATE operation_standard_history
+           SET effective_to = $1
+           WHERE operation_id = $2 AND product_id IS NULL AND effective_to IS NULL`,
+          [effFrom.toISOString(), id]
+        );
+      }
 
-      const verRes = await client.query(
-        `SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver
-         FROM operation_standard_history
-         WHERE operation_id = $1 AND product_id IS NULL`,
-        [id]
-      );
+      const verRes = targetProdId
+        ? await client.query(
+            `SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver
+             FROM operation_standard_history
+             WHERE operation_id = $1 AND product_id = $2`,
+            [id, targetProdId]
+          )
+        : await client.query(
+            `SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver
+             FROM operation_standard_history
+             WHERE operation_id = $1 AND product_id IS NULL`,
+            [id]
+          );
       const nextVer = Number(verRes.rows[0]?.next_ver || 1);
 
       const histRes = await client.query(
         `INSERT INTO operation_standard_history
-         (operation_id, product_id, version_number, standard_time_minutes, uom, effective_from, effective_to, changed_by, change_reason, created_at)
-         VALUES ($1, NULL, $2, $3, $4, $5, NULL, $6, $7, NOW())
+         (operation_id, product_id, version_number, standard_time_minutes, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $10, $11, NOW())
          RETURNING *`,
-        [id, nextVer, newStd, nextUom, effFrom.toISOString(), req.user!.email, String(change_reason || 'Standard time revision').trim()]
+        [
+          id,
+          targetProdId,
+          nextVer,
+          newStd,
+          round4(rawVal),
+          resolvedUnit,
+          nextUom,
+          effFrom.toISOString(),
+          req.user!.email,
+          approver,
+          String(change_reason || (targetProdId ? 'Product-specific standard time revision' : 'Standard time revision')).trim(),
+        ]
       );
 
-      const updRes = await client.query(
-        `UPDATE manufacturing_operations
-         SET standard_time_minutes = $1, uom = $2, updated_by = $3, updated_at = NOW()
-         WHERE id = $4
-         RETURNING *`,
-        [newStd, nextUom, req.user!.email, id]
-      );
+      let updatedOp = prev;
+      if (targetProdId) {
+        // Sync product_operation_structures override if row exists and revision is effective now
+        if (effFrom.getTime() <= Date.now() + 60_000) {
+          await client.query(
+            `UPDATE product_operation_structures
+             SET standard_time_override_minutes = $1, updated_at = NOW()
+             WHERE product_id = $2 AND operation_id = $3`,
+            [newStd, targetProdId, id]
+          );
+        }
+      } else if (effFrom.getTime() <= Date.now() + 60_000) {
+        const updRes = await client.query(
+          `UPDATE manufacturing_operations
+           SET standard_time_minutes = $1, standard_time_value = $2, time_unit = $3, uom = $4, updated_by = $5, updated_at = NOW()
+           WHERE id = $6
+           RETURNING *`,
+          [newStd, round4(rawVal), resolvedUnit, nextUom, req.user!.email, id]
+        );
+        updatedOp = updRes.rows[0];
+      }
 
       await logManufacturingAudit(client, {
         req,
@@ -1541,16 +2349,30 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         entityType: 'OperationStandardTime',
         entityId: prev.operation_code,
         action: 'STANDARD_TIME_REVISED',
-        beforeValues: { standard_time_minutes: Number(prev.standard_time_minutes), uom: prev.uom },
-        afterValues: { standard_time_minutes: newStd, uom: nextUom, version: nextVer, effective_from: effFrom.toISOString() },
+        beforeValues: {
+          standard_time_minutes: Number(prev.standard_time_minutes),
+          time_unit: prev.time_unit || 'Minutes',
+          uom: prev.uom,
+          product_id: targetProdId,
+        },
+        afterValues: {
+          standard_time_minutes: newStd,
+          standard_time_value: round4(rawVal),
+          time_unit: resolvedUnit,
+          uom: nextUom,
+          product_id: targetProdId,
+          version: nextVer,
+          approved_by: approver,
+          effective_from: effFrom.toISOString(),
+        },
         reason: String(change_reason || 'Standard time revision').trim(),
       });
 
       await client.query('COMMIT');
       return res.json({
         success: true,
-        message: `Standard time updated to ${newStd} min/${nextUom} (Version ${nextVer}). Historical performance records retain their prior standard.`,
-        data: { operation: updRes.rows[0], history_entry: histRes.rows[0] },
+        message: `Standard time updated to ${rawVal} ${resolvedUnit.toLowerCase()} (${newStd} min/${nextUom}, Version ${nextVer}). Historical performance records retain their prior standard.`,
+        data: { operation: updatedOp, history_entry: histRes.rows[0] },
       });
     } catch (err: any) {
       await client.query('ROLLBACK').catch(() => {});
@@ -1610,6 +2432,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         required_qty_per_unit,
         standard_time_override_minutes,
         sequence_order,
+        predecessor_operation_id,
+        parallel_group,
         is_mandatory,
         is_assembly_stage,
         is_active,
@@ -1634,11 +2458,21 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(400).json({ success: false, message: 'Standard time override must be a positive number.' });
       }
 
+      const predOpId =
+        predecessor_operation_id !== undefined && predecessor_operation_id !== null && predecessor_operation_id !== ''
+          ? Number(predecessor_operation_id)
+          : null;
+      if (predOpId !== null && predOpId === Number(operation_id)) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'An operation cannot be its own predecessor.' });
+      }
+      const cleanParallel = parallel_group ? String(parallel_group).trim() : null;
+
       await client.query('BEGIN');
       const ins = await client.query(
         `INSERT INTO product_operation_structures
-         (product_id, operation_id, component_name, required_qty_per_unit, standard_time_override_minutes, sequence_order, is_mandatory, is_assembly_stage, is_active, notes, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+         (product_id, operation_id, component_name, required_qty_per_unit, standard_time_override_minutes, sequence_order, predecessor_operation_id, parallel_group, bom_version, is_mandatory, is_assembly_stage, is_active, notes, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $10, $11, $12, $13, NOW(), NOW())
          RETURNING *`,
         [
           productId,
@@ -1647,6 +2481,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           reqQty,
           overrideMin,
           Math.max(1, Number(sequence_order) || 1),
+          predOpId,
+          cleanParallel,
           is_mandatory !== false,
           Boolean(is_assembly_stage),
           is_active !== false,
@@ -1655,6 +2491,21 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         ]
       );
       const created = ins.rows[0];
+
+      // Record BOM revision history (best-effort with SAVEPOINT)
+      try {
+        await client.query(`SAVEPOINT sp_bom_rev_create`);
+        await client.query(
+          `INSERT INTO product_bom_revision_history
+           (product_id, structure_id, revision_number, action, change_reason, before_snapshot, after_snapshot, changed_by, created_at)
+           VALUES ($1, $2, 1, 'created', 'Initial BOM operation mapping', NULL, $3::jsonb, $4, NOW())`,
+          [productId, created.id, JSON.stringify(created), req.user!.email]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_bom_rev_create`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_bom_rev_create`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_bom_rev_create`).catch(() => {});
+      }
 
       // Record product-specific standard time version if override provided
       if (overrideMin !== null) {
@@ -1706,85 +2557,171 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 5. CONFIGURABLE SHIFTS
   // =========================================================================
-  router.get('/shifts', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = await getDb();
-      const rows = await db.query(`SELECT * FROM manufacturing_shifts ORDER BY shift_code ASC`);
-      return res.json({ success: true, data: rows.rows || [] });
-    } catch (err: any) {
-      return sendApiError(res, err, 'Failed to fetch shifts.');
-    }
-  });
-
-  router.post('/shifts', requirePermission('operations.manage'), async (req: AuthenticatedRequest, res: Response) => {
-    const db = await getDb();
-    const client = await db.connect();
-    try {
-      const { name, start_time, end_time, gross_minutes, break_minutes, working_days } = req.body || {};
-      const cleanName = String(name || '').trim();
-      const gross = Number(gross_minutes);
-      const brk = Math.max(0, Number(break_minutes) || 0);
-      const avail = gross - brk;
-      if (!cleanName || !start_time || !end_time || !Number.isInteger(gross) || gross <= 0 || avail <= 0) {
-        client.release();
-        return res.status(400).json({
-          success: false,
-          message: 'Shift name, start/end times, and valid gross/break minutes (gross > break) are required.',
-        });
+  router.get(
+    '/shifts',
+    requireAnyPermission(['operations.shifts.view', 'operations.view', ...READ_SCOPED_PERMS]),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const db = await getDb();
+        const rows = await db.query(`SELECT * FROM manufacturing_shifts ORDER BY shift_code ASC`);
+        return res.json({ success: true, data: rows.rows || [] });
+      } catch (err: any) {
+        return sendApiError(res, err, 'Failed to fetch shifts.');
       }
-      const days =
-        Array.isArray(working_days) && working_days.length > 0
-          ? working_days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
-          : [1, 2, 3, 4, 5, 6];
-
-      await client.query('BEGIN');
-      const shiftCode = await generateAutoCode(client, 78201002, 'manufacturing_shifts', 'shift_code', 'SHF', 3);
-      const ins = await client.query(
-        `INSERT INTO manufacturing_shifts
-         (shift_code, name, start_time, end_time, gross_minutes, break_minutes, available_productive_minutes, working_days, is_active, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, NOW(), NOW())
-         RETURNING *`,
-        [shiftCode, cleanName, String(start_time).trim(), String(end_time).trim(), gross, brk, avail, days, req.user!.email]
-      );
-      await client.query('COMMIT');
-      return res.status(201).json({ success: true, message: `Shift ${shiftCode} created (${avail} productive min).`, data: ins.rows[0] });
-    } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
-      return sendApiError(res, err, 'Failed to create shift.');
-    } finally {
-      client.release();
     }
-  });
+  );
+
+  router.post(
+    '/shifts',
+    requireAnyPermission(['operations.shifts.manage', 'operations.manage']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const db = await getDb();
+      const client = await db.connect();
+      try {
+        const {
+          name,
+          description,
+          start_time,
+          end_time,
+          gross_minutes,
+          break_minutes,
+          breaks,
+          working_days,
+          is_overnight,
+          effective_from,
+          effective_to,
+        } = req.body || {};
+        const cleanName = String(name || '').trim();
+        const computed = calculateShiftDurationMinutes(
+          String(start_time || ''),
+          String(end_time || ''),
+          Array.isArray(breaks) && breaks.length > 0 ? breaks : null,
+          gross_minutes ? Number(gross_minutes) : undefined,
+          break_minutes !== undefined ? Number(break_minutes) : undefined
+        );
+        const gross =
+          gross_minutes !== undefined && Number.isFinite(Number(gross_minutes)) && Number(gross_minutes) > 0
+            ? Math.round(Number(gross_minutes))
+            : computed.gross_minutes;
+        const brk =
+          Array.isArray(breaks) && breaks.length > 0
+            ? computed.total_break_minutes
+            : Math.max(0, Math.round(Number(break_minutes) || 0));
+        const productiveDeducted =
+          Array.isArray(breaks) && breaks.length > 0
+            ? computed.breaks.reduce((sum, b) => sum + (b.deduct_from_productive ? b.duration_minutes : 0), 0)
+            : brk;
+        const avail = gross - productiveDeducted;
+        if (!cleanName || !start_time || !end_time || !Number.isInteger(gross) || gross <= 0 || avail <= 0) {
+          client.release();
+          return res.status(400).json({
+            success: false,
+            message: 'Shift name, start/end times, and valid gross/break minutes (gross > break) are required.',
+          });
+        }
+        if (effective_from && effective_to && new Date(effective_to).getTime() < new Date(effective_from).getTime()) {
+          client.release();
+          return res.status(400).json({
+            success: false,
+            message: 'Effective end date must be on or after effective start date.',
+          });
+        }
+        const days =
+          Array.isArray(working_days) && working_days.length > 0
+            ? working_days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            : [1, 2, 3, 4, 5, 6];
+        const overnightFlag = is_overnight !== undefined ? Boolean(is_overnight) : computed.is_overnight;
+        const storedBreaks = Array.isArray(breaks) && breaks.length > 0 ? computed.breaks : [];
+
+        await client.query('BEGIN');
+        const shiftCode = await generateAutoCode(client, 78201002, 'manufacturing_shifts', 'shift_code', 'SHF', 3);
+        const ins = await client.query(
+          `INSERT INTO manufacturing_shifts
+           (shift_code, name, description, start_time, end_time, gross_minutes, break_minutes, available_productive_minutes, working_days, is_overnight, breaks, effective_from, effective_to, is_active, created_by, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::int[], $10, $11::jsonb, $12, $13, TRUE, $14, NOW(), NOW())
+           RETURNING *`,
+          [
+            shiftCode,
+            cleanName,
+            String(description || '').trim(),
+            String(start_time).trim(),
+            String(end_time).trim(),
+            gross,
+            brk,
+            avail,
+            days,
+            overnightFlag,
+            JSON.stringify(storedBreaks),
+            effective_from || null,
+            effective_to || null,
+            req.user!.email,
+          ]
+        );
+        await logManufacturingAudit(client, {
+          req,
+          actorEmail: req.user!.email,
+          entityType: 'ManufacturingShift',
+          entityId: shiftCode,
+          action: 'SHIFT_CREATED',
+          afterValues: ins.rows[0],
+        });
+        await client.query('COMMIT');
+        return res.status(201).json({ success: true, message: `Shift ${shiftCode} created (${avail} productive min).`, data: ins.rows[0] });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendApiError(res, err, 'Failed to create shift.');
+      } finally {
+        client.release();
+      }
+    }
+  );
 
   // =========================================================================
   // 6. EMPLOYEE OPERATION ASSIGNMENTS & MID-SHIFT TRANSFERS
   // =========================================================================
-  router.get('/assignments', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  router.get('/assignments', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
-      const { status, employee_id, operation_id, product_id } = req.query;
+      const access = resolveOperationsAccess(req);
+      const { status, employee_id, department_id, operation_id, product_id, shift_id, production_order_id, search } = req.query;
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        department_id ? Number(department_id) : undefined,
+        employee_id ? Number(employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+
       const params: any[] = [];
       let sql = `
         SELECT a.*,
                pe.first_name, pe.last_name,
-               mo.operation_code, mo.name AS operation_name, mo.standard_time_minutes, mo.uom,
+               mo.operation_code, mo.name AS operation_name, mo.standard_time_minutes, mo.time_unit, mo.uom,
                COALESCE(p.name, p.product_name, '') AS product_name,
                COALESCE(d.name, pe.department, '') AS department_name,
-               COALESCE(wo.wo_number, wo.work_order_number) AS production_order_number
+               COALESCE(wo.wo_number, wo.work_order_number) AS production_order_number,
+               osh.version_number AS standard_time_version_number
         FROM employee_operation_assignments a
         JOIN performance_employees pe ON pe.id = a.employee_id
         JOIN manufacturing_operations mo ON mo.id = a.operation_id
-        JOIN products p ON p.id = a.product_id
+        LEFT JOIN products p ON p.id = a.product_id
         LEFT JOIN departments d ON d.id = a.department_id
         LEFT JOIN work_orders wo ON wo.id = a.production_order_id
+        LEFT JOIN operation_standard_history osh ON osh.id = a.standard_time_version_id
         WHERE 1=1
       `;
       if (status && status !== 'all') {
         params.push(String(status));
         sql += ` AND a.status = $${params.length}`;
       }
-      if (employee_id) {
-        params.push(Number(employee_id));
+      if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        sql += ` AND COALESCE(a.department_id, pe.department_id) = $${params.length}`;
+      }
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
         sql += ` AND a.employee_id = $${params.length}`;
       }
       if (operation_id) {
@@ -1794,6 +2731,19 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (product_id) {
         params.push(Number(product_id));
         sql += ` AND a.product_id = $${params.length}`;
+      }
+      if (shift_id) {
+        params.push(Number(shift_id));
+        sql += ` AND a.shift_id = $${params.length}`;
+      }
+      if (production_order_id) {
+        params.push(Number(production_order_id));
+        sql += ` AND a.production_order_id = $${params.length}`;
+      }
+      if (search && String(search).trim()) {
+        params.push(`%${String(search).trim()}%`);
+        const idx = params.length;
+        sql += ` AND (pe.emp_id ILIKE $${idx} OR pe.first_name ILIKE $${idx} OR pe.last_name ILIKE $${idx} OR a.assignment_code ILIKE $${idx} OR a.workstation ILIKE $${idx} OR a.hardware_id ILIKE $${idx} OR mo.name ILIKE $${idx})`;
       }
       sql += ` ORDER BY CASE WHEN a.status = 'active' THEN 0 ELSE 1 END, a.start_at DESC, a.id DESC`;
       const rows = await db.query(sql, params);
@@ -1821,13 +2771,27 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         end_at,
         daily_target,
         close_previous_active,
+        allow_concurrent,
         notes,
       } = req.body || {};
 
-      if (!employee_id || !product_id || !operation_id) {
+      if (!employee_id || !operation_id) {
         client.release();
-        return res.status(400).json({ success: false, message: 'Employee, Product, and Operation are required.' });
+        return res.status(400).json({ success: false, message: 'Employee and Operation are required.' });
       }
+
+      const startDt = start_at ? new Date(start_at) : new Date();
+      const endDt = end_at ? new Date(end_at) : null;
+      if (Number.isNaN(startDt.getTime()) || (endDt && Number.isNaN(endDt.getTime()))) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid assignment start_at or end_at date.' });
+      }
+      if (endDt && endDt.getTime() <= startDt.getTime()) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Assignment end date/time must be after start date/time.' });
+      }
+
+      const resolvedProductId = product_id !== undefined && product_id !== null && product_id !== '' ? Number(product_id) : null;
 
       await client.query('BEGIN');
       const empRes = await client.query(`SELECT * FROM performance_employees WHERE id = $1 AND is_active = TRUE LIMIT 1`, [Number(employee_id)]);
@@ -1842,10 +2806,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(400).json({ success: false, message: 'Employee has no Hardware ID registered. Assign a Hardware ID first.' });
       }
 
-      const startDt = start_at ? new Date(start_at) : new Date();
-      const endDt = end_at ? new Date(end_at) : null;
-
-      // Optionally close previous active assignment cleanly on transfer
+      // Close previous active assignment on transfer, OR guard against invalid overlapping active assignments
       if (close_previous_active !== false) {
         await client.query(
           `UPDATE employee_operation_assignments
@@ -1853,27 +2814,87 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
            WHERE employee_id = $2 AND status = 'active' AND end_at IS NULL`,
           [startDt.toISOString(), emp.id]
         );
+      } else if (!allow_concurrent) {
+        const overlapRes = await client.query(
+          `SELECT id, assignment_code, start_at, end_at
+           FROM employee_operation_assignments
+           WHERE employee_id = $1
+             AND status = 'active'
+             AND start_at < COALESCE($3::timestamptz, 'infinity'::timestamptz)
+             AND COALESCE(end_at, 'infinity'::timestamptz) > $2::timestamptz
+           LIMIT 1`,
+          [emp.id, startDt.toISOString(), endDt ? endDt.toISOString() : null]
+        );
+        if (overlapRes.rows && overlapRes.rows.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: `Invalid overlapping assignment: employee already has active assignment ${overlapRes.rows[0].assignment_code} during this period. Enable close_previous_active or specify non-overlapping dates.`,
+          });
+        }
+      }
+
+      // Resolve effective standard time version ID for audit traceability
+      const stdVerRes = await client.query(
+        `SELECT id FROM operation_standard_history
+         WHERE operation_id = $1
+           AND (product_id = $2 OR product_id IS NULL)
+           AND effective_from <= $3::timestamptz
+           AND (effective_to IS NULL OR effective_to > $3::timestamptz)
+         ORDER BY CASE WHEN product_id IS NOT NULL THEN 0 ELSE 1 END, effective_from DESC, id DESC
+         LIMIT 1`,
+        [Number(operation_id), resolvedProductId, startDt.toISOString()]
+      );
+      const stdVersionId = stdVerRes.rows?.[0]?.id ? Number(stdVerRes.rows[0].id) : null;
+
+      // Validate operation exists and is active (manufacturing_operations uses status = 'active' | 'inactive')
+      const opCheck = await client.query(`SELECT id, status FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)]);
+      if (!opCheck.rows || opCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Selected operation was not found.' });
+      }
+      if (opCheck.rows[0].status === 'inactive') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'Cannot assign employee to an inactive operation.' });
+      }
+
+      // Validate hardware device is not marked inactive in hardware_device_mappings
+      const hwCheck = await client
+        .query(`SELECT hardware_id, is_active FROM hardware_device_mappings WHERE UPPER(TRIM(hardware_id)) = $1 LIMIT 1`, [hwId])
+        .catch(() => ({ rows: [] }));
+      if (hwCheck.rows?.[0] && hwCheck.rows[0].is_active === false) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: `Hardware device "${hwId}" is inactive. Activate it or assign another device.` });
       }
 
       let shiftName = '';
       if (shift_id) {
-        const sRes = await client.query(`SELECT name FROM manufacturing_shifts WHERE id = $1 LIMIT 1`, [Number(shift_id)]);
+        const sRes = await client.query(`SELECT name, is_active FROM manufacturing_shifts WHERE id = $1 LIMIT 1`, [Number(shift_id)]);
+        if (!sRes.rows || sRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ success: false, message: 'Selected shift was not found.' });
+        }
+        if (sRes.rows[0].is_active === false) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ success: false, message: 'Cannot assign employee to an inactive shift.' });
+        }
         shiftName = sRes.rows[0]?.name || '';
       }
 
       const code = await generateAutoCode(client, 78201003, 'employee_operation_assignments', 'assignment_code', 'ASN', 5);
       const ins = await client.query(
         `INSERT INTO employee_operation_assignments
-         (assignment_code, employee_id, emp_id, department_id, product_id, operation_id, hardware_id, production_order_id, workstation, shift_id, shift_name, supervisor_name, start_at, end_at, daily_target, status, notes, assigned_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'active', $16, $17, NOW(), NOW())
+         (assignment_code, employee_id, emp_id, department_id, product_id, operation_id, standard_time_version_id, hardware_id, production_order_id, workstation, shift_id, shift_name, supervisor_name, start_at, end_at, daily_target, status, notes, assigned_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active', $17, $18, NOW(), NOW())
          RETURNING *`,
         [
           code,
           emp.id,
           emp.emp_id,
           department_id ? Number(department_id) : (emp.department_id || null),
-          Number(product_id),
+          resolvedProductId,
           Number(operation_id),
+          stdVersionId,
           hwId,
           production_order_id ? Number(production_order_id) : null,
           String(workstation || '').trim(),
@@ -1888,6 +2909,15 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         ]
       );
       const created = ins.rows[0];
+
+      await client
+        .query(
+          `INSERT INTO employee_assignment_history
+           (assignment_id, employee_id, action, reason, after_snapshot, changed_by, created_at)
+           VALUES ($1, $2, 'created', $3, $4::jsonb, $5, NOW())`,
+          [created.id, emp.id, String(notes || 'Assignment created').trim(), JSON.stringify(created), req.user!.email]
+        )
+        .catch(() => {});
 
       await logManufacturingAudit(client, {
         req,
@@ -1920,6 +2950,10 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(400).json({ success: false, message: 'Target Operation is required for transfer.' });
       }
       const transferTime = transfer_at ? new Date(transfer_at) : new Date();
+      if (Number.isNaN(transferTime.getTime())) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid transfer_at timestamp.' });
+      }
 
       await client.query('BEGIN');
       const prevRes = await client.query(`SELECT * FROM employee_operation_assignments WHERE id = $1 FOR UPDATE`, [id]);
@@ -1928,37 +2962,125 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(404).json({ success: false, message: 'Assignment not found.' });
       }
       const prev = prevRes.rows[0];
+      if (prev.status !== 'active') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Cannot transfer assignment ${prev.assignment_code} because its status is "${prev.status}". Only active assignments can be transferred.`,
+        });
+      }
+      if (prev.start_at && transferTime.getTime() < new Date(prev.start_at).getTime()) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Transfer time cannot be earlier than the previous assignment start time.',
+        });
+      }
+      const targetOpCheck = await client.query(`SELECT id, status FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)]);
+      if (!targetOpCheck.rows || targetOpCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Target operation was not found.' });
+      }
+      if (targetOpCheck.rows[0].status === 'inactive') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'Cannot transfer employee to an inactive operation.' });
+      }
+
+      // Check for any other conflicting active assignment on the same employee at transferTime
+      const otherConflict = await client.query(
+        `SELECT assignment_code FROM employee_operation_assignments
+         WHERE employee_id = $1 AND id <> $2 AND status = 'active'
+           AND COALESCE(end_at, 'infinity'::timestamptz) > $3::timestamptz
+         LIMIT 1`,
+        [prev.employee_id, id, transferTime.toISOString()]
+      );
+      if (otherConflict.rows && otherConflict.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Employee already has another active assignment (${otherConflict.rows[0].assignment_code}) overlapping the transfer window.`,
+        });
+      }
+
+      let nextShiftId = shift_id !== undefined ? (shift_id ? Number(shift_id) : null) : prev.shift_id;
+      let nextShiftName = prev.shift_name || '';
+      if (shift_id !== undefined) {
+        if (nextShiftId) {
+          const sRes = await client.query(`SELECT name, is_active FROM manufacturing_shifts WHERE id = $1 LIMIT 1`, [nextShiftId]);
+          if (!sRes.rows || sRes.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ success: false, message: 'Target shift was not found.' });
+          }
+          if (sRes.rows[0].is_active === false) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ success: false, message: 'Cannot transfer employee to an inactive shift.' });
+          }
+          nextShiftName = sRes.rows[0].name || '';
+        } else {
+          nextShiftName = '';
+        }
+      }
+
+      const nextProdId =
+        product_id !== undefined
+          ? product_id !== null && product_id !== ''
+            ? Number(product_id)
+            : null
+          : prev.product_id;
 
       await client.query(
         `UPDATE employee_operation_assignments SET status = 'transferred', end_at = $1, updated_at = NOW() WHERE id = $2`,
         [transferTime.toISOString(), id]
       );
 
+      const stdVerRes = await client.query(
+        `SELECT id FROM operation_standard_history
+         WHERE operation_id = $1
+           AND (product_id = $2 OR product_id IS NULL)
+           AND effective_from <= $3::timestamptz
+           AND (effective_to IS NULL OR effective_to > $3::timestamptz)
+         ORDER BY CASE WHEN product_id IS NOT NULL THEN 0 ELSE 1 END, effective_from DESC, id DESC
+         LIMIT 1`,
+        [Number(operation_id), nextProdId, transferTime.toISOString()]
+      );
+      const stdVersionId = stdVerRes.rows?.[0]?.id ? Number(stdVerRes.rows[0].id) : null;
+
+      const transferReason = String(req.body?.transfer_reason || notes || `Transferred from ${prev.assignment_code}`).trim();
       const newCode = await generateAutoCode(client, 78201003, 'employee_operation_assignments', 'assignment_code', 'ASN', 5);
       const ins = await client.query(
         `INSERT INTO employee_operation_assignments
-         (assignment_code, employee_id, emp_id, department_id, product_id, operation_id, hardware_id, production_order_id, workstation, shift_id, shift_name, supervisor_name, start_at, end_at, daily_target, status, notes, assigned_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, 'active', $15, $16, NOW(), NOW())
+         (assignment_code, employee_id, emp_id, department_id, product_id, operation_id, standard_time_version_id, hardware_id, production_order_id, workstation, shift_id, shift_name, supervisor_name, start_at, end_at, daily_target, status, notes, assigned_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULL, $15, 'active', $16, $17, NOW(), NOW())
          RETURNING *`,
         [
           newCode,
           prev.employee_id,
           prev.emp_id,
           prev.department_id,
-          product_id ? Number(product_id) : prev.product_id,
+          nextProdId,
           Number(operation_id),
+          stdVersionId,
           prev.hardware_id,
           production_order_id !== undefined ? (production_order_id ? Number(production_order_id) : null) : prev.production_order_id,
           workstation !== undefined ? String(workstation).trim() : prev.workstation,
-          shift_id !== undefined ? (shift_id ? Number(shift_id) : null) : prev.shift_id,
-          prev.shift_name,
+          nextShiftId,
+          nextShiftName,
           prev.supervisor_name,
           transferTime.toISOString(),
           prev.daily_target,
-          String(notes || `Transferred from ${prev.assignment_code}`).trim(),
+          transferReason,
           req.user!.email,
         ]
       );
+
+      await client
+        .query(
+          `INSERT INTO employee_assignment_history
+           (assignment_id, previous_assignment_id, employee_id, action, reason, before_snapshot, after_snapshot, changed_by, created_at)
+           VALUES ($1, $2, $3, 'transferred', $4, $5::jsonb, $6::jsonb, $7, NOW())`,
+          [ins.rows[0].id, prev.id, prev.employee_id, transferReason, JSON.stringify(prev), JSON.stringify(ins.rows[0]), req.user!.email]
+        )
+        .catch(() => {});
 
       await logManufacturingAudit(client, {
         req,
@@ -1968,7 +3090,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         action: 'EMPLOYEE_OPERATION_TRANSFERRED',
         beforeValues: prev,
         afterValues: ins.rows[0],
-        reason: String(notes || 'Mid-shift operation transfer'),
+        reason: transferReason,
       });
 
       await client.query('COMMIT');
@@ -1984,10 +3106,21 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 7. HARDWARE EVENTS LOG & SUPERVISOR EXCEPTION QUEUE
   // =========================================================================
-  router.get('/hardware/events', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  router.get('/hardware/events', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
-      const { status, exceptions_only, limit = '100' } = req.query;
+      const access = resolveOperationsAccess(req);
+      const { status, exceptions_only, department_id, employee_id, limit = '100' } = req.query;
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        department_id ? Number(department_id) : undefined,
+        employee_id ? Number(employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+
       const params: any[] = [];
       let sql = `
         SELECT e.*,
@@ -2002,8 +3135,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         LEFT JOIN work_orders wo ON wo.id = e.production_order_id
         WHERE 1=1
       `;
+      if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        sql += ` AND COALESCE(e.department_id, pe.department_id) = $${params.length}`;
+      }
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
+        sql += ` AND e.employee_id = $${params.length}`;
+      }
       if (exceptions_only === 'true') {
-        sql += ` AND e.processing_status IN ('exception_unassigned', 'exception_ambiguous', 'invalid_hardware', 'rejected_inactive')`;
+        sql += ` AND e.processing_status IN ('exception_unassigned', 'exception_ambiguous', 'exception_expired_assignment', 'invalid_hardware', 'inactive_hardware', 'rejected_inactive', 'exception_invalid_operation', 'exception_invalid_timestamp', 'exception_missing_reference', 'exception_validation_error')`;
       } else if (status && status !== 'all') {
         params.push(String(status));
         sql += ` AND e.processing_status = $${params.length}`;
@@ -2023,7 +3164,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     const client = await db.connect();
     try {
       const id = Number(req.params.id);
-      const { action, employee_id, product_id, operation_id, production_order_id, resolution_notes } = req.body || {};
+      const { action, employee_id, product_id, operation_id, production_order_id, workstation, update_hardware_mapping, resolution_notes } = req.body || {};
 
       await client.query('BEGIN');
       const evRes = await client.query(`SELECT * FROM hardware_production_events WHERE id = $1 FOR UPDATE`, [id]);
@@ -2032,14 +3173,30 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(404).json({ success: false, message: 'Hardware exception event not found.' });
       }
       const ev = evRes.rows[0];
+      if (['accepted', 'resolved_accepted', 'resolved_discarded'].includes(ev.processing_status)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Event ${ev.event_uid} is already finalized (${ev.processing_status}) and cannot be resolved again.`,
+        });
+      }
 
       if (action === 'discard') {
+        const cleanNotes = String(resolution_notes || 'Discarded by supervisor').trim();
         const upd = await client.query(
           `UPDATE hardware_production_events
            SET processing_status = 'resolved_discarded', resolved_by = $1, resolved_at = NOW(), resolution_notes = $2
            WHERE id = $3 RETURNING *`,
-          [req.user!.email, String(resolution_notes || 'Discarded by supervisor').trim(), id]
+          [req.user!.email, cleanNotes, id]
         );
+        await client
+          .query(
+            `INSERT INTO hardware_exception_resolution_history
+             (event_id, event_uid, action, previous_status, new_status, resolution_notes, before_snapshot, after_snapshot, resolved_by, created_at)
+             VALUES ($1, $2, 'discarded', $3, 'resolved_discarded', $4, $5::jsonb, $6::jsonb, $7, NOW())`,
+            [ev.id, ev.event_uid, ev.processing_status, cleanNotes, JSON.stringify(ev), JSON.stringify(upd.rows[0]), req.user!.email]
+          )
+          .catch(() => {});
         await logManufacturingAudit(client, {
           req,
           actorEmail: req.user!.email,
@@ -2048,21 +3205,42 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           action: 'EXCEPTION_DISCARDED',
           beforeValues: ev,
           afterValues: upd.rows[0],
-          reason: String(resolution_notes || 'Discarded by supervisor'),
+          reason: cleanNotes,
         });
         await client.query('COMMIT');
         return res.json({ success: true, message: 'Exception event discarded.', data: upd.rows[0] });
       }
 
       const finalEmpId = Number(employee_id || ev.employee_id);
-      const finalProdId = Number(product_id || ev.product_id);
+      const finalProdId = product_id !== undefined ? (product_id ? Number(product_id) : null) : ev.product_id ? Number(ev.product_id) : null;
       const finalOpId = Number(operation_id || ev.operation_id);
-      if (!finalEmpId || !finalProdId || !finalOpId) {
+      if (!finalEmpId || !finalOpId) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ success: false, message: 'Employee, Product, and Operation are required to resolve and credit this event.' });
+        return res.status(400).json({ success: false, message: 'Employee and Operation are required to resolve and credit this event.' });
       }
 
-      const opRes = await client.query(`SELECT standard_time_minutes FROM manufacturing_operations WHERE id = $1`, [finalOpId]);
+      // Validate target employee & operation exist and are active
+      const empRes = await client.query(`SELECT id, emp_id, department_id, is_active FROM performance_employees WHERE id = $1 LIMIT 1`, [finalEmpId]);
+      if (!empRes.rows || empRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Target employee was not found.' });
+      }
+      if (empRes.rows[0].is_active === false) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'Cannot credit a hardware exception to an inactive employee.' });
+      }
+      const targetEmp = empRes.rows[0];
+
+      const opRes = await client.query(`SELECT id, status, standard_time_minutes FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [finalOpId]);
+      if (!opRes.rows || opRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Target operation was not found.' });
+      }
+      if (opRes.rows[0].status === 'inactive') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'Cannot credit a hardware exception to an inactive operation.' });
+      }
+
       const histRes = await client.query(
         `SELECT operation_id, product_id, standard_time_minutes, uom, effective_from, effective_to
          FROM operation_standard_history WHERE operation_id = $1`,
@@ -2076,25 +3254,47 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         Number(opRes.rows[0]?.standard_time_minutes || 1)
       );
 
+      const finalOrderId = production_order_id !== undefined ? (production_order_id ? Number(production_order_id) : null) : ev.production_order_id || null;
+      const finalWs = workstation !== undefined ? String(workstation || '').trim() || null : ev.workstation || null;
+      const cleanNotes = String(resolution_notes || 'Resolved by supervisor').trim();
+
       const upd = await client.query(
         `UPDATE hardware_production_events
-         SET employee_id = $1, product_id = $2, operation_id = $3, production_order_id = $4,
-             standard_time_snapshot_minutes = $5, processing_status = 'resolved_accepted',
-             resolved_by = $6, resolved_at = NOW(), resolution_notes = $7
-         WHERE id = $8 RETURNING *`,
+         SET employee_id = $1, emp_id = $2, department_id = $3, product_id = $4, operation_id = $5,
+             production_order_id = $6, workstation = $7, standard_time_snapshot_minutes = $8,
+             processing_status = 'resolved_accepted', resolved_by = $9, resolved_at = NOW(), resolution_notes = $10
+         WHERE id = $11 RETURNING *`,
         [
           finalEmpId,
+          targetEmp.emp_id || ev.emp_id || null,
+          targetEmp.department_id || ev.department_id || null,
           finalProdId,
           finalOpId,
-          production_order_id ? Number(production_order_id) : null,
+          finalOrderId,
+          finalWs,
           stdSnap,
           req.user!.email,
-          String(resolution_notes || 'Resolved by supervisor').trim(),
+          cleanNotes,
           id,
         ]
       );
 
-      if (production_order_id) {
+      // Optional: also update/create hardware_device_mappings for this hardware_id so future events match cleanly
+      if (update_hardware_mapping && ev.hardware_id && ev.hardware_id !== 'UNMAPPED' && ev.hardware_id !== 'UNKNOWN') {
+        const hwUpper = String(ev.hardware_id).trim().toUpperCase();
+        await client
+          .query(
+            `INSERT INTO hardware_device_mappings (hardware_id, employee_id, operation_id, workstation, product_id, production_order_id, is_active, notes, updated_by, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, NOW(), NOW())
+             ON CONFLICT (hardware_id) DO UPDATE
+             SET employee_id = EXCLUDED.employee_id, operation_id = EXCLUDED.operation_id, workstation = COALESCE(NULLIF(EXCLUDED.workstation, ''), hardware_device_mappings.workstation),
+                 product_id = EXCLUDED.product_id, production_order_id = EXCLUDED.production_order_id, is_active = TRUE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [hwUpper, finalEmpId, finalOpId, finalWs || '', finalProdId, finalOrderId, `Updated via exception ${ev.event_uid}`, req.user!.email]
+          )
+          .catch(() => {});
+      }
+
+      if (finalOrderId) {
         const txCode = await generateAutoCode(client, 78201009, 'wip_quantity_transactions', 'tx_code', 'WIP', 5);
         await client.query(
           `INSERT INTO wip_quantity_transactions
@@ -2102,7 +3302,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
            VALUES ($1, $2, $3, $4, $5, 'component_completed', $6, $7, $8, $9, $10, NOW())`,
           [
             txCode,
-            Number(production_order_id),
+            finalOrderId,
             finalProdId,
             finalOpId,
             finalEmpId,
@@ -2110,10 +3310,19 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
             ev.id,
             ev.event_uid,
             req.user!.email,
-            `Supervisor resolved exception: ${resolution_notes || ''}`,
+            `Supervisor resolved exception: ${cleanNotes}`,
           ]
         );
       }
+
+      await client
+        .query(
+          `INSERT INTO hardware_exception_resolution_history
+           (event_id, event_uid, action, previous_status, new_status, resolution_notes, before_snapshot, after_snapshot, resolved_by, created_at)
+           VALUES ($1, $2, 'resolved_accepted', $3, 'resolved_accepted', $4, $5::jsonb, $6::jsonb, $7, NOW())`,
+          [ev.id, ev.event_uid, ev.processing_status, cleanNotes, JSON.stringify(ev), JSON.stringify(upd.rows[0]), req.user!.email]
+        )
+        .catch(() => {});
 
       await logManufacturingAudit(client, {
         req,
@@ -2123,7 +3332,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         action: 'EXCEPTION_RESOLVED_ACCEPTED',
         beforeValues: ev,
         afterValues: upd.rows[0],
-        reason: String(resolution_notes || 'Resolved by supervisor'),
+        reason: cleanNotes,
       });
 
       await client.query('COMMIT');
@@ -2139,16 +3348,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 8. OPTIONAL TASK TIMING WORKFLOW (Start / Pause / Resume / Complete) & DOWNTIME
   // =========================================================================
-  router.get('/task-sessions', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/task-sessions', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const rows = await db.query(
         `SELECT ts.*, pe.emp_id, pe.first_name, pe.last_name, mo.name AS operation_name,
-                COALESCE(p.name, p.product_name) AS product_name
+                COALESCE(p.name, p.product_name, '') AS product_name
          FROM task_time_sessions ts
          JOIN performance_employees pe ON pe.id = ts.employee_id
          JOIN manufacturing_operations mo ON mo.id = ts.operation_id
-         JOIN products p ON p.id = ts.product_id
+         LEFT JOIN products p ON p.id = ts.product_id
          ORDER BY ts.started_at DESC LIMIT 100`
       );
       return res.json({ success: true, data: rows.rows || [] });
@@ -2162,9 +3371,9 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     const client = await db.connect();
     try {
       const { employee_id, product_id, operation_id, production_order_id, notes } = req.body || {};
-      if (!employee_id || !product_id || !operation_id) {
+      if (!employee_id || !operation_id) {
         client.release();
-        return res.status(400).json({ success: false, message: 'Employee, Product, and Operation are required.' });
+        return res.status(400).json({ success: false, message: 'Employee and Operation are required.' });
       }
       await client.query('BEGIN');
       const code = await generateAutoCode(client, 78201004, 'task_time_sessions', 'session_code', 'TSK', 5);
@@ -2172,7 +3381,15 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         `INSERT INTO task_time_sessions
          (session_code, employee_id, product_id, operation_id, production_order_id, status, started_at, notes, created_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, 'running', NOW(), $6, $7, NOW()) RETURNING *`,
-        [code, Number(employee_id), Number(product_id), Number(operation_id), production_order_id ? Number(production_order_id) : null, String(notes || '').trim(), req.user!.email]
+        [
+          code,
+          Number(employee_id),
+          product_id ? Number(product_id) : null,
+          Number(operation_id),
+          production_order_id ? Number(production_order_id) : null,
+          String(notes || '').trim(),
+          req.user!.email,
+        ]
       );
       await client.query('COMMIT');
       return res.status(201).json({ success: true, data: ins.rows[0] });
@@ -2227,15 +3444,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // Authorised Downtime Logs
-  router.get('/downtime', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/downtime', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const rows = await db.query(
-        `SELECT dl.*, pe.emp_id, pe.first_name, pe.last_name, mo.name AS operation_name
+        `SELECT dl.*, pe.emp_id, pe.first_name, pe.last_name, mo.name AS operation_name, d.name AS department_name
          FROM production_downtime_logs dl
          LEFT JOIN performance_employees pe ON pe.id = dl.employee_id
          LEFT JOIN manufacturing_operations mo ON mo.id = dl.operation_id
-         ORDER BY dl.start_at DESC LIMIT 100`
+         LEFT JOIN departments d ON d.id = dl.department_id
+         ORDER BY CASE WHEN dl.status = 'active' THEN 0 ELSE 1 END, dl.start_at DESC LIMIT 150`
       );
       return res.json({ success: true, data: rows.rows || [] });
     } catch (err: any) {
@@ -2243,74 +3461,218 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.post('/downtime', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
-    const db = await getDb();
-    const client = await db.connect();
-    try {
-      const { employee_id, department_id, production_order_id, operation_id, downtime_type, start_at, end_at, duration_minutes, reason } = req.body || {};
-      const dur = Number(duration_minutes);
-      if (!downtime_type || !Number.isFinite(dur) || dur <= 0) {
-        client.release();
-        return res.status(400).json({ success: false, message: 'Downtime type and positive duration_minutes are required.' });
-      }
-      const startDt = start_at ? new Date(start_at) : new Date(Date.now() - dur * 60000);
-      const endDt = end_at ? new Date(end_at) : new Date(startDt.getTime() + dur * 60000);
+  router.post(
+    '/downtime',
+    requireAnyPermission(['operations.downtime.record', 'operations.assignments.manage', 'operations.manage']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const db = await getDb();
+      const client = await db.connect();
+      try {
+        const {
+          employee_id,
+          department_id,
+          production_order_id,
+          operation_id,
+          workstation,
+          affected_employee_ids,
+          scope_type,
+          downtime_category,
+          downtime_type,
+          start_at,
+          end_at,
+          duration_minutes,
+          reason,
+        } = req.body || {};
 
-      await client.query('BEGIN');
-      const code = await generateAutoCode(client, 78201005, 'production_downtime_logs', 'downtime_code', 'DT', 5);
-      const ins = await client.query(
-        `INSERT INTO production_downtime_logs
-         (downtime_code, employee_id, department_id, production_order_id, operation_id, downtime_type, start_at, end_at, duration_minutes, is_approved, approved_by, reason, created_by, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, $10, $11, $10, NOW()) RETURNING *`,
-        [
-          code,
-          employee_id ? Number(employee_id) : null,
-          department_id ? Number(department_id) : null,
-          production_order_id ? Number(production_order_id) : null,
-          operation_id ? Number(operation_id) : null,
-          String(downtime_type),
-          startDt.toISOString(),
-          endDt.toISOString(),
-          dur,
-          req.user!.email,
-          String(reason || '').trim(),
-        ]
-      );
-      await client.query('COMMIT');
-      return res.status(201).json({ success: true, message: `Authorised downtime ${code} logged.`, data: ins.rows[0] });
-    } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
-      return sendApiError(res, err, 'Failed to log authorised downtime.');
-    } finally {
-      client.release();
+        let startDt: Date;
+        let endDt: Date;
+        let dur: number;
+        if (start_at && end_at) {
+          startDt = new Date(start_at);
+          endDt = new Date(end_at);
+          if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt.getTime() <= startDt.getTime()) {
+            client.release();
+            return res.status(400).json({ success: false, message: 'Downtime end_at must be after start_at.' });
+          }
+          dur = round2((endDt.getTime() - startDt.getTime()) / 60_000);
+        } else {
+          dur = Number(duration_minutes);
+          if (!Number.isFinite(dur) || dur <= 0) {
+            client.release();
+            return res.status(400).json({ success: false, message: 'Downtime type and positive duration_minutes (or start_at & end_at) are required.' });
+          }
+          startDt = start_at ? new Date(start_at) : new Date(Date.now() - dur * 60000);
+          endDt = new Date(startDt.getTime() + dur * 60000);
+        }
+        if (!downtime_type) {
+          client.release();
+          return res.status(400).json({ success: false, message: 'Downtime type is required.' });
+        }
+
+        const resolvedScope = ['employee', 'workstation', 'department'].includes(String(scope_type || ''))
+          ? String(scope_type)
+          : workstation
+          ? 'workstation'
+          : department_id && !employee_id
+          ? 'department'
+          : 'employee';
+        const resolvedCat = downtime_category === 'planned' ? 'planned' : 'unplanned';
+        const affIds = Array.isArray(affected_employee_ids)
+          ? affected_employee_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+          : employee_id
+          ? [Number(employee_id)]
+          : [];
+
+        await client.query('BEGIN');
+
+        // Overlap guard for same resource
+        if (resolvedScope === 'employee' && employee_id) {
+          const ov = await client
+            .query(
+              `SELECT downtime_code FROM production_downtime_logs
+               WHERE scope_type = 'employee' AND employee_id = $1 AND status IN ('active', 'pending_approval', 'approved')
+                 AND start_at < $3::timestamptz AND COALESCE(end_at, 'infinity'::timestamptz) > $2::timestamptz LIMIT 1`,
+              [Number(employee_id), startDt.toISOString(), endDt.toISOString()]
+            )
+            .catch(() => ({ rows: [] }));
+          if (ov.rows && ov.rows.length > 0) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Overlapping downtime conflict: ${ov.rows[0].downtime_code} already covers this time window.`,
+            });
+          }
+        } else if (resolvedScope === 'workstation' && workstation) {
+          const ov = await client
+            .query(
+              `SELECT downtime_code FROM production_downtime_logs
+               WHERE scope_type = 'workstation' AND UPPER(TRIM(workstation)) = UPPER(TRIM($1)) AND status IN ('active', 'pending_approval', 'approved')
+                 AND start_at < $3::timestamptz AND COALESCE(end_at, 'infinity'::timestamptz) > $2::timestamptz LIMIT 1`,
+              [String(workstation).trim(), startDt.toISOString(), endDt.toISOString()]
+            )
+            .catch(() => ({ rows: [] }));
+          if (ov.rows && ov.rows.length > 0) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Overlapping workstation downtime conflict: ${ov.rows[0].downtime_code} already covers this time window.`,
+            });
+          }
+        } else if (resolvedScope === 'department' && department_id) {
+          const ov = await client
+            .query(
+              `SELECT downtime_code FROM production_downtime_logs
+               WHERE scope_type = 'department' AND department_id = $1 AND status IN ('active', 'pending_approval', 'approved')
+                 AND start_at < $3::timestamptz AND COALESCE(end_at, 'infinity'::timestamptz) > $2::timestamptz LIMIT 1`,
+              [Number(department_id), startDt.toISOString(), endDt.toISOString()]
+            )
+            .catch(() => ({ rows: [] }));
+          if (ov.rows && ov.rows.length > 0) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Overlapping department downtime conflict: ${ov.rows[0].downtime_code} already covers this time window.`,
+            });
+          }
+        }
+
+        const actorUser = req.user?.id ? store.findUserById(req.user.id) : undefined;
+        const actorPerms = actorUser ? store.getUserEffectivePermissions(actorUser) : store.getRolePermissions(req.user?.role || 'user');
+        const canAutoApprove =
+          req.user?.role === 'admin' ||
+          req.user?.role === 'super_admin' ||
+          actorPerms.includes('*') ||
+          actorPerms.some((p: string) => ['operations.downtime.approve', 'operations.assignments.manage', 'operations.manage'].includes(p));
+        const shouldApprove = req.body?.require_approval ? false : canAutoApprove;
+
+        const code = await generateAutoCode(client, 78201005, 'production_downtime_logs', 'downtime_code', 'DT', 5);
+        const ins = await client.query(
+          `INSERT INTO production_downtime_logs
+           (downtime_code, employee_id, department_id, production_order_id, operation_id, downtime_type, downtime_category,
+            scope_type, workstation, affected_employee_ids, status, start_at, end_at, duration_minutes,
+            is_approved, approved_by, approved_at, reported_by, reason, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::int[], $11, $12, $13, $14, $15, $16, $17, $18, $19, $18, NOW()) RETURNING *`,
+          [
+            code,
+            employee_id ? Number(employee_id) : null,
+            department_id ? Number(department_id) : null,
+            production_order_id ? Number(production_order_id) : null,
+            operation_id ? Number(operation_id) : null,
+            String(downtime_type),
+            resolvedCat,
+            resolvedScope,
+            workstation ? String(workstation).trim() : null,
+            affIds,
+            shouldApprove ? 'approved' : 'pending_approval',
+            startDt.toISOString(),
+            endDt.toISOString(),
+            dur,
+            shouldApprove,
+            shouldApprove ? req.user!.email : null,
+            shouldApprove ? new Date().toISOString() : null,
+            req.user!.email,
+            String(reason || '').trim(),
+          ]
+        );
+        await logManufacturingAudit(client, {
+          req,
+          actorEmail: req.user!.email,
+          entityType: 'ProductionDowntime',
+          entityId: code,
+          action: shouldApprove ? 'DOWNTIME_LOGGED_APPROVED' : 'DOWNTIME_LOGGED_PENDING',
+          afterValues: ins.rows[0],
+        });
+        await client.query('COMMIT');
+        return res.status(201).json({ success: true, message: `Downtime ${code} logged (${dur} min).`, data: ins.rows[0] });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendApiError(res, err, 'Failed to log downtime.');
+      } finally {
+        client.release();
+      }
     }
-  });
+  );
 
   // =========================================================================
   // 9. QUALITY MANAGEMENT & REWORK CONTROL (Zero Double-Counting)
   // =========================================================================
-  router.get('/quality-inspections', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  router.get('/quality-inspections', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
-      const { employee_id, operation_id, production_order_id, rework_status } = req.query;
+      const access = resolveOperationsAccess(req);
+      const { employee_id, department_id, operation_id, production_order_id, rework_status, workflow_status } = req.query;
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        department_id ? Number(department_id) : undefined,
+        employee_id ? Number(employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+
       const params: any[] = [];
       let sql = `
         SELECT qi.*,
                pe.emp_id, pe.first_name, pe.last_name,
                mo.operation_code, mo.name AS operation_name,
                rmo.name AS responsible_operation_name,
-               COALESCE(p.name, p.product_name) AS product_name,
+               COALESCE(p.name, p.product_name, '') AS product_name,
                COALESCE(wo.wo_number, wo.work_order_number) AS production_order_number
         FROM operation_quality_inspections qi
         JOIN performance_employees pe ON pe.id = qi.employee_id
         JOIN manufacturing_operations mo ON mo.id = qi.operation_id
         LEFT JOIN manufacturing_operations rmo ON rmo.id = qi.responsible_operation_id
-        JOIN products p ON p.id = qi.product_id
+        LEFT JOIN products p ON p.id = qi.product_id
         LEFT JOIN work_orders wo ON wo.id = qi.production_order_id
         WHERE 1=1
       `;
-      if (employee_id) {
-        params.push(Number(employee_id));
+      if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        sql += ` AND pe.department_id = $${params.length}`;
+      }
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
         sql += ` AND qi.employee_id = $${params.length}`;
       }
       if (operation_id) {
@@ -2324,6 +3686,10 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (rework_status && rework_status !== 'all') {
         params.push(String(rework_status));
         sql += ` AND qi.rework_status = $${params.length}`;
+      }
+      if (workflow_status && workflow_status !== 'all') {
+        params.push(String(workflow_status));
+        sql += ` AND qi.workflow_status = $${params.length}`;
       }
       sql += ` ORDER BY qi.inspected_at DESC, qi.id DESC LIMIT 200`;
       const rows = await db.query(sql, params);
@@ -2339,6 +3705,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         });
         return {
           ...r,
+          rework_minutes: Number(r.rework_minutes || 0),
           final_accepted_qty: calc.final_accepted_qty,
           first_pass_quality_pct: calc.first_pass_quality_pct,
           final_acceptance_pct: calc.final_acceptance_pct,
@@ -2350,134 +3717,188 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.post('/quality-inspections', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
-    const db = await getDb();
-    const client = await db.connect();
-    try {
-      const {
-        employee_id,
-        product_id,
-        operation_id,
-        responsible_operation_id,
-        production_order_id,
-        inspection_scope,
-        submitted_qty,
-        inspected_qty,
-        first_pass_accepted_qty,
-        rejected_qty,
-        rework_qty,
-        accepted_after_rework_qty,
-        defect_reason,
-        rework_status,
-        inspector_name,
-        remarks,
-      } = req.body || {};
+  router.post(
+    '/quality-inspections',
+    requireAnyPermission(['operations.quality.inspect', 'operations.quality.approve']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const db = await getDb();
+      const client = await db.connect();
+      try {
+        const {
+          employee_id,
+          product_id,
+          operation_id,
+          responsible_operation_id,
+          production_order_id,
+          assignment_id,
+          inspection_scope,
+          submitted_qty,
+          inspected_qty,
+          first_pass_accepted_qty,
+          rejected_qty,
+          rework_qty,
+          accepted_after_rework_qty,
+          rework_minutes,
+          defect_reason,
+          defect_reason_id,
+          defect_category,
+          rework_status,
+          inspector_name,
+          idempotency_key,
+          remarks,
+        } = req.body || {};
 
-      if (!employee_id || !product_id || !operation_id) {
+        if (!employee_id || !operation_id) {
+          client.release();
+          return res.status(400).json({ success: false, message: 'Employee and Operation are required.' });
+        }
+
+        const resolvedProductId = product_id !== undefined && product_id !== null && product_id !== '' ? Number(product_id) : null;
+        const reworkMins = Math.max(0, Number(rework_minutes || 0));
+
+        const calc = calculateQualityMetrics({
+          submitted_qty: Number(submitted_qty),
+          inspected_qty: Number(inspected_qty),
+          first_pass_accepted_qty: Number(first_pass_accepted_qty || 0),
+          rejected_qty: Number(rejected_qty || 0),
+          rework_qty: Number(rework_qty || 0),
+          accepted_after_rework_qty: Number(accepted_after_rework_qty || 0),
+        });
+        if (!calc.valid) {
+          client.release();
+          return res.status(400).json({ success: false, message: calc.error });
+        }
+
+        const derivedReworkStatus =
+          rework_status ||
+          (calc.rework_qty === 0
+            ? 'none'
+            : calc.accepted_after_rework_qty >= calc.rework_qty
+              ? 'rework_completed'
+              : 'pending_rework');
+        const derivedWorkflowStatus =
+          calc.pending_inspection_qty > 0
+            ? 'pending'
+            : calc.rework_qty > 0 && calc.accepted_after_rework_qty < calc.rework_qty
+            ? 'rework'
+            : calc.rejected_qty > 0 && calc.final_accepted_qty === 0
+            ? 'rejected'
+            : 'accepted';
+
+        await client.query('BEGIN');
+
+        // Verify referenced employee and operation exist
+        const empExists = await client.query(`SELECT id FROM performance_employees WHERE id = $1 LIMIT 1`, [Number(employee_id)]);
+        if (!empExists.rows || empExists.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ success: false, message: 'Selected employee was not found.' });
+        }
+        const opExists = await client.query(`SELECT id FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)]);
+        if (!opExists.rows || opExists.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ success: false, message: 'Selected operation was not found.' });
+        }
+
+        const cleanIdem = String(idempotency_key || '').trim();
+        if (cleanIdem) {
+          const dupQc = await client
+            .query(`SELECT * FROM operation_quality_inspections WHERE idempotency_key = $1 LIMIT 1`, [cleanIdem])
+            .catch(() => ({ rows: [] }));
+          if (dupQc.rows && dupQc.rows.length > 0) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Duplicate inspection submission blocked (${dupQc.rows[0].inspection_code} already exists for this batch key).`,
+              data: dupQc.rows[0],
+            });
+          }
+        }
+
+        const code = await generateAutoCode(client, 78201006, 'operation_quality_inspections', 'inspection_code', 'QC', 5);
+        const ins = await client.query(
+          `INSERT INTO operation_quality_inspections
+           (inspection_code, employee_id, product_id, operation_id, responsible_operation_id, production_order_id, assignment_id, inspection_scope,
+            submitted_qty, inspected_qty, first_pass_accepted_qty, rejected_qty, rework_qty, accepted_after_rework_qty, pending_inspection_qty,
+            rework_minutes, defect_reason, defect_reason_id, defect_category, rework_status, workflow_status, idempotency_key, inspector_id, inspector_name, inspected_at, remarks, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NULLIF($22,''),$23,$24,NOW(),$25,NOW(),NOW())
+           RETURNING *`,
+          [
+            code,
+            Number(employee_id),
+            resolvedProductId,
+            Number(operation_id),
+            responsible_operation_id ? Number(responsible_operation_id) : Number(operation_id),
+            production_order_id ? Number(production_order_id) : null,
+            assignment_id ? Number(assignment_id) : null,
+            inspection_scope === 'final_product' ? 'final_product' : 'component',
+            calc.submitted_qty,
+            calc.inspected_qty,
+            calc.first_pass_accepted_qty,
+            calc.rejected_qty,
+            calc.rework_qty,
+            calc.accepted_after_rework_qty,
+            calc.pending_inspection_qty,
+            round2(reworkMins),
+            String(defect_reason || '').trim(),
+            defect_reason_id ? Number(defect_reason_id) : null,
+            defect_category ? String(defect_category).trim() : null,
+            derivedReworkStatus,
+            derivedWorkflowStatus,
+            cleanIdem,
+            req.user!.id,
+            String(inspector_name || req.user!.email).trim(),
+            String(remarks || '').trim(),
+          ]
+        );
+        const created = ins.rows[0];
+
+        // Post atomic WIP ledger transactions for component QC approvals/rejections/rework
+        if (production_order_id && inspection_scope !== 'final_product') {
+          const ordId = Number(production_order_id);
+          const postTx = async (txType: string, q: number, note: string) => {
+            if (q <= 0) return;
+            const txCode = await generateAutoCode(client, 78201009, 'wip_quantity_transactions', 'tx_code', 'WIP', 5);
+            await client.query(
+              `INSERT INTO wip_quantity_transactions
+               (tx_code, production_order_id, product_id, operation_id, employee_id, tx_type, quantity, reference_id, performed_by, notes, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
+              [txCode, ordId, resolvedProductId, Number(operation_id), Number(employee_id), txType, q, code, req.user!.email, note]
+            );
+          };
+          await postTx('component_qc_accepted', calc.first_pass_accepted_qty, `First-pass QC accepted (${code})`);
+          await postTx('component_qc_rejected', calc.rejected_qty, `QC rejected: ${defect_reason || 'Defect'} (${code})`);
+          await postTx('component_rework_started', calc.rework_qty, `Sent to rework (${code})`);
+          await postTx('component_rework_accepted', calc.accepted_after_rework_qty, `Accepted after rework (${code})`);
+        }
+
+        await logManufacturingAudit(client, {
+          req,
+          actorEmail: req.user!.email,
+          entityType: 'QualityInspection',
+          entityId: code,
+          action: 'QUALITY_INSPECTION_APPROVED',
+          afterValues: { ...created, final_accepted_qty: calc.final_accepted_qty, first_pass_quality_pct: calc.first_pass_quality_pct },
+        });
+
+        await client.query('COMMIT');
+        return res.status(201).json({
+          success: true,
+          message: `Quality inspection ${code} recorded (Final Accepted: ${calc.final_accepted_qty}).`,
+          data: {
+            ...created,
+            final_accepted_qty: calc.final_accepted_qty,
+            first_pass_quality_pct: calc.first_pass_quality_pct,
+            final_acceptance_pct: calc.final_acceptance_pct,
+          },
+        });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendApiError(res, err, 'Failed to record quality inspection.');
+      } finally {
         client.release();
-        return res.status(400).json({ success: false, message: 'Employee, Product, and Operation are required.' });
       }
-
-      const calc = calculateQualityMetrics({
-        submitted_qty: Number(submitted_qty),
-        inspected_qty: Number(inspected_qty),
-        first_pass_accepted_qty: Number(first_pass_accepted_qty || 0),
-        rejected_qty: Number(rejected_qty || 0),
-        rework_qty: Number(rework_qty || 0),
-        accepted_after_rework_qty: Number(accepted_after_rework_qty || 0),
-      });
-      if (!calc.valid) {
-        client.release();
-        return res.status(400).json({ success: false, message: calc.error });
-      }
-
-      const derivedReworkStatus =
-        rework_status ||
-        (calc.rework_qty === 0
-          ? 'none'
-          : calc.accepted_after_rework_qty >= calc.rework_qty
-            ? 'rework_completed'
-            : 'pending_rework');
-
-      await client.query('BEGIN');
-      const code = await generateAutoCode(client, 78201006, 'operation_quality_inspections', 'inspection_code', 'QC', 5);
-      const ins = await client.query(
-        `INSERT INTO operation_quality_inspections
-         (inspection_code, employee_id, product_id, operation_id, responsible_operation_id, production_order_id, inspection_scope,
-          submitted_qty, inspected_qty, first_pass_accepted_qty, rejected_qty, rework_qty, accepted_after_rework_qty, pending_inspection_qty,
-          defect_reason, rework_status, inspector_id, inspector_name, inspected_at, remarks, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NOW(),$19,NOW(),NOW())
-         RETURNING *`,
-        [
-          code,
-          Number(employee_id),
-          Number(product_id),
-          Number(operation_id),
-          responsible_operation_id ? Number(responsible_operation_id) : Number(operation_id),
-          production_order_id ? Number(production_order_id) : null,
-          inspection_scope === 'final_product' ? 'final_product' : 'component',
-          calc.submitted_qty,
-          calc.inspected_qty,
-          calc.first_pass_accepted_qty,
-          calc.rejected_qty,
-          calc.rework_qty,
-          calc.accepted_after_rework_qty,
-          calc.pending_inspection_qty,
-          String(defect_reason || '').trim(),
-          derivedReworkStatus,
-          req.user!.id,
-          String(inspector_name || req.user!.email).trim(),
-          String(remarks || '').trim(),
-        ]
-      );
-      const created = ins.rows[0];
-
-      // Post atomic WIP ledger transactions for component QC approvals/rejections/rework
-      if (production_order_id && inspection_scope !== 'final_product') {
-        const ordId = Number(production_order_id);
-        const postTx = async (txType: string, q: number, note: string) => {
-          if (q <= 0) return;
-          const txCode = await generateAutoCode(client, 78201009, 'wip_quantity_transactions', 'tx_code', 'WIP', 5);
-          await client.query(
-            `INSERT INTO wip_quantity_transactions
-             (tx_code, production_order_id, product_id, operation_id, employee_id, tx_type, quantity, reference_id, performed_by, notes, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
-            [txCode, ordId, Number(product_id), Number(operation_id), Number(employee_id), txType, q, code, req.user!.email, note]
-          );
-        };
-        await postTx('component_qc_accepted', calc.first_pass_accepted_qty, `First-pass QC accepted (${code})`);
-        await postTx('component_qc_rejected', calc.rejected_qty, `QC rejected: ${defect_reason || 'Defect'} (${code})`);
-        await postTx('component_rework_started', calc.rework_qty, `Sent to rework (${code})`);
-        await postTx('component_rework_accepted', calc.accepted_after_rework_qty, `Accepted after rework (${code})`);
-      }
-
-      await logManufacturingAudit(client, {
-        req,
-        actorEmail: req.user!.email,
-        entityType: 'QualityInspection',
-        entityId: code,
-        action: 'QUALITY_INSPECTION_APPROVED',
-        afterValues: { ...created, final_accepted_qty: calc.final_accepted_qty, first_pass_quality_pct: calc.first_pass_quality_pct },
-      });
-
-      await client.query('COMMIT');
-      return res.status(201).json({
-        success: true,
-        message: `Quality inspection ${code} recorded (Final Accepted: ${calc.final_accepted_qty}).`,
-        data: {
-          ...created,
-          final_accepted_qty: calc.final_accepted_qty,
-          first_pass_quality_pct: calc.first_pass_quality_pct,
-          final_acceptance_pct: calc.final_acceptance_pct,
-        },
-      });
-    } catch (err: any) {
-      await client.query('ROLLBACK').catch(() => {});
-      return sendApiError(res, err, 'Failed to record quality inspection.');
-    } finally {
-      client.release();
     }
-  });
+  );
 
   // Update rework completion on an existing inspection (credits only the incremental newly-accepted rework delta!)
   router.put('/quality-inspections/:id/rework', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
@@ -2485,7 +3906,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     const client = await db.connect();
     try {
       const id = Number(req.params.id);
-      const { accepted_after_rework_qty, rework_status, remarks } = req.body || {};
+      const { accepted_after_rework_qty, rework_minutes, rework_status, remarks } = req.body || {};
 
       await client.query('BEGIN');
       const prevRes = await client.query(`SELECT * FROM operation_quality_inspections WHERE id = $1 FOR UPDATE`, [id]);
@@ -2503,14 +3924,18 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         });
       }
 
+      const nextReworkMinutes =
+        rework_minutes !== undefined && rework_minutes !== '' && rework_minutes !== null
+          ? Math.max(0, Number(rework_minutes))
+          : Number(prev.rework_minutes || 0);
       const delta = round4(nextAcceptedRework - Number(prev.accepted_after_rework_qty || 0));
       const nextStatus = rework_status || (nextAcceptedRework >= Number(prev.rework_qty) ? 'rework_completed' : 'in_rework');
 
       const upd = await client.query(
         `UPDATE operation_quality_inspections
-         SET accepted_after_rework_qty = $1, rework_status = $2, remarks = COALESCE(NULLIF($3, ''), remarks), updated_at = NOW()
-         WHERE id = $4 RETURNING *`,
-        [nextAcceptedRework, nextStatus, String(remarks || '').trim(), id]
+         SET accepted_after_rework_qty = $1, rework_minutes = $2, rework_status = $3, remarks = COALESCE(NULLIF($4, ''), remarks), updated_at = NOW()
+         WHERE id = $5 RETURNING *`,
+        [nextAcceptedRework, round2(nextReworkMinutes), nextStatus, String(remarks || '').trim(), id]
       );
 
       if (prev.production_order_id && delta > 0 && prev.inspection_scope !== 'final_product') {
@@ -2529,8 +3954,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         entityType: 'QualityInspection',
         entityId: prev.inspection_code,
         action: 'REWORK_UPDATED',
-        beforeValues: { accepted_after_rework_qty: prev.accepted_after_rework_qty, rework_status: prev.rework_status },
-        afterValues: { accepted_after_rework_qty: nextAcceptedRework, rework_status: nextStatus },
+        beforeValues: {
+          accepted_after_rework_qty: prev.accepted_after_rework_qty,
+          rework_minutes: prev.rework_minutes || 0,
+          rework_status: prev.rework_status,
+        },
+        afterValues: {
+          accepted_after_rework_qty: nextAcceptedRework,
+          rework_minutes: round2(nextReworkMinutes),
+          rework_status: nextStatus,
+        },
       });
 
       await client.query('COMMIT');
@@ -2544,15 +3977,27 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // =========================================================================
-  // 10. PERFORMANCE SCORING POLICY CONFIGURATION
+  // 10. PERFORMANCE SCORING POLICY CONFIGURATION & VERSION HISTORY
   // =========================================================================
-  router.get('/scoring-policy', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/scoring-policy', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const policy = await loadActiveScoringPolicy(db);
       return res.json({ success: true, data: policy });
     } catch (err: any) {
       return sendApiError(res, err, 'Failed to load scoring policy.');
+    }
+  });
+
+  router.get('/scoring-policy/history', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = await getDb();
+      const rows = await db
+        .query(`SELECT * FROM performance_scoring_policy_history ORDER BY version_number DESC, effective_from DESC LIMIT 100`)
+        .catch(() => ({ rows: [] }));
+      return res.json({ success: true, data: rows.rows || [] });
+    } catch (err: any) {
+      return sendApiError(res, err, 'Failed to load scoring policy history.');
     }
   });
 
@@ -2573,6 +4018,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         client.release();
         return res.status(400).json({ success: false, message: 'Maximum productivity score cap must be between 100 and 200.' });
       }
+      const maxFinalScale = Number(body.max_final_score_scale ?? 100);
+      if (!Number.isFinite(maxFinalScale) || maxFinalScale < 100 || maxFinalScale > 200) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Maximum final score scale must be between 100 and 200.' });
+      }
       const debounceSec = Number(body.hardware_debounce_seconds ?? 2);
       if (!Number.isInteger(debounceSec) || debounceSec < 0 || debounceSec > 120) {
         client.release();
@@ -2580,26 +4030,35 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       }
 
       await client.query('BEGIN');
+      const curVerRes = await client.query(
+        `SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM performance_scoring_policies`
+      );
+      const nextVersion = Number(curVerRes.rows?.[0]?.max_ver || 0) + 1;
+
       await client.query(`UPDATE performance_scoring_policies SET is_active = FALSE WHERE is_active = TRUE`);
       const policyName = String(body.policy_name || 'Active Manufacturing Evaluation Policy').trim();
       const bands = Array.isArray(body.scoring_bands) && body.scoring_bands.length > 0
         ? body.scoring_bands
         : DEFAULT_SCORING_POLICY.scoring_bands;
+      const prodMode = body.productivity_metric_mode === 'accepted_output' ? 'accepted_output' : 'gross_output';
+      const qualMode = body.quality_metric_mode === 'first_pass' ? 'first_pass' : 'final_acceptance';
 
       const upsert = await client.query(
         `INSERT INTO performance_scoring_policies
-         (policy_name, productivity_weight, quality_weight, consistency_weight, productivity_metric_mode, quality_metric_mode,
-          max_productivity_score_cap, consistency_min_productivity_pct, consistency_min_quality_pct,
+         (policy_name, version_number, productivity_weight, quality_weight, consistency_weight, productivity_metric_mode, quality_metric_mode,
+          max_productivity_score_cap, max_final_score_scale, consistency_min_productivity_pct, consistency_min_quality_pct,
           min_eligible_workdays_weekly, min_eligible_workdays_monthly, min_reward_productivity_pct, min_reward_quality_pct,
           hardware_debounce_seconds, scoring_bands, is_active, updated_by, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,TRUE,$16,NOW(),NOW())
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,TRUE,$18,NOW(),NOW())
          ON CONFLICT (policy_name) DO UPDATE SET
+           version_number = EXCLUDED.version_number,
            productivity_weight = EXCLUDED.productivity_weight,
            quality_weight = EXCLUDED.quality_weight,
            consistency_weight = EXCLUDED.consistency_weight,
            productivity_metric_mode = EXCLUDED.productivity_metric_mode,
            quality_metric_mode = EXCLUDED.quality_metric_mode,
            max_productivity_score_cap = EXCLUDED.max_productivity_score_cap,
+           max_final_score_scale = EXCLUDED.max_final_score_scale,
            consistency_min_productivity_pct = EXCLUDED.consistency_min_productivity_pct,
            consistency_min_quality_pct = EXCLUDED.consistency_min_quality_pct,
            min_eligible_workdays_weekly = EXCLUDED.min_eligible_workdays_weekly,
@@ -2614,12 +4073,14 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
          RETURNING *`,
         [
           policyName,
+          nextVersion,
           pw,
           qw,
           cw,
-          body.productivity_metric_mode === 'gross_output' ? 'gross_output' : 'accepted_output',
-          body.quality_metric_mode === 'first_pass' ? 'first_pass' : 'final_acceptance',
+          prodMode,
+          qualMode,
           cap,
+          maxFinalScale,
           Number(body.consistency_min_productivity_pct ?? 85),
           Number(body.consistency_min_quality_pct ?? 95),
           Math.max(1, Number(body.min_eligible_workdays_weekly ?? 4)),
@@ -2632,6 +4093,47 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         ]
       );
 
+      // Record immutable versioned policy history entry
+      try {
+        await client.query(
+          `UPDATE performance_scoring_policy_history SET effective_to = NOW() WHERE effective_to IS NULL`
+        );
+        await client.query(
+          `INSERT INTO performance_scoring_policy_history
+           (policy_id, policy_name, version_number, productivity_weight, quality_weight, consistency_weight,
+            productivity_metric_mode, quality_metric_mode, max_productivity_score_cap, max_final_score_scale,
+            consistency_min_productivity_pct, consistency_min_quality_pct, min_eligible_workdays_weekly,
+            min_eligible_workdays_monthly, min_reward_productivity_pct, min_reward_quality_pct,
+            hardware_debounce_seconds, scoring_bands, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,NOW(),NULL,$19,$20,$21,NOW())`,
+          [
+            upsert.rows[0].id,
+            policyName,
+            nextVersion,
+            pw,
+            qw,
+            cw,
+            prodMode,
+            qualMode,
+            cap,
+            maxFinalScale,
+            Number(body.consistency_min_productivity_pct ?? 85),
+            Number(body.consistency_min_quality_pct ?? 95),
+            Math.max(1, Number(body.min_eligible_workdays_weekly ?? 4)),
+            Math.max(1, Number(body.min_eligible_workdays_monthly ?? 15)),
+            Number(body.min_reward_productivity_pct ?? 90),
+            Number(body.min_reward_quality_pct ?? 95),
+            debounceSec,
+            JSON.stringify(bands),
+            req.user!.email,
+            String(body.approved_by || req.user!.email).trim(),
+            String(body.change_reason || 'Updated performance scoring policy').trim(),
+          ]
+        );
+      } catch {
+        // Non-fatal if migration 006 has not been applied yet
+      }
+
       await logManufacturingAudit(client, {
         req,
         actorEmail: req.user!.email,
@@ -2642,7 +4144,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       });
 
       await client.query('COMMIT');
-      return res.json({ success: true, message: 'Performance scoring policy saved.', data: upsert.rows[0] });
+      return res.json({ success: true, message: `Performance scoring policy saved (Version ${nextVersion}).`, data: upsert.rows[0] });
     } catch (err: any) {
       await client.query('ROLLBACK').catch(() => {});
       return sendApiError(res, err, 'Failed to save scoring policy.');
@@ -2652,7 +4154,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // =========================================================================
-  // 11. DAILY / WEEKLY / MONTHLY PERFORMANCE REPORTS + SERVER-SIDE PAGINATION + EXCEL/PDF EXPORT
+  // 11. DAILY / WEEKLY / MONTHLY PERFORMANCE REPORTS + SERVER-SIDE PAGINATION + EXCEL/PDF EXPORT + SNAPSHOTS
   // =========================================================================
   function resolvePeriodDates(query: any): { period: 'daily' | 'weekly' | 'monthly' | 'custom'; startDate: string; endDate: string } {
     const today = new Date();
@@ -2675,21 +4177,41 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     return { period: 'daily', startDate: todayStr, endDate: todayStr };
   }
 
-  router.get('/performance/reports', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  function computePriorPeriodDates(startDate: string, endDate: string): { prevStart: string; prevEnd: string } {
+    const startMs = new Date(`${startDate}T00:00:00.000Z`).getTime();
+    const endMs = new Date(`${endDate}T00:00:00.000Z`).getTime();
+    const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+    const prevEnd = new Date(startMs - 86400000);
+    const prevStart = new Date(prevEnd.getTime() - (spanDays - 1) * 86400000);
+    return {
+      prevStart: prevStart.toISOString().slice(0, 10),
+      prevEnd: prevEnd.toISOString().slice(0, 10),
+    };
+  }
+
+  router.get('/performance/reports', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
+      const access = resolveOperationsAccess(req);
       const { period, startDate, endDate } = resolvePeriodDates(req.query);
       const sortBy = String(req.query.sort_by || 'final_score');
       const sortDir = String(req.query.sort_dir || 'desc').toLowerCase() === 'asc' ? 1 : -1;
       const page = Math.max(1, Number(req.query.page) || 1);
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
 
-      const evalResult = await evaluateEmployeePerformanceReport(db, {
-        period,
-        startDate,
-        endDate,
-        employeeId: req.query.employee_id ? Number(req.query.employee_id) : undefined,
-        departmentId: req.query.department_id ? Number(req.query.department_id) : undefined,
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        req.query.department_id ? Number(req.query.department_id) : undefined,
+        req.query.employee_id ? Number(req.query.employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+
+      const commonFilters = {
+        employeeId: scopeCheck.employeeId,
+        departmentId: scopeCheck.departmentId,
         productId: req.query.product_id ? Number(req.query.product_id) : undefined,
         operationId: req.query.operation_id ? Number(req.query.operation_id) : undefined,
         productionOrderId: req.query.production_order_id ? Number(req.query.production_order_id) : undefined,
@@ -2697,20 +4219,61 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         shiftId: req.query.shift_id ? Number(req.query.shift_id) : undefined,
         supervisor: req.query.supervisor ? String(req.query.supervisor) : undefined,
         qualityStatus: req.query.quality_status ? String(req.query.quality_status) : undefined,
+      };
+
+      const evalResult = await evaluateEmployeePerformanceReport(db, {
+        period,
+        startDate,
+        endDate,
+        ...commonFilters,
+      });
+
+      // Compute Employee Improvement comparison against the immediate prior equal-length period
+      const prevMap = new Map<number, { productivity_pct: number; quality_pct: number | null; final_score: number }>();
+      let prevRange: { start_date: string; end_date: string } | null = null;
+      if (String(req.query.include_trends || 'true') !== 'false' && evalResult.records.length > 0) {
+        const { prevStart, prevEnd } = computePriorPeriodDates(startDate, endDate);
+        prevRange = { start_date: prevStart, end_date: prevEnd };
+        const prevEval = await evaluateEmployeePerformanceReport(db, {
+          period,
+          startDate: prevStart,
+          endDate: prevEnd,
+          ...commonFilters,
+        });
+        for (const r of prevEval.records) {
+          prevMap.set(r.employee_id, {
+            productivity_pct: r.actual_productivity_pct,
+            quality_pct: r.final_acceptance_pct,
+            final_score: r.final_score,
+          });
+        }
+      }
+
+      const enrichedRecords = evalResult.records.map((r: any) => {
+        const prev = prevMap.get(r.employee_id);
+        return {
+          ...r,
+          previous_period_productivity_pct: prev ? prev.productivity_pct : null,
+          productivity_delta_pct: prev ? round2(r.actual_productivity_pct - prev.productivity_pct) : null,
+          previous_period_final_score: prev ? prev.final_score : null,
+          score_delta: prev ? round2(r.final_score - prev.final_score) : null,
+        };
       });
 
       const sortableKeys = new Set([
         'final_score',
+        'actual_productivity_pct',
         'accepted_productivity_pct',
         'gross_productivity_pct',
         'effective_quality_score',
         'consistency_pct',
         'total_final_accepted_qty',
+        'score_delta',
         'emp_id',
       ]);
       const activeSort = sortableKeys.has(sortBy) ? sortBy : 'final_score';
 
-      const sorted = [...evalResult.records].sort((a: any, b: any) => {
+      const sorted = [...enrichedRecords].sort((a: any, b: any) => {
         if (activeSort === 'emp_id') return String(a.emp_id).localeCompare(String(b.emp_id)) * sortDir;
         return ((Number(a[activeSort]) || 0) - (Number(b[activeSort]) || 0)) * sortDir;
       });
@@ -2721,14 +4284,36 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       const startIdx = (page - 1) * limit;
       const paginated = ranked.slice(startIdx, startIdx + limit);
 
+      const improvement_summary = [...ranked]
+        .filter((r) => r.score_delta !== null)
+        .sort((a, b) => Number(b.score_delta || 0) - Number(a.score_delta || 0))
+        .slice(0, 10)
+        .map((r) => ({
+          employee_id: r.employee_id,
+          emp_id: r.emp_id,
+          employee_name: r.employee_name,
+          department: r.department,
+          previous_productivity_pct: r.previous_period_productivity_pct,
+          current_productivity_pct: r.actual_productivity_pct,
+          productivity_delta_pct: r.productivity_delta_pct,
+          previous_final_score: r.previous_period_final_score,
+          current_final_score: r.final_score,
+          score_delta: r.score_delta,
+        }));
+
       return res.json({
         success: true,
         data: {
           period,
           start_date: startDate,
           end_date: endDate,
+          previous_period: prevRange,
+          access_scope: access.scope,
           policy: evalResult.policy,
           operation_summary: evalResult.operation_summary,
+          daily_trends: evalResult.daily_trends,
+          best_performers_by_operation: evalResult.best_performers_by_operation,
+          improvement_summary,
           records: paginated,
           pagination: {
             page,
@@ -2743,19 +4328,166 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
+  // Persist immutable historical calculation snapshots for auditability & reproducibility
+  router.get('/performance/snapshots', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = await getDb();
+      const access = resolveOperationsAccess(req);
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        req.query.department_id ? Number(req.query.department_id) : undefined,
+        req.query.employee_id ? Number(req.query.employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+      const params: any[] = [];
+      let sql = `
+        SELECT s.*, pe.first_name, pe.last_name
+        FROM employee_performance_snapshots s
+        JOIN performance_employees pe ON pe.id = s.employee_id
+        WHERE 1=1
+      `;
+      if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        sql += ` AND COALESCE(s.department_id, pe.department_id) = $${params.length}`;
+      }
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
+        sql += ` AND s.employee_id = $${params.length}`;
+      }
+      if (req.query.period_type && req.query.period_type !== 'all') {
+        params.push(String(req.query.period_type));
+        sql += ` AND s.period_type = $${params.length}`;
+      }
+      sql += ` ORDER BY s.created_at DESC, s.id DESC LIMIT 200`;
+      const rows = await db.query(sql, params).catch(() => ({ rows: [] }));
+      return res.json({ success: true, data: rows.rows || [] });
+    } catch (err: any) {
+      return sendApiError(res, err, 'Failed to fetch performance snapshots.');
+    }
+  });
+
+  router.post('/performance/snapshots', requirePermission('operations.rewards.manage'), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const { period, startDate, endDate } = resolvePeriodDates(req.body || {});
+      const evalResult = await evaluateEmployeePerformanceReport(db, {
+        period,
+        startDate,
+        endDate,
+        departmentId: req.body?.department_id ? Number(req.body.department_id) : undefined,
+        employeeId: req.body?.employee_id ? Number(req.body.employee_id) : undefined,
+        operationId: req.body?.operation_id ? Number(req.body.operation_id) : undefined,
+        productId: req.body?.product_id ? Number(req.body.product_id) : undefined,
+      });
+
+      if (evalResult.records.length === 0) {
+        client.release();
+        return res.status(400).json({
+          success: false,
+          message: 'No verified employee performance records exist in this period to snapshot.',
+        });
+      }
+
+      await client.query('BEGIN');
+      const polHistRes = await client
+        .query(`SELECT id FROM performance_scoring_policy_history ORDER BY version_number DESC, id DESC LIMIT 1`)
+        .catch(() => ({ rows: [] }));
+      const policyVersionId = polHistRes.rows?.[0]?.id ? Number(polHistRes.rows[0].id) : null;
+
+      const createdSnapshots: any[] = [];
+      for (const r of evalResult.records) {
+        const snapCode = await generateAutoCode(client, 78201012, 'employee_performance_snapshots', 'snapshot_code', 'SNP', 5);
+        const empDeptRes = await client.query(`SELECT department_id FROM performance_employees WHERE id = $1 LIMIT 1`, [r.employee_id]);
+        const ins = await client.query(
+          `INSERT INTO employee_performance_snapshots
+           (snapshot_code, period_type, period_start, period_end, employee_id, emp_id, department_id, policy_version_id,
+            time_basis, available_productive_minutes, submitted_qty, final_accepted_qty, rejected_qty, rework_qty,
+            gross_productivity_pct, accepted_productivity_pct, effective_quality_score, consistency_pct, final_score,
+            scoring_band, is_provisional, provisional_reasons, eligible_working_days, snapshot_payload, generated_by, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24::jsonb,$25,NOW())
+           RETURNING *`,
+          [
+            snapCode,
+            period,
+            startDate,
+            endDate,
+            r.employee_id,
+            r.emp_id,
+            empDeptRes.rows?.[0]?.department_id || null,
+            policyVersionId,
+            r.time_basis || 'scheduled_assignment_shift',
+            r.total_available_productive_minutes,
+            r.total_submitted_qty,
+            r.total_final_accepted_qty,
+            r.total_rejected_qty,
+            r.total_rework_qty,
+            r.gross_productivity_pct,
+            r.accepted_productivity_pct,
+            r.effective_quality_score,
+            r.consistency_pct,
+            r.final_score,
+            r.scoring_band,
+            Boolean(r.is_provisional),
+            JSON.stringify(r.provisional_reasons || []),
+            r.eligible_working_days,
+            JSON.stringify(r),
+            req.user!.email,
+          ]
+        );
+        createdSnapshots.push(ins.rows[0]);
+      }
+
+      await logManufacturingAudit(client, {
+        req,
+        actorEmail: req.user!.email,
+        entityType: 'PerformanceSnapshot',
+        entityId: `${period}:${startDate}:${endDate}`,
+        action: 'PERFORMANCE_SNAPSHOTS_SAVED',
+        afterValues: { count: createdSnapshots.length, period, startDate, endDate },
+      });
+
+      await client.query('COMMIT');
+      return res.status(201).json({
+        success: true,
+        message: `Saved ${createdSnapshots.length} immutable performance snapshot(s) for ${startDate} to ${endDate}.`,
+        data: createdSnapshots,
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to save performance snapshots.');
+    } finally {
+      client.release();
+    }
+  });
+
   // Authorized Excel (.xlsx) and PDF report export
   router.get('/performance/reports/export', requirePermission('operations.reports.export'), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
+      const access = resolveOperationsAccess(req);
       const format = String(req.query.format || 'xlsx').toLowerCase();
       const { period, startDate, endDate } = resolvePeriodDates(req.query);
+
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        req.query.department_id ? Number(req.query.department_id) : undefined,
+        req.query.employee_id ? Number(req.query.employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
 
       const evalResult = await evaluateEmployeePerformanceReport(db, {
         period,
         startDate,
         endDate,
-        employeeId: req.query.employee_id ? Number(req.query.employee_id) : undefined,
-        departmentId: req.query.department_id ? Number(req.query.department_id) : undefined,
+        employeeId: scopeCheck.employeeId,
+        departmentId: scopeCheck.departmentId,
         productId: req.query.product_id ? Number(req.query.product_id) : undefined,
         operationId: req.query.operation_id ? Number(req.query.operation_id) : undefined,
         productionOrderId: req.query.production_order_id ? Number(req.query.production_order_id) : undefined,
@@ -2778,15 +4510,15 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           String(r.total_submitted_qty),
           String(r.total_final_accepted_qty),
           String(r.total_expected_output),
-          `${r.accepted_productivity_pct}%`,
-          `${r.effective_quality_score}%`,
+          `${r.actual_productivity_pct}%`,
+          r.final_acceptance_pct !== null ? `${r.effective_quality_score}%` : 'Prov.',
           `${r.consistency_pct}%`,
-          String(r.final_score),
+          `${r.final_score}${r.is_provisional ? '*' : ''}`,
           r.scoring_band,
         ]);
         const pdfBuf = buildSimplePdfBuffer(
           `NEXORA Employee Performance Report (${period.toUpperCase()})`,
-          `Range: ${startDate} to ${endDate} | Weights: P ${evalResult.policy.productivity_weight}% / Q ${evalResult.policy.quality_weight}% / C ${evalResult.policy.consistency_weight}%`,
+          `Range: ${startDate} to ${endDate} | Weights: P ${evalResult.policy.productivity_weight}% / Q ${evalResult.policy.quality_weight}% / C ${evalResult.policy.consistency_weight}% (* = Provisional)`,
           headers,
           rows
         );
@@ -2801,23 +4533,28 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         'Employee Name': r.employee_name,
         Department: r.department,
         Operations: r.segments.map((s: any) => s.operation_name).join(', '),
+        'Time Basis': r.time_basis_label || r.time_basis || 'Scheduled Shift',
         'Available Minutes': r.total_available_productive_minutes,
         'Expected Output': r.total_expected_output,
         'Submitted Qty': r.total_submitted_qty,
         'First-Pass Accepted': r.total_first_pass_accepted_qty,
         'Rejected Qty': r.total_rejected_qty,
         'Rework Qty': r.total_rework_qty,
+        'Rework Minutes': r.total_rework_minutes || 0,
         'Accepted After Rework': r.total_accepted_after_rework_qty,
         'Final Accepted Qty': r.total_final_accepted_qty,
+        'Std Min Earned (Completed)': r.total_standard_minutes_earned_gross,
         'Std Min Earned (Accepted)': r.total_standard_minutes_earned_accepted,
+        'Active Productivity %': r.actual_productivity_pct,
         'Gross Productivity %': r.gross_productivity_pct,
         'Accepted Productivity %': r.accepted_productivity_pct,
-        'First-Pass Quality %': r.first_pass_quality_pct ?? 'N/A',
-        'Final Acceptance %': r.final_acceptance_pct ?? 'N/A',
+        'First-Pass Quality %': r.first_pass_quality_pct ?? 'Pending QC',
+        'Final Acceptance %': r.final_acceptance_pct ?? 'Pending QC',
         'Consistency %': r.consistency_pct,
         'Eligible Workdays': r.eligible_working_days,
         'Final Score': r.final_score,
         'Scoring Band': r.scoring_band,
+        'Evaluation Status': r.is_provisional ? `Provisional (${(r.provisional_reasons || []).join('; ')})` : 'Verified',
         'Reward Eligible': r.reward_eligible ? 'Yes' : 'No',
       }));
 
@@ -3003,7 +4740,10 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // Final Finished Toy Quality Inspection Approval
-  router.post('/readiness/assembly/:assemblyId/final-qc', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/readiness/assembly/:assemblyId/final-qc',
+    requireAnyPermission(['operations.quality.final_approve', 'operations.quality.approve']),
+    async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -3093,15 +4833,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       [readiness.product_id]
     );
 
-    // Load active shift configuration (default working days from configured shifts)
-    const shiftRes = await db.query(
-      `SELECT available_productive_minutes, working_days FROM manufacturing_shifts WHERE is_active = TRUE ORDER BY id ASC LIMIT 1`
-    );
-    const defaultShiftMins = Number(shiftRes.rows[0]?.available_productive_minutes || 480);
-    const workingDaysPerWeek = Array.isArray(shiftRes.rows[0]?.working_days) && shiftRes.rows[0].working_days.length > 0
-      ? shiftRes.rows[0].working_days.length
-      : 6;
-    const workingDaysPerMonth = Math.round((workingDaysPerWeek / 7) * 30);
+    // Load configurable manufacturing calendar settings (working days, shift duration, breaks, holidays)
+    const calendarSettings = await loadCalendarSettings(db);
+    const defaultShiftMins = Number(calendarSettings.default_shift_minutes || 480);
+    const workingDaysPerWeek = Number(calendarSettings.working_days_per_week || 6);
+    const workingDaysPerMonth = Number(calendarSettings.working_days_per_month || Math.round((workingDaysPerWeek / 7) * 30));
 
     // Load active assignments per operation for this product/order
     const assignRes = await db.query(
@@ -3235,7 +4971,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 14. BEST EMPLOYEE & REWARD MANAGEMENT (Configurable Rules + Mandatory Approval)
   // =========================================================================
-  router.get('/rewards/rules', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/rewards/rules', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const rows = await db.query(`SELECT * FROM employee_reward_rules ORDER BY id DESC`);
@@ -3264,11 +5000,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           code,
           String(rule_name).trim(),
           category,
-          ['daily', 'weekly', 'monthly', 'custom'].includes(frequency) ? frequency : 'monthly',
+          ['daily', 'weekly', 'monthly', 'annual', 'custom'].includes(frequency) ? frequency : 'monthly',
           Number(min_productivity_pct ?? 90),
           Number(min_quality_pct ?? 95),
           Math.max(1, Number(min_working_days ?? 1)),
-          String(reward_type || 'Monetary Bonus').trim(),
+          String(reward_type || 'Performance Bonus').trim(),
           Math.max(0, Number(reward_amount || 0)),
           String(approval_authority || 'Plant Manager / Admin').trim(),
           req.user!.email,
@@ -3284,18 +5020,31 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  // Evaluate ranked candidates across all 7 reward categories for management review
-  router.get('/rewards/candidates', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  // Evaluate ranked candidates across all 8 reward categories for management review
+  router.get('/rewards/candidates', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
+      const access = resolveOperationsAccess(req);
       const { period, startDate, endDate } = resolvePeriodDates(req.query);
       const category = String(req.query.category || 'overall_best_employee');
       const operationId = req.query.operation_id ? Number(req.query.operation_id) : undefined;
+
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        req.query.department_id ? Number(req.query.department_id) : undefined,
+        req.query.employee_id ? Number(req.query.employee_id) : undefined
+      );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
 
       const evalResult = await evaluateEmployeePerformanceReport(db, {
         period,
         startDate,
         endDate,
+        departmentId: scopeCheck.departmentId,
+        employeeId: scopeCheck.employeeId,
         operationId,
       });
 
@@ -3306,7 +5055,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         if (category === 'most_consistent_employee') {
           return b.consistency_pct - a.consistency_pct || b.final_score - a.final_score;
         }
-        return b.final_score - a.final_score || b.accepted_productivity_pct - a.accepted_productivity_pct;
+        return b.final_score - a.final_score || b.actual_productivity_pct - a.actual_productivity_pct;
       });
 
       return res.json({
@@ -3316,6 +5065,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           period,
           start_date: startDate,
           end_date: endDate,
+          access_scope: access.scope,
           policy: evalResult.policy,
           candidates: sorted.map((c, idx) => ({ ...c, rank: idx + 1 })),
         },
@@ -3348,8 +5098,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(400).json({ success: false, message: 'Employee, valid reward category, and period_start/period_end are required.' });
       }
 
+      const storedPeriodType = ['daily', 'weekly', 'monthly', 'annual', 'custom'].includes(period_type) ? period_type : 'monthly';
+      const evalPeriod = storedPeriodType === 'annual' ? 'custom' : storedPeriodType;
+
       const evalResult = await evaluateEmployeePerformanceReport(db, {
-        period: ['daily', 'weekly', 'monthly', 'custom'].includes(period_type) ? period_type : 'monthly',
+        period: evalPeriod,
         startDate: String(period_start),
         endDate: String(period_end),
         employeeId: Number(employee_id),
@@ -3377,7 +5130,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           awardCode,
           rule_id ? Number(rule_id) : null,
           category,
-          ['daily', 'weekly', 'monthly', 'custom'].includes(period_type) ? period_type : 'monthly',
+          storedPeriodType,
           String(period_start),
           String(period_end),
           candidate.employee_id,
@@ -3419,16 +5172,37 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.get('/rewards/history', requirePermission('operations.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/rewards/history', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
-      const rows = await db.query(
-        `SELECT rr.*, pe.first_name, pe.last_name, mo.name AS operation_name
-         FROM employee_reward_records rr
-         JOIN performance_employees pe ON pe.id = rr.employee_id
-         LEFT JOIN manufacturing_operations mo ON mo.id = rr.operation_id
-         ORDER BY rr.created_at DESC LIMIT 200`
+      const access = resolveOperationsAccess(req);
+      const scopeCheck = await enforceOperationsScope(
+        db,
+        access,
+        req.query.department_id ? Number(req.query.department_id) : undefined,
+        req.query.employee_id ? Number(req.query.employee_id) : undefined
       );
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+      const params: any[] = [];
+      let sql = `
+        SELECT rr.*, pe.first_name, pe.last_name, mo.name AS operation_name
+        FROM employee_reward_records rr
+        JOIN performance_employees pe ON pe.id = rr.employee_id
+        LEFT JOIN manufacturing_operations mo ON mo.id = rr.operation_id
+        WHERE 1=1
+      `;
+      if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        sql += ` AND pe.department_id = $${params.length}`;
+      }
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
+        sql += ` AND rr.employee_id = $${params.length}`;
+      }
+      sql += ` ORDER BY rr.created_at DESC LIMIT 200`;
+      const rows = await db.query(sql, params);
       return res.json({ success: true, data: rows.rows || [] });
     } catch (err: any) {
       return sendApiError(res, err, 'Failed to fetch reward history.');
@@ -3469,6 +5243,28 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         afterValues: { approval_status: decision, approved_by: req.user!.email },
         reason: String(review_notes || ''),
       });
+
+      // Emit real dashboard notification for reward approval/disbursement
+      try {
+        await client.query(`SAVEPOINT sp_reward_notif`);
+        await client.query(
+          `INSERT INTO dashboard_notifications
+           (notification_uid, notification_type, severity, title, message, target_permission, action_route, metadata_json, is_read, created_at)
+           VALUES ($1, 'reward_decision', $2, $3, $4, 'operations.rewards.view', '/operations-engine?tab=rewards', $5::jsonb, FALSE, NOW())
+           ON CONFLICT (notification_uid) DO UPDATE SET title = EXCLUDED.title, message = EXCLUDED.message, is_read = FALSE, created_at = NOW()`,
+          [
+            `reward-${prev.award_code}-${decision}`,
+            decision === 'approved' || decision === 'disbursed' ? 'success' : 'info',
+            `Reward ${String(decision).toUpperCase()}: ${prev.award_code}`,
+            `Award ${prev.award_code} (${prev.category}) was marked as ${decision} by ${req.user!.email}.`,
+            JSON.stringify({ reward_id: id, award_code: prev.award_code, decision }),
+          ]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_reward_notif`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_reward_notif`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_reward_notif`).catch(() => {});
+      }
 
       await client.query('COMMIT');
       return res.json({ success: true, message: `Reward ${prev.award_code} marked as ${decision}.`, data: upd.rows[0] });
@@ -3600,6 +5396,39 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     } catch (err: any) {
       return sendApiError(res, err, 'Failed to fetch manufacturing audit logs.');
     }
+  });
+
+  // Mount Phase 1 Completion Extensions (Shifts edit, BOM revisions, Bulk/Calendar assignments,
+  // Defect Reasons/Pareto/Hold/Attachments, WIP Adjust/Aging/Traveler, Configurable Calendar/What-If/Export,
+  // Reward Rules edit/Disbursement/Certificate, Self-Service Scorecard, Production & Scheduled Reporting)
+  registerOperationsPhase1Extensions(router, {
+    requirePermission,
+    requireAnyPermission,
+    READ_SCOPED_PERMS,
+    sendApiError,
+    logManufacturingAudit,
+    loadProductionOrderReadiness,
+    buildOrderForecast,
+    evaluateEmployeePerformanceReport,
+    loadActiveScoringPolicy,
+    resolveOperationsAccess,
+    enforceOperationsScope,
+  });
+
+  // Mount Workforce Shifts, Assignment History, Hardware Mappings/Simulator,
+  // Downtime Lifecycle, Quality Workflow Integration & Overtime Management (Section 13)
+  registerOperationsWorkforceRoutes(router, {
+    requirePermission,
+    requireAnyPermission,
+    READ_SCOPED_PERMS,
+    sendApiError,
+    generateAutoCode,
+    logManufacturingAudit,
+    processHardwareButtonEvent,
+    resolveApplicableStandardTime,
+    loadActiveScoringPolicy,
+    resolveOperationsAccess,
+    enforceOperationsScope,
   });
 
   return router;

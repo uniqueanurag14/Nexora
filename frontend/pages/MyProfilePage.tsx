@@ -138,31 +138,31 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
       />
 
       {successBanner && (
-        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-center gap-2.5 animate-fadeIn">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-medium flex items-center gap-2.5 animate-fadeIn">
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{successBanner}</span>
         </div>
       )}
 
       {/* Profile Overview Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-6 sm:p-8 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="p-6 sm:p-8 bg-slate-50/70 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-sky-600 text-white flex items-center justify-center text-2xl font-extrabold shadow-sm">
               {user.name.charAt(0).toUpperCase()}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-slate-900">{user.name}</h2>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">{user.name}</h2>
                 <StatusBadge status="Verified" variant="verified" />
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">{user.email}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{user.email}</p>
               <div className="mt-2 flex items-center gap-2">
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 capitalize">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/70 text-slate-700 dark:text-slate-300 capitalize">
                   Role: {user.role.replace('_', ' ')}
                 </span>
                 {user.username && (
-                  <span className="text-[11px] font-medium text-slate-500">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     @{user.username}
                   </span>
                 )}
@@ -173,9 +173,9 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
           <button
             type="button"
             onClick={() => onNavigate('change-password')}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 shadow-xs transition-colors self-start sm:self-auto"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 shadow-xs transition-colors self-start sm:self-auto"
           >
-            <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+            <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             Change Password
           </button>
         </div>
@@ -201,10 +201,10 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                     setFirstName(e.target.value);
                     if (errors.firstName) setErrors((prev) => ({ ...prev, firstName: '' }));
                   }}
-                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white focus:outline-hidden transition-all ${
+                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white dark:bg-slate-900 focus:outline-hidden transition-all text-slate-900 dark:text-slate-100 ${
                     errors.firstName
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
+                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
                   }`}
                   placeholder="e.g. John"
                 />
@@ -229,10 +229,10 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                     setLastName(e.target.value);
                     if (errors.lastName) setErrors((prev) => ({ ...prev, lastName: '' }));
                   }}
-                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white focus:outline-hidden transition-all ${
+                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white dark:bg-slate-900 focus:outline-hidden transition-all text-slate-900 dark:text-slate-100 ${
                     errors.lastName
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
+                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
                   }`}
                   placeholder="e.g. Doe"
                 />
@@ -256,10 +256,10 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                     setUsername(e.target.value);
                     if (errors.username) setErrors((prev) => ({ ...prev, username: '' }));
                   }}
-                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white focus:outline-hidden transition-all ${
+                  className={`w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border bg-white dark:bg-slate-900 focus:outline-hidden transition-all text-slate-900 dark:text-slate-100 ${
                     errors.username
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
+                      ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-1 focus:ring-sky-500'
                   }`}
                   placeholder="e.g. john_doe"
                 />
@@ -279,7 +279,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                   type="email"
                   value={user.email}
                   disabled
-                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-100/70 text-slate-500 cursor-not-allowed select-none"
+                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 cursor-not-allowed select-none"
                 />
               </div>
             </FormField>
@@ -301,7 +301,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                     setPhone(e.target.value);
                     if (errors.phone) setErrors((prev) => ({ ...prev, phone: '' }));
                   }}
-                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
+                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all text-slate-900 dark:text-slate-100"
                   placeholder="+1 (555) 000-0000"
                 />
               </div>
@@ -319,7 +319,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
                   id="themePref"
                   value={themePref}
                   onChange={(e) => setThemePref(e.target.value as any)}
-                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all"
+                  className="w-full pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-hidden focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all text-slate-900 dark:text-slate-100"
                 >
                   <option value="system">System Default</option>
                   <option value="light">Light Mode</option>
@@ -330,9 +330,9 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
           </div>
 
           {/* Read-Only Account Security Policy Notice */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-              <Shield className="w-4 h-4 text-sky-600" />
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 space-y-1">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+              <Shield className="w-4 h-4 text-sky-600 dark:text-sky-400" />
               <span>Role & Permission Security Policy</span>
             </div>
             <p>
@@ -341,11 +341,11 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
           </div>
 
           {/* Form Actions */}
-          <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors"
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
             >
               Cancel
             </button>

@@ -205,6 +205,7 @@ const SETTINGS_PERMISSION_GROUPS: SettingsGroupDefinition[] = [
 
 interface RolesManagementPageProps {
   onNavigate?: (route: string) => void;
+  focusSection?: 'roles' | 'access-matrix';
 }
 
 interface ActionMatrixRow {
@@ -218,7 +219,10 @@ interface ActionMatrixRow {
   disablePerm: string;
 }
 
-export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavigate }) => {
+export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({
+  onNavigate,
+  focusSection = 'roles',
+}) => {
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -303,6 +307,15 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
   useEffect(() => {
     fetchAllData();
   }, []);
+
+  useEffect(() => {
+    if (focusSection === 'access-matrix' && !isLoading) {
+      const el = document.getElementById('access-matrix-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [focusSection, isLoading]);
 
   // Standard Action Matrix Items (Section 8: View, Create, Edit, Delete, Disable per Menu Item)
   const matrixItems: ActionMatrixRow[] = [
@@ -649,15 +662,15 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
-              <UserCheck className="w-7 h-7 text-sky-600" />
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+              <UserCheck className="w-7 h-7 text-sky-600 dark:text-sky-400" />
               Role & Menu Permission Management
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
               {roles.length} Role{roles.length !== 1 ? 's' : ''}
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Create roles, assign users, and configure granular View, Create, Edit, Delete, and Disable permissions per menu item.
           </p>
         </div>
@@ -666,7 +679,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
           <button
             onClick={fetchAllData}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 shadow-xs transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 shadow-xs transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
@@ -688,24 +701,24 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
 
       {/* Notifications */}
       {successMsg && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center justify-between shadow-xs animate-in fade-in">
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-sm flex items-center justify-between shadow-xs animate-in fade-in">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span className="font-medium">{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg(null)} className="text-emerald-600 hover:text-emerald-800">
+          <button onClick={() => setSuccessMsg(null)} className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center justify-between shadow-xs animate-in fade-in">
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 text-sm flex items-center justify-between shadow-xs animate-in fade-in">
           <div className="flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
             <span className="font-medium">{error}</span>
           </div>
-          <button onClick={() => setError(null)} className="text-rose-600 hover:text-rose-800">
+          <button onClick={() => setError(null)} className="text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -714,11 +727,11 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* SECTION 1: ROLES DIRECTORY (List, View, Edit, Status, Delete) */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Shield className="w-5 h-5 text-sky-600" />
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Shield className="w-5 h-5 text-sky-600 dark:text-sky-400" />
             Configured System Roles
           </h2>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             Click on any role to configure its menu & action permissions matrix below.
           </span>
         </div>
@@ -734,8 +747,8 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                 onClick={() => handleSelectRole(r)}
                 className={`p-5 rounded-2xl border transition-all cursor-pointer relative flex flex-col justify-between ${
                   isSelected
-                    ? 'bg-sky-50/60 border-sky-400 ring-2 ring-sky-400/20 shadow-md'
-                    : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-xs'
+                    ? 'bg-sky-50/60 dark:bg-sky-950/40 border-sky-400 ring-2 ring-sky-400/20 shadow-md'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-xs'
                 }`}
               >
                 <div>
@@ -744,47 +757,47 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                       <div
                         className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
                           isSuper
-                            ? 'bg-purple-100 text-purple-700'
+                            ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300'
                             : r.is_system
-                            ? 'bg-sky-100 text-sky-700'
-                            : 'bg-slate-100 text-slate-700'
+                            ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         <Shield className="w-4 h-4" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-tight truncate">{r.name}</h3>
+                        <h3 className="font-bold text-slate-900 dark:text-slate-100 text-xs sm:text-sm leading-tight truncate">{r.name}</h3>
                         <span className="font-mono text-[10px] text-slate-400 block mt-0.5 truncate">[{r.code}]</span>
                       </div>
                     </div>
 
                     <div className="shrink-0 flex items-center">
                       {isSuper ? (
-                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-purple-100 text-purple-700 border border-purple-200 tracking-wide uppercase whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70 tracking-wide uppercase whitespace-nowrap">
                           PROTECTED
                         </span>
                       ) : r.is_system ? (
-                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-600 tracking-wide uppercase whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tracking-wide uppercase whitespace-nowrap">
                           SYSTEM
                         </span>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 tracking-wide uppercase whitespace-nowrap">
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 tracking-wide uppercase whitespace-nowrap">
                           CUSTOM
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-500 mt-3 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-3 line-clamp-2 leading-relaxed">
                     {r.description || 'No description provided.'}
                   </p>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-100/80 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                    <span className="font-semibold text-slate-700">{r.user_count ?? 0}</span> User(s)
+                <div className="mt-4 pt-3 border-t border-slate-100/80 dark:border-slate-800 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">{r.user_count ?? 0}</span> User(s)
                     <span>•</span>
-                    <span className="font-semibold text-slate-700">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
                       {isSuper ? 'Full Access' : `${r.permissions?.length || 0} Perms`}
                     </span>
                   </div>
@@ -801,7 +814,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                           });
                           setIsEditModalOpen(true);
                         }}
-                        className="p-1 rounded-md text-slate-400 hover:text-sky-600 hover:bg-slate-100 transition-colors"
+                        className="p-1 rounded-md text-slate-400 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                         title="Edit Role"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -852,30 +865,35 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* ==================================================== */}
       {/* SECTION 2: MENU ITEMS & ACTION PERMISSIONS MATRIX (Section 8) */}
       {/* ==================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div
+        id="access-matrix-section"
+        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden scroll-mt-20"
+      >
         {/* Matrix Header */}
-        <div className="p-6 border-b border-slate-100 bg-linear-to-r from-slate-50 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="p-6 border-b border-slate-100 dark:border-slate-800 bg-linear-to-r from-slate-50 dark:from-slate-900 to-white dark:to-slate-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <Key className="w-5 h-5 text-sky-600" />
-              <h2 className="text-base font-bold text-slate-900">
-                Menu Items & Action Permissions Matrix
+            <div className="flex items-center gap-2 flex-wrap">
+              <Key className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {focusSection === 'access-matrix'
+                  ? 'Access Management & Permission Matrix'
+                  : 'Menu Items & Action Permissions Matrix'}
               </h2>
               {selectedRoleForMatrix && (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-sky-800">
+                <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200/70 dark:border-sky-800/60">
                   Target Role: {selectedRoleForMatrix.name}
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Select allowed menu items and distinct actions (View, Create, Edit, Delete, Disable) for this role.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             {selectedRoleForMatrix?.code === 'super_admin' ? (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 text-purple-800 border border-purple-200 text-xs font-bold">
-                <Lock className="w-3.5 h-3.5 text-purple-600" />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70 text-xs font-bold">
+                <Lock className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                 Super Admin Has Complete Unrestricted Access
               </div>
             ) : (
@@ -892,15 +910,15 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
         </div>
 
         {/* Matrix Guidelines Banner */}
-        <div className="px-6 py-3 bg-amber-50/60 border-b border-amber-100 text-xs text-amber-900 flex items-center justify-between">
+        <div className="px-6 py-3 bg-amber-50/60 dark:bg-amber-950/40 border-b border-amber-100 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Info className="w-4 h-4 text-amber-600 shrink-0" />
+            <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>
               <strong>Granular RBAC Rules:</strong> View, Create, Edit, Delete, and Disable are independent permissions. Selecting View does not automatically grant Create, Edit, or Delete.
             </span>
           </div>
           {selectedRoleForMatrix && selectedRoleForMatrix.code !== 'super_admin' && (
-            <span className="font-semibold text-slate-600">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
               Active Toggles: {matrixPermissions.size}
             </span>
           )}
@@ -909,8 +927,8 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
         {/* Matrix Table */}
         <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs shadow-xs">
-              <tr className="border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+            <thead className="sticky top-0 z-10 bg-slate-100/95 dark:bg-slate-800/70 backdrop-blur-xs shadow-xs">
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
                 <th className="px-6 py-3.5">Eligible Menu Item</th>
                 <th className="px-4 py-3.5 text-center">View</th>
                 <th className="px-4 py-3.5 text-center">Create</th>
@@ -920,7 +938,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                 <th className="px-4 py-3.5 text-right">Quick Select</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
               {matrixItems.map(row => {
                 const isSuper = selectedRoleForMatrix?.code === 'super_admin';
                 const hasView = isSuper || matrixPermissions.has(row.viewPerm);
@@ -930,13 +948,13 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                 const hasDisable = isSuper || matrixPermissions.has(row.disablePerm);
 
                 return (
-                  <tr key={row.menuId} className="hover:bg-slate-50/60 transition-colors">
+                  <tr key={row.menuId} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors">
                     {/* Menu Item Name */}
                     <td className="px-6 py-4">
                       <div>
-                        <div className="font-bold text-slate-900 flex items-center gap-2">
+                        <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                           <span>{row.label}</span>
-                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                             {row.moduleTag}
                           </span>
                         </div>
@@ -955,7 +973,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
                           hasView
                             ? 'bg-sky-600 border-sky-600 text-white shadow-xs'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-slate-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                         title={`Toggle View for ${row.label}`}
                       >
@@ -972,7 +990,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
                           hasCreate
                             ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-slate-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                         title={`Toggle Create for ${row.label}`}
                       >
@@ -989,7 +1007,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
                           hasEdit
                             ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-slate-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                         title={`Toggle Edit for ${row.label}`}
                       >
@@ -1006,7 +1024,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
                           hasDelete
                             ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-slate-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                         title={`Toggle Delete for ${row.label}`}
                       >
@@ -1023,7 +1041,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
                           hasDisable
                             ? 'bg-purple-600 border-purple-600 text-white shadow-xs'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-slate-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                         title={`Toggle Disable for ${row.label}`}
                       >
@@ -1037,7 +1055,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         <button
                           type="button"
                           onClick={() => handleToggleRow(row)}
-                          className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
                         >
                           Toggle All
                         </button>
@@ -1050,7 +1068,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
           </table>
         </div>
 
-        <div className="p-4 bg-slate-50 border-t border-slate-100 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-4 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-sky-600" /> View</span>
             <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-emerald-600" /> Create</span>
@@ -1074,30 +1092,30 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* ==================================================== */}
       {/* SETTINGS MODULE GRANULAR PERMISSIONS SECTION */}
       {/* ==================================================== */}
-      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xs border border-slate-200/80 dark:border-slate-800 overflow-hidden">
         {/* Section Header */}
-        <div className="p-6 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-slate-50 to-white">
+        <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-slate-50 dark:from-slate-900 to-white dark:to-slate-950">
           <div className="flex items-start sm:items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0 shadow-xs">
               <Settings className="w-5 h-5 stroke-[2.2]" />
             </div>
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-base font-bold text-slate-900">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Settings Module Permissions
                 </h3>
                 {selectedRoleForMatrix && (
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200/70">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200/70 dark:border-sky-800/70">
                     Role: {selectedRoleForMatrix.name}
                   </span>
                 )}
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
                   {isSuper
                     ? `${SETTINGS_PERMISSION_GROUPS.flatMap(g => g.permissions).length} / ${SETTINGS_PERMISSION_GROUPS.flatMap(g => g.permissions).length} Granted (Super Admin)`
                     : `${SETTINGS_PERMISSION_GROUPS.flatMap(g => g.permissions).filter(p => matrixPermissions.has(p.code)).length} / ${SETTINGS_PERMISSION_GROUPS.flatMap(g => g.permissions).length} Active`}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 Configure granular access control for all 12 Settings categories, sensitive operations, and configuration reset governance.
               </p>
             </div>
@@ -1108,7 +1126,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
               <button
                 type="button"
                 onClick={handleSelectAllSettings}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5"
               >
                 <CheckSquare className="w-3.5 h-3.5" />
                 Select All Settings
@@ -1116,7 +1134,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
               <button
                 type="button"
                 onClick={handleClearAllSettings}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 transition-colors flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-700 dark:text-slate-300 hover:text-rose-600 transition-colors flex items-center gap-1.5"
               >
                 <Square className="w-3.5 h-3.5" />
                 Clear All Settings
@@ -1135,7 +1153,7 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
         </div>
 
         {/* Categories Grid */}
-        <div className="p-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 bg-slate-50/40">
+        <div className="p-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 bg-slate-50/40 dark:bg-slate-950/50">
           {SETTINGS_PERMISSION_GROUPS.map(group => {
             const GroupIcon = group.icon;
             const groupCodes = group.permissions.map(p => p.code);
@@ -1147,28 +1165,28 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
             return (
               <div
                 key={group.id}
-                className="bg-white rounded-xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all overflow-hidden flex flex-col justify-between"
+                className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:shadow-xs transition-all overflow-hidden flex flex-col justify-between"
               >
                 {/* Category Card Header */}
-                <div className="p-4 border-b border-slate-100 bg-slate-50/60">
+                <div className="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-100 dark:border-sky-800/70 flex items-center justify-center shrink-0">
                         <GroupIcon className="w-4 h-4 stroke-[2.2]" />
                       </div>
                       <div>
-                        <h4 className="text-xs font-bold text-slate-900">{group.title}</h4>
-                        <p className="text-[11px] text-slate-500 line-clamp-1">{group.description}</p>
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">{group.title}</h4>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">{group.description}</p>
                       </div>
                     </div>
 
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
                         isAllGroupActive
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
                           : activeInGroup > 0
-                          ? 'bg-sky-50 text-sky-700 border-sky-200'
-                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                          ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/70'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       {activeInGroup}/{groupCodes.length}
@@ -1176,12 +1194,12 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   </div>
 
                   {!isSuper && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
                       <span className="text-slate-400">Category Access</span>
                       <button
                         type="button"
                         onClick={() => handleToggleSettingsGroup(group)}
-                        className="font-semibold text-sky-600 hover:text-sky-700"
+                        className="font-semibold text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300"
                       >
                         {isAllGroupActive ? 'Deselect All' : 'Select All'}
                       </button>
@@ -1208,8 +1226,8 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                         key={perm.code}
                         className={`flex items-start gap-2.5 p-2 rounded-lg border transition-all ${
                           isChecked
-                            ? 'bg-sky-50/40 border-sky-200/80 shadow-2xs'
-                            : 'bg-white border-slate-200/60 hover:bg-slate-50/80'
+                            ? 'bg-sky-50/40 dark:bg-sky-950/40 border-sky-200/80 dark:border-sky-800/70 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/60'
                         } ${isSuper ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}
                       >
                         <input
@@ -1217,18 +1235,18 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                           disabled={isSuper}
                           checked={isChecked}
                           onChange={() => handleToggleMatrixPerm(perm.code)}
-                          className="mt-0.5 rounded text-sky-600 focus:ring-sky-500 h-4 w-4 border-slate-300 transition-colors"
+                          className="mt-0.5 rounded text-sky-600 dark:text-sky-400 focus:ring-sky-500 h-4 w-4 border-slate-300 dark:border-slate-700 transition-colors"
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                            <span className="text-xs font-semibold text-slate-800">
+                            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                               {perm.label}
                             </span>
                             <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono border ${colorStyles}`}>
                               {perm.code}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5 leading-tight">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
                             {perm.description}
                           </p>
                         </div>
@@ -1242,9 +1260,9 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
         </div>
 
         {/* Section Footer */}
-        <div className="p-4 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <div className="p-4 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-2">
-            <Info className="w-4 h-4 text-sky-600 shrink-0" />
+            <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
             <span>
               Users granted access to any settings category will see the Settings expandable menu in the left sidebar.
             </span>
@@ -1267,21 +1285,21 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* CREATE ROLE MODAL (Section 5) */}
       {/* ==================================================== */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/60">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 flex items-center justify-center font-bold">
                   <Plus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Create New System Role</h3>
-                  <p className="text-xs text-slate-500">Define a custom organizational role and code</p>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Create New System Role</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Define a custom organizational role and code</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsCreateModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1289,20 +1307,20 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
 
             <form onSubmit={handleCreateRoleSubmit} className="p-6 space-y-4">
               {createErrors.general && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
                   {createErrors.general}
                 </div>
               )}
 
-              <div className="p-3 rounded-xl bg-sky-50 border border-sky-100 text-xs text-sky-800 flex items-start gap-2">
-                <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-100 dark:border-sky-800/70 text-xs text-sky-800 dark:text-sky-300 flex items-start gap-2">
+                <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                 <span>
                   Creating a role does not automatically grant permissions. You will configure its menu and action matrix on the main screen.
                 </span>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Role Name <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -1319,15 +1337,15 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                       code: createForm.code ? createForm.code : autoSlug,
                     });
                   }}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
                 {createErrors.name && (
-                  <p className="text-[11px] text-rose-600 mt-1">{createErrors.name}</p>
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">{createErrors.name}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Role Code / Slug <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -1336,15 +1354,15 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   placeholder="e.g. inventory_supervisor"
                   value={createForm.code}
                   onChange={e => setCreateForm({ ...createForm, code: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-mono focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 font-mono focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
                 {createErrors.code && (
-                  <p className="text-[11px] text-rose-600 mt-1">{createErrors.code}</p>
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">{createErrors.code}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Description
                 </label>
                 <textarea
@@ -1352,14 +1370,14 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   placeholder="Describe the functional responsibilities of this role..."
                   value={createForm.description}
                   onChange={e => setCreateForm({ ...createForm, description: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
                 <div>
-                  <span className="text-xs font-bold text-slate-800">Active Role Status</span>
-                  <p className="text-[11px] text-slate-500">Can be assigned to users immediately</p>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Active Role Status</span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Can be assigned to users immediately</p>
                 </div>
                 <button
                   type="button"
@@ -1369,18 +1387,18 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   }`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white dark:bg-slate-900 shadow-md ring-0 transition duration-200 ease-in-out ${
                       createForm.is_active ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
+              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   Cancel
                 </button>
@@ -1401,21 +1419,21 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* EDIT ROLE MODAL */}
       {/* ==================================================== */}
       {isEditModalOpen && activeRoleForEdit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/60">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 flex items-center justify-center font-bold">
                   <Edit2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Edit Role Details</h3>
-                  <p className="text-xs text-slate-500">Role ID #{activeRoleForEdit.id} [{activeRoleForEdit.code}]</p>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Edit Role Details</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Role ID #{activeRoleForEdit.id} [{activeRoleForEdit.code}]</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsEditModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1423,13 +1441,13 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
 
             <form onSubmit={handleEditRoleSubmit} className="p-6 space-y-4">
               {editErrors.general && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-semibold">
                   {editErrors.general}
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Role Name <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -1437,29 +1455,29 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   required
                   value={editForm.name}
                   onChange={e => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
                 {editErrors.name && (
-                  <p className="text-[11px] text-rose-600 mt-1">{editErrors.name}</p>
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">{editErrors.name}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Description
                 </label>
                 <textarea
                   rows={3}
                   value={editForm.description}
                   onChange={e => setEditForm({ ...editForm, description: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
                 <div>
-                  <span className="text-xs font-bold text-slate-800">Role Status</span>
-                  <p className="text-[11px] text-slate-500">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Role Status</span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     {activeRoleForEdit.is_system
                       ? 'System roles must remain active'
                       : 'Toggle between Active or Disabled status'}
@@ -1474,18 +1492,18 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
                   } ${editForm.is_active ? 'bg-sky-600' : 'bg-slate-300'}`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white dark:bg-slate-900 shadow-md ring-0 transition duration-200 ease-in-out ${
                       editForm.is_active ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
+              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   Cancel
                 </button>
@@ -1506,28 +1524,28 @@ export const RolesManagementPage: React.FC<RolesManagementPageProps> = ({ onNavi
       {/* DELETE ROLE MODAL */}
       {/* ==================================================== */}
       {isDeleteModalOpen && activeRoleForDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden p-6 space-y-4">
-            <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden p-6 space-y-4">
+            <div className="w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
             <div className="text-center">
-              <h3 className="text-base font-bold text-slate-900">Delete Role</h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Delete Role</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 Are you sure you want to delete role{' '}
-                <strong className="text-slate-800">{activeRoleForDelete.name}</strong> [{activeRoleForDelete.code}]?
+                <strong className="text-slate-800 dark:text-slate-200">{activeRoleForDelete.name}</strong> [{activeRoleForDelete.code}]?
               </p>
-              <p className="text-[11px] text-rose-600 mt-2 font-medium">
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-2 font-medium">
                 All associated role permissions will be permanently purged from PostgreSQL.
               </p>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsDeleteModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
+                className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 Cancel
               </button>

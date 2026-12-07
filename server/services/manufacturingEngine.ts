@@ -32,6 +32,7 @@ export interface OperationWorkSegment {
   rework_qty: number;
   accepted_after_rework_qty: number;
   pending_inspection_qty: number;
+  rework_minutes?: number;
 }
 
 export interface OperationSegmentMetrics {
@@ -90,14 +91,21 @@ export interface ScoringBand {
   max_score: number;
 }
 
+export type TimeBasisType =
+  | 'verified_task_session'
+  | 'scheduled_assignment_shift'
+  | 'policy_default_shift';
+
 export interface ScoringPolicyConfig {
   policy_name: string;
+  version_number?: number;
   productivity_weight: number;
   quality_weight: number;
   consistency_weight: number;
   productivity_metric_mode: 'accepted_output' | 'gross_output';
   quality_metric_mode: 'first_pass' | 'final_acceptance';
   max_productivity_score_cap: number;
+  max_final_score_scale?: number;
   consistency_min_productivity_pct: number;
   consistency_min_quality_pct: number;
   min_eligible_workdays_weekly: number;
@@ -122,11 +130,14 @@ export interface EmployeeScoreOutput {
   department: string;
   segments: OperationSegmentMetrics[];
   total_available_productive_minutes: number;
+  time_basis: TimeBasisType;
+  time_basis_label: string;
   total_submitted_qty: number;
   total_final_accepted_qty: number;
   total_first_pass_accepted_qty: number;
   total_rejected_qty: number;
   total_rework_qty: number;
+  total_rework_minutes: number;
   total_accepted_after_rework_qty: number;
   total_pending_inspection_qty: number;
   total_expected_output: number;
@@ -143,7 +154,11 @@ export interface EmployeeScoreOutput {
   consistent_working_days: number;
   consistency_pct: number;
   final_score: number;
+  max_final_score_scale: number;
+  policy_version_number: number;
   scoring_band: string;
+  is_provisional: boolean;
+  provisional_reasons: string[];
   reward_metric_used: 'accepted_output' | 'gross_output';
   quality_metric_used: 'first_pass' | 'final_acceptance';
   reward_eligible: boolean;
@@ -299,14 +314,65 @@ export function round4(value: number): number {
   return Math.round((value + Number.EPSILON) * 10000) / 10000;
 }
 
+export function convertStandardTimeToMinutes(value: number, timeUnit: 'Minutes' | 'Seconds' | string = 'Minutes'): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  if (String(timeUnit).toLowerCase() === 'seconds') {
+    return round4(num / 60);
+  }
+  return round4(num);
+}
+
+/**
+ * Allocates a day's eligible available productive minutes across multiple operation assignments
+ * proportionally to actual assignment durations overlapping that work day (never circularly by output).
+ */
+export function allocateMultiOperationShiftMinutes(
+  dayAvailableMinutes: number,
+  segments: Array<{ key: string; duration_minutes: number }>
+): Map<string, number> {
+  const result = new Map<string, number>();
+  if (segments.length === 0 || dayAvailableMinutes <= 0) return result;
+  if (segments.length === 1) {
+    result.set(segments[0].key, round2(dayAvailableMinutes));
+    return result;
+  }
+  const positiveSum = segments.reduce((acc, s) => acc + Math.max(0, Number(s.duration_minutes) || 0), 0);
+  if (positiveSum > 0) {
+    let allocated = 0;
+    segments.forEach((s, idx) => {
+      if (idx === segments.length - 1) {
+        result.set(s.key, round2(Math.max(0, dayAvailableMinutes - allocated)));
+      } else {
+        const share = round2((Math.max(0, Number(s.duration_minutes) || 0) / positiveSum) * dayAvailableMinutes);
+        allocated += share;
+        result.set(s.key, share);
+      }
+    });
+  } else {
+    const equalShare = round2(dayAvailableMinutes / segments.length);
+    segments.forEach((s, idx) => {
+      result.set(
+        s.key,
+        idx === segments.length - 1 ? round2(Math.max(0, dayAvailableMinutes - equalShare * (segments.length - 1))) : equalShare
+      );
+    });
+  }
+  return result;
+}
+
 export const DEFAULT_SCORING_POLICY: ScoringPolicyConfig = {
   policy_name: 'Standard Manufacturing Evaluation Policy',
+  version_number: 1,
   productivity_weight: 60,
   quality_weight: 30,
   consistency_weight: 10,
-  productivity_metric_mode: 'accepted_output',
+  // Valid completed submissions is the default productivity basis so quality is evaluated independently
+  // without double-penalising rejected units; accepted_productivity_pct is always displayed alongside.
+  productivity_metric_mode: 'gross_output',
   quality_metric_mode: 'final_acceptance',
   max_productivity_score_cap: 120,
+  max_final_score_scale: 100,
   consistency_min_productivity_pct: 85,
   consistency_min_quality_pct: 95,
   min_eligible_workdays_weekly: 4,
@@ -315,11 +381,11 @@ export const DEFAULT_SCORING_POLICY: ScoringPolicyConfig = {
   min_reward_quality_pct: 95,
   hardware_debounce_seconds: 2,
   scoring_bands: [
-    { label: 'Outstanding', min_score: 100, max_score: 200 },
-    { label: 'Exceeds Target', min_score: 90, max_score: 99.99 },
-    { label: 'Meets Target', min_score: 80, max_score: 89.99 },
-    { label: 'Needs Coaching', min_score: 65, max_score: 79.99 },
-    { label: 'Below Standard', min_score: 0, max_score: 64.99 },
+    { label: 'Outstanding', min_score: 95, max_score: 200 },
+    { label: 'Exceeds Target', min_score: 85, max_score: 94.99 },
+    { label: 'Meets Target', min_score: 75, max_score: 84.99 },
+    { label: 'Needs Coaching', min_score: 60, max_score: 74.99 },
+    { label: 'Below Standard', min_score: 0, max_score: 59.99 },
   ],
 };
 
@@ -522,6 +588,7 @@ export function calculateFairEmployeeScore(params: {
   department: string;
   segments: OperationWorkSegment[];
   total_available_productive_minutes?: number;
+  time_basis?: TimeBasisType;
   daily_summaries: DailyDaySummary[];
   period_type: 'daily' | 'weekly' | 'monthly' | 'custom';
   policy: ScoringPolicyConfig;
@@ -534,11 +601,20 @@ export function calculateFairEmployeeScore(params: {
       ? Math.max(0, Number(params.total_available_productive_minutes))
       : computedSegments.reduce((acc, s) => acc + s.available_productive_minutes, 0);
 
+  const timeBasis: TimeBasisType = params.time_basis || 'scheduled_assignment_shift';
+  const timeBasisLabel =
+    timeBasis === 'verified_task_session'
+      ? 'Verified Task Session Time'
+      : timeBasis === 'scheduled_assignment_shift'
+        ? 'Scheduled Eligible Shift Time (Excl. Approved Breaks & Downtime)'
+        : 'Policy Default Shift Duration (No Shift Assigned)';
+
   const totalSubmitted = computedSegments.reduce((acc, s) => acc + s.submitted_qty, 0);
   const totalFinalAccepted = computedSegments.reduce((acc, s) => acc + s.final_accepted_qty, 0);
   const totalFirstPass = computedSegments.reduce((acc, s) => acc + s.first_pass_accepted_qty, 0);
   const totalRejected = computedSegments.reduce((acc, s) => acc + s.rejected_qty, 0);
   const totalRework = computedSegments.reduce((acc, s) => acc + s.rework_qty, 0);
+  const totalReworkMinutes = round2(params.segments.reduce((acc, s) => acc + Math.max(0, Number(s.rework_minutes) || 0), 0));
   const totalAcceptedRework = computedSegments.reduce((acc, s) => acc + s.accepted_after_rework_qty, 0);
   const totalPending = computedSegments.reduce((acc, s) => acc + s.pending_inspection_qty, 0);
   const totalExpected = round2(computedSegments.reduce((acc, s) => acc + s.expected_output, 0));
@@ -549,18 +625,19 @@ export function calculateFairEmployeeScore(params: {
   const grossProductivityPct = totalAvailMin > 0 ? round2((totalStdMinGross / totalAvailMin) * 100) : 0;
   const acceptedProductivityPct = totalAvailMin > 0 ? round2((totalStdMinAccepted / totalAvailMin) * 100) : 0;
 
-  // Transparent policy choice: avoid silently penalising quality twice if policy selects gross_output;
-  // both gross & accepted productivity are always exposed side-by-side.
+  // Transparent policy choice: default is gross_output (valid completed submissions) so quality is
+  // evaluated independently without double-penalising rejected pieces; both are always exposed side-by-side.
   const actualProductivityPct =
-    policy.productivity_metric_mode === 'gross_output' ? grossProductivityPct : acceptedProductivityPct;
+    policy.productivity_metric_mode === 'accepted_output' ? acceptedProductivityPct : grossProductivityPct;
 
   const cappedProductivityScore = round2(
     Math.min(Math.max(0, actualProductivityPct), policy.max_productivity_score_cap)
   );
 
   const totalInspected = totalFirstPass + totalRejected + totalRework;
+  const hasQualityData = totalInspected > 0;
   const firstPassQualityPct = totalInspected > 0 ? round2((totalFirstPass / totalInspected) * 100) : null;
-  const finalAcceptancePct = totalSubmitted > 0 ? round2((totalFinalAccepted / totalSubmitted) * 100) : null;
+  const finalAcceptancePct = totalSubmitted > 0 && hasQualityData ? round2((totalFinalAccepted / totalSubmitted) * 100) : null;
 
   const selectedQuality =
     policy.quality_metric_mode === 'first_pass'
@@ -571,25 +648,26 @@ export function calculateFairEmployeeScore(params: {
   // Consistency across ONLY eligible working days
   const eligibleDays = params.daily_summaries.filter((d) => d.eligible_working_day);
   const consistentDays = eligibleDays.filter((d) => {
-    const q = d.quality_pct !== null ? d.quality_pct : effectiveQualityScore;
-    return d.productivity_pct >= policy.consistency_min_productivity_pct && q >= policy.consistency_min_quality_pct;
+    const prodMet = d.productivity_pct >= policy.consistency_min_productivity_pct;
+    if (d.quality_pct !== null) {
+      return prodMet && d.quality_pct >= policy.consistency_min_quality_pct;
+    }
+    return hasQualityData ? prodMet && effectiveQualityScore >= policy.consistency_min_quality_pct : prodMet;
   });
   const consistencyPct =
     eligibleDays.length > 0 ? round2((consistentDays.length / eligibleDays.length) * 100) : 0;
 
-  // Weighted final score
-  const finalScore = round2(
+  // Weighted final score capped strictly at the approved scale (default 100)
+  const maxFinalScale = Math.max(100, Number(policy.max_final_score_scale ?? 100));
+  const rawFinalScore = round2(
     (cappedProductivityScore * policy.productivity_weight +
       effectiveQualityScore * policy.quality_weight +
       consistencyPct * policy.consistency_weight) /
       100
   );
+  const finalScore = round2(Math.min(maxFinalScale, Math.max(0, rawFinalScore)));
 
-  const bands = policy.scoring_bands?.length ? policy.scoring_bands : DEFAULT_SCORING_POLICY.scoring_bands;
-  const matchedBand = bands.find((b) => finalScore >= b.min_score && finalScore <= b.max_score);
-  const scoringBand = matchedBand ? matchedBand.label : finalScore >= 100 ? 'Outstanding' : 'Evaluated';
-
-  // Reward eligibility rules (never rank someone as Best of Week/Month off a single day!)
+  // Provisional status when quality inspection data or sufficient eligible working days are unavailable
   const minWorkdaysRequired =
     params.period_type === 'monthly'
       ? policy.min_eligible_workdays_monthly
@@ -597,18 +675,43 @@ export function calculateFairEmployeeScore(params: {
         ? policy.min_eligible_workdays_weekly
         : 1;
 
+  const provisionalReasons: string[] = [];
+  if (totalSubmitted > 0 && !hasQualityData) {
+    provisionalReasons.push('Quality inspection data unavailable (all submitted units pending QC).');
+  }
+  if (eligibleDays.length < minWorkdaysRequired) {
+    provisionalReasons.push(
+      `Insufficient eligible working days for final ranking (${eligibleDays.length}/${minWorkdaysRequired} required).`
+    );
+  }
+  const isProvisional = provisionalReasons.length > 0;
+
+  const bands = policy.scoring_bands?.length ? policy.scoring_bands : DEFAULT_SCORING_POLICY.scoring_bands;
+  const matchedBand = bands.find((b) => finalScore >= b.min_score && finalScore <= b.max_score);
+  const scoringBand = isProvisional
+    ? `Provisional (${matchedBand ? matchedBand.label : 'Pending'})`
+    : matchedBand
+      ? matchedBand.label
+      : finalScore >= 95
+        ? 'Outstanding'
+        : 'Evaluated';
+
+  // Reward eligibility rules (never rank provisional or under-threshold records as reward-eligible)
   const eligibilityReasons: string[] = [];
   if (eligibleDays.length < minWorkdaysRequired) {
     eligibilityReasons.push(
       `Minimum ${minWorkdaysRequired} eligible working day(s) required (recorded: ${eligibleDays.length}).`
     );
   }
+  if (totalSubmitted > 0 && !hasQualityData) {
+    eligibilityReasons.push('Pending quality inspection — verified QC records required for reward eligibility.');
+  }
   if (actualProductivityPct < policy.min_reward_productivity_pct) {
     eligibilityReasons.push(
       `Productivity ${actualProductivityPct}% is below minimum ${policy.min_reward_productivity_pct}%.`
     );
   }
-  if (effectiveQualityScore < policy.min_reward_quality_pct) {
+  if (hasQualityData && effectiveQualityScore < policy.min_reward_quality_pct) {
     eligibilityReasons.push(
       `Quality ${effectiveQualityScore}% is below minimum ${policy.min_reward_quality_pct}%.`
     );
@@ -621,11 +724,14 @@ export function calculateFairEmployeeScore(params: {
     department: params.department,
     segments: computedSegments,
     total_available_productive_minutes: round2(totalAvailMin),
+    time_basis: timeBasis,
+    time_basis_label: timeBasisLabel,
     total_submitted_qty: round4(totalSubmitted),
     total_final_accepted_qty: round4(totalFinalAccepted),
     total_first_pass_accepted_qty: round4(totalFirstPass),
     total_rejected_qty: round4(totalRejected),
     total_rework_qty: round4(totalRework),
+    total_rework_minutes: totalReworkMinutes,
     total_accepted_after_rework_qty: round4(totalAcceptedRework),
     total_pending_inspection_qty: round4(totalPending),
     total_expected_output: totalExpected,
@@ -642,7 +748,11 @@ export function calculateFairEmployeeScore(params: {
     consistent_working_days: consistentDays.length,
     consistency_pct: consistencyPct,
     final_score: finalScore,
+    max_final_score_scale: maxFinalScale,
+    policy_version_number: Number(policy.version_number || 1),
     scoring_band: scoringBand,
+    is_provisional: isProvisional,
+    provisional_reasons: provisionalReasons,
     reward_metric_used: policy.productivity_metric_mode,
     quality_metric_used: policy.quality_metric_mode,
     reward_eligible: eligibilityReasons.length === 0,
@@ -1026,3 +1136,379 @@ export function calculateForecastAndBottlenecks(params: {
     stages: bottleneckRows,
   };
 }
+
+// =============================================================================
+// 6. SHIFTS, NON-OVERLAPPING DOWNTIME & OVERTIME BOUNDARY CALCULATIONS
+// =============================================================================
+
+export interface ShiftBreakConfig {
+  name: string;
+  start_time?: string;
+  end_time?: string;
+  duration_minutes?: number;
+  is_paid?: boolean;
+  deduct_from_productive?: boolean;
+}
+
+export interface ShiftDurationResult {
+  start_time: string;
+  end_time: string;
+  is_overnight: boolean;
+  gross_minutes: number;
+  paid_break_minutes: number;
+  unpaid_break_minutes: number;
+  total_break_minutes: number;
+  paid_working_minutes: number;
+  available_productive_minutes: number;
+  breaks: Array<{
+    name: string;
+    start_time?: string;
+    end_time?: string;
+    duration_minutes: number;
+    is_paid: boolean;
+    deduct_from_productive: boolean;
+  }>;
+}
+
+export function parseTimeToMinutes(timeStr: string): number | null {
+  const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+/**
+ * Dynamically calculates shift gross duration, paid/unpaid break deductions,
+ * overnight flag, and eligible available productive minutes.
+ */
+export function calculateShiftDurationMinutes(
+  startTime: string,
+  endTime: string,
+  breaks?: ShiftBreakConfig[] | null,
+  fallbackGrossMinutes?: number,
+  fallbackBreakMinutes?: number
+): ShiftDurationResult {
+  const startMin = parseTimeToMinutes(startTime);
+  const endMin = parseTimeToMinutes(endTime);
+
+  let isOvernight = false;
+  let grossMinutes = Number(fallbackGrossMinutes || 0);
+
+  if (startMin !== null && endMin !== null) {
+    if (endMin <= startMin) {
+      isOvernight = true;
+      grossMinutes = 1440 - startMin + endMin;
+    } else {
+      isOvernight = false;
+      grossMinutes = endMin - startMin;
+    }
+  } else if (!Number.isFinite(grossMinutes) || grossMinutes <= 0) {
+    grossMinutes = 0;
+  }
+
+  const normalizedBreaks: ShiftDurationResult['breaks'] = [];
+  let paidBreakMinutes = 0;
+  let unpaidBreakMinutes = 0;
+  let productiveDeductedBreakMinutes = 0;
+
+  if (Array.isArray(breaks) && breaks.length > 0) {
+    for (let i = 0; i < breaks.length; i++) {
+      const b = breaks[i] || ({} as ShiftBreakConfig);
+      let dur = Number(b.duration_minutes || 0);
+      if ((!Number.isFinite(dur) || dur <= 0) && b.start_time && b.end_time) {
+        const bs = parseTimeToMinutes(b.start_time);
+        const be = parseTimeToMinutes(b.end_time);
+        if (bs !== null && be !== null) {
+          dur = be <= bs ? 1440 - bs + be : be - bs;
+        }
+      }
+      if (!Number.isFinite(dur) || dur < 0) dur = 0;
+      const isPaid = Boolean(b.is_paid);
+      const deductFromProductive = b.deduct_from_productive !== false;
+      normalizedBreaks.push({
+        name: String(b.name || `Break ${i + 1}`).trim(),
+        start_time: b.start_time ? String(b.start_time).trim() : undefined,
+        end_time: b.end_time ? String(b.end_time).trim() : undefined,
+        duration_minutes: Math.round(dur),
+        is_paid: isPaid,
+        deduct_from_productive: deductFromProductive,
+      });
+      if (isPaid) paidBreakMinutes += Math.round(dur);
+      else unpaidBreakMinutes += Math.round(dur);
+      if (deductFromProductive) productiveDeductedBreakMinutes += Math.round(dur);
+    }
+  } else {
+    const fbBreak = Math.max(0, Math.round(Number(fallbackBreakMinutes || 0)));
+    unpaidBreakMinutes = fbBreak;
+    productiveDeductedBreakMinutes = fbBreak;
+  }
+
+  const totalBreakMinutes = paidBreakMinutes + unpaidBreakMinutes;
+  const paidWorkingMinutes = Math.max(0, grossMinutes - unpaidBreakMinutes);
+  const availableProductiveMinutes = Math.max(0, grossMinutes - productiveDeductedBreakMinutes);
+
+  return {
+    start_time: String(startTime || '').trim(),
+    end_time: String(endTime || '').trim(),
+    is_overnight: isOvernight,
+    gross_minutes: Math.round(grossMinutes),
+    paid_break_minutes: Math.round(paidBreakMinutes),
+    unpaid_break_minutes: Math.round(unpaidBreakMinutes),
+    total_break_minutes: Math.round(totalBreakMinutes),
+    paid_working_minutes: Math.round(paidWorkingMinutes),
+    available_productive_minutes: Math.round(availableProductiveMinutes),
+    breaks: normalizedBreaks,
+  };
+}
+
+export interface DowntimeIntervalInput {
+  start_at: string | Date;
+  end_at?: string | Date | null;
+  duration_minutes?: number | null;
+}
+
+export interface MergedDowntimeResult {
+  total_minutes: number;
+  merged_intervals: Array<{ start_ms: number; end_ms: number; duration_minutes: number }>;
+}
+
+/**
+ * Merges overlapping downtime intervals for an employee within [windowStartMs, windowEndMs]
+ * so employee-specific, workstation-level, and department-level downtime NEVER double-deducts.
+ */
+export function computeNonOverlappingDowntimeMinutes(
+  intervals: DowntimeIntervalInput[],
+  windowStartMs: number,
+  windowEndMs: number
+): MergedDowntimeResult {
+  if (!Array.isArray(intervals) || intervals.length === 0 || windowEndMs <= windowStartMs) {
+    return { total_minutes: 0, merged_intervals: [] };
+  }
+
+  const clipped: Array<{ start_ms: number; end_ms: number }> = [];
+  for (const item of intervals) {
+    const s = new Date(item.start_at).getTime();
+    if (Number.isNaN(s)) continue;
+    let e: number;
+    if (item.end_at) {
+      e = new Date(item.end_at).getTime();
+    } else if (item.duration_minutes && Number(item.duration_minutes) > 0) {
+      e = s + Number(item.duration_minutes) * 60_000;
+    } else {
+      continue;
+    }
+    if (Number.isNaN(e) || e <= s) continue;
+
+    const cs = Math.max(windowStartMs, s);
+    const ce = Math.min(windowEndMs, e);
+    if (ce > cs) {
+      clipped.push({ start_ms: cs, end_ms: ce });
+    }
+  }
+
+  if (clipped.length === 0) {
+    return { total_minutes: 0, merged_intervals: [] };
+  }
+
+  clipped.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+
+  const merged: Array<{ start_ms: number; end_ms: number; duration_minutes: number }> = [];
+  let curStart = clipped[0].start_ms;
+  let curEnd = clipped[0].end_ms;
+
+  for (let i = 1; i < clipped.length; i++) {
+    const next = clipped[i];
+    if (next.start_ms <= curEnd) {
+      curEnd = Math.max(curEnd, next.end_ms);
+    } else {
+      merged.push({
+        start_ms: curStart,
+        end_ms: curEnd,
+        duration_minutes: round2((curEnd - curStart) / 60_000),
+      });
+      curStart = next.start_ms;
+      curEnd = next.end_ms;
+    }
+  }
+  merged.push({
+    start_ms: curStart,
+    end_ms: curEnd,
+    duration_minutes: round2((curEnd - curStart) / 60_000),
+  });
+
+  const totalMinutes = round2(merged.reduce((acc, m) => acc + (m.end_ms - m.start_ms) / 60_000, 0));
+  return { total_minutes: totalMinutes, merged_intervals: merged };
+}
+
+export interface OvertimeBoundarySplitResult {
+  gross_overtime_minutes: number;
+  overlap_removed_minutes: number;
+  net_overtime_minutes: number;
+  crosses_midnight: boolean;
+  net_overtime_segments: Array<{ start_ms: number; end_ms: number; duration_minutes: number }>;
+}
+
+/**
+ * Separates overtime window from normal shift window so normal working hours
+ * and overtime hours are NEVER double-counted. Handles before-shift, after-shift,
+ * overnight crossing midnight, and non-working-day overtime.
+ */
+export function splitOvertimeBoundaryMinutes(
+  otWindow: { start_at: string | Date; end_at: string | Date },
+  normalWindow?: { start_at: string | Date; end_at: string | Date } | null
+): OvertimeBoundarySplitResult {
+  const otStart = new Date(otWindow.start_at).getTime();
+  const otEnd = new Date(otWindow.end_at).getTime();
+  if (Number.isNaN(otStart) || Number.isNaN(otEnd) || otEnd <= otStart) {
+    return {
+      gross_overtime_minutes: 0,
+      overlap_removed_minutes: 0,
+      net_overtime_minutes: 0,
+      crosses_midnight: false,
+      net_overtime_segments: [],
+    };
+  }
+
+  const grossMins = round2((otEnd - otStart) / 60_000);
+  const startDay = new Date(otStart).toISOString().slice(0, 10);
+  const endDay = new Date(otEnd).toISOString().slice(0, 10);
+  const crossesMidnight = startDay !== endDay;
+
+  if (!normalWindow) {
+    return {
+      gross_overtime_minutes: grossMins,
+      overlap_removed_minutes: 0,
+      net_overtime_minutes: grossMins,
+      crosses_midnight: crossesMidnight,
+      net_overtime_segments: [{ start_ms: otStart, end_ms: otEnd, duration_minutes: grossMins }],
+    };
+  }
+
+  const nStart = new Date(normalWindow.start_at).getTime();
+  const nEnd = new Date(normalWindow.end_at).getTime();
+  if (Number.isNaN(nStart) || Number.isNaN(nEnd) || nEnd <= nStart || nEnd <= otStart || nStart >= otEnd) {
+    return {
+      gross_overtime_minutes: grossMins,
+      overlap_removed_minutes: 0,
+      net_overtime_minutes: grossMins,
+      crosses_midnight: crossesMidnight,
+      net_overtime_segments: [{ start_ms: otStart, end_ms: otEnd, duration_minutes: grossMins }],
+    };
+  }
+
+  const overlapStart = Math.max(otStart, nStart);
+  const overlapEnd = Math.min(otEnd, nEnd);
+  const overlapMins = round2(Math.max(0, (overlapEnd - overlapStart) / 60_000));
+
+  const segments: Array<{ start_ms: number; end_ms: number; duration_minutes: number }> = [];
+  if (otStart < overlapStart) {
+    segments.push({
+      start_ms: otStart,
+      end_ms: overlapStart,
+      duration_minutes: round2((overlapStart - otStart) / 60_000),
+    });
+  }
+  if (overlapEnd < otEnd) {
+    segments.push({
+      start_ms: overlapEnd,
+      end_ms: otEnd,
+      duration_minutes: round2((otEnd - overlapEnd) / 60_000),
+    });
+  }
+
+  const netMins = round2(segments.reduce((acc, s) => acc + s.duration_minutes, 0));
+  return {
+    gross_overtime_minutes: grossMins,
+    overlap_removed_minutes: overlapMins,
+    net_overtime_minutes: netMins,
+    crosses_midnight: crossesMidnight,
+    net_overtime_segments: segments,
+  };
+}
+
+export interface OvertimePerformanceSummaryInput {
+  normal_submitted_qty: number;
+  normal_accepted_qty: number;
+  normal_std_minutes_gross: number;
+  normal_std_minutes_accepted: number;
+  normal_available_minutes: number;
+  overtime_submitted_qty: number;
+  overtime_accepted_qty: number;
+  overtime_rejected_qty: number;
+  overtime_rework_qty: number;
+  overtime_std_minutes_gross: number;
+  overtime_std_minutes_accepted: number;
+  overtime_gross_minutes: number;
+  overtime_downtime_minutes: number;
+  productivity_metric_mode: ScoringPolicyConfig['productivity_metric_mode'];
+}
+
+export interface OvertimePerformanceSummaryResult {
+  normal_output_qty: number;
+  normal_accepted_qty: number;
+  normal_available_minutes: number;
+  normal_productivity_pct: number;
+  overtime_output_qty: number;
+  overtime_accepted_qty: number;
+  overtime_rejected_qty: number;
+  overtime_rework_qty: number;
+  overtime_gross_minutes: number;
+  overtime_downtime_minutes: number;
+  overtime_eligible_productive_minutes: number;
+  overtime_productivity_pct: number;
+  overtime_quality_pct: number | null;
+  combined_output_qty: number;
+}
+
+/**
+ * Computes separate normal-hour vs. overtime productivity & quality summaries
+ * so overtime work never inflates normal productivity scores and overtime
+ * approved downtime is properly deducted from overtime eligible minutes.
+ */
+export function calculateOvertimePerformanceSummary(
+  input: OvertimePerformanceSummaryInput
+): OvertimePerformanceSummaryResult {
+  const normalAvail = Math.max(0, Number(input.normal_available_minutes || 0));
+  const normalEarned =
+    input.productivity_metric_mode === 'accepted_output'
+      ? Number(input.normal_std_minutes_accepted || 0)
+      : Number(input.normal_std_minutes_gross || 0);
+  const normalProdPct = normalAvail > 0 ? round2((normalEarned / normalAvail) * 100) : 0;
+
+  const otGross = Math.max(0, Number(input.overtime_gross_minutes || 0));
+  const otDowntime = Math.max(0, Math.min(otGross, Number(input.overtime_downtime_minutes || 0)));
+  const otEligible = round2(Math.max(0, otGross - otDowntime));
+
+  const otEarned =
+    input.productivity_metric_mode === 'accepted_output'
+      ? Number(input.overtime_std_minutes_accepted || 0)
+      : Number(input.overtime_std_minutes_gross || 0);
+  const otProdPct = otEligible > 0 ? round2((otEarned / otEligible) * 100) : 0;
+
+  const otInspected =
+    Number(input.overtime_accepted_qty || 0) +
+    Number(input.overtime_rejected_qty || 0) +
+    Number(input.overtime_rework_qty || 0);
+  const otQualPct =
+    otInspected > 0 ? round2((Number(input.overtime_accepted_qty || 0) / otInspected) * 100) : null;
+
+  return {
+    normal_output_qty: round2(Number(input.normal_submitted_qty || 0)),
+    normal_accepted_qty: round2(Number(input.normal_accepted_qty || 0)),
+    normal_available_minutes: round2(normalAvail),
+    normal_productivity_pct: normalProdPct,
+    overtime_output_qty: round2(Number(input.overtime_submitted_qty || 0)),
+    overtime_accepted_qty: round2(Number(input.overtime_accepted_qty || 0)),
+    overtime_rejected_qty: round2(Number(input.overtime_rejected_qty || 0)),
+    overtime_rework_qty: round2(Number(input.overtime_rework_qty || 0)),
+    overtime_gross_minutes: round2(otGross),
+    overtime_downtime_minutes: round2(otDowntime),
+    overtime_eligible_productive_minutes: otEligible,
+    overtime_productivity_pct: otProdPct,
+    overtime_quality_pct: otQualPct,
+    combined_output_qty: round2(Number(input.normal_submitted_qty || 0) + Number(input.overtime_submitted_qty || 0)),
+  };
+}
+

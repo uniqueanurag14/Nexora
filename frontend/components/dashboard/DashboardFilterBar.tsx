@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, Download, FileSpreadsheet, FileText, Filter, RefreshCw, RotateCcw } from 'lucide-react';
+import { Calendar, FileSpreadsheet, FileText, Filter, RefreshCw, RotateCcw } from 'lucide-react';
 
 export interface DashboardFilterState {
   period: string;
@@ -28,6 +28,7 @@ interface DashboardFilterBarProps {
   filters: DashboardFilterState;
   options: DashboardFilterOptions;
   scope: 'company' | 'department' | 'self';
+  widgetAccess?: Record<string, boolean>;
   canExportExcel: boolean;
   canExportPdf: boolean;
   isLoading: boolean;
@@ -50,10 +51,14 @@ const DATE_PRESETS = [
   { value: 'custom', label: 'Custom Range' },
 ];
 
+const SELECT_CLS =
+  'w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/70 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#0084CC] focus:ring-2 focus:ring-[#0084CC]/20 disabled:opacity-60 transition-colors';
+
 export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
   filters,
   options,
   scope,
+  widgetAccess = {},
   canExportExcel,
   canExportPdf,
   isLoading,
@@ -67,17 +72,48 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
     onChange({ ...filters, [key]: value });
   };
 
+  // Only render filter dimensions that actually exist in the database AND apply to the user's authorized widgets
+  const showDepartment = scope !== 'self' && options.departments.length > 0;
+  const showEmployee = scope !== 'self' && options.employees.length > 0;
+  const showOperation = options.operations.length > 0;
+  const showProduct =
+    options.products.length > 0 &&
+    Boolean(
+      widgetAccess.production_analytics ||
+        widgetAccess.production_summary ||
+        widgetAccess.product_readiness ||
+        widgetAccess.production_forecast ||
+        widgetAccess.quality_reports ||
+        widgetAccess.employee_performance
+    );
+  const showOrder =
+    options.production_orders.length > 0 &&
+    Boolean(
+      widgetAccess.production_analytics ||
+        widgetAccess.production_summary ||
+        widgetAccess.product_readiness ||
+        widgetAccess.production_forecast
+    );
+  const showShift = options.shifts.length > 0;
+  const showQuality = Boolean(
+    widgetAccess.quality_reports ||
+      widgetAccess.production_analytics ||
+      widgetAccess.production_summary ||
+      widgetAccess.employee_performance
+  );
+
   return (
     <section
       aria-label="Dashboard Filters"
-      className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5 transition-colors"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-          <Filter className="w-3.5 h-3.5 text-sky-700" />
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+          <Filter className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
           <span>Interactive Analytics Filters</span>
-          <span className="text-slate-400 font-normal">
-            • Scope: <strong className="text-slate-700 uppercase">{scope}</strong>
+          <span className="text-slate-400 dark:text-slate-500 font-normal">
+            · Scope:{' '}
+            <strong className="text-slate-700 dark:text-slate-200 uppercase font-mono text-[11px]">{scope}</strong>
           </span>
         </div>
 
@@ -85,7 +121,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
@@ -95,7 +131,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
@@ -106,7 +142,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
               type="button"
               onClick={() => onExport('xlsx')}
               disabled={isExporting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               Export Excel
@@ -118,7 +154,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
               type="button"
               onClick={() => onExport('pdf')}
               disabled={isExporting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
             >
               <FileText className="w-3.5 h-3.5" />
               Export PDF
@@ -128,17 +164,12 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
-        {/* Date Preset */}
         <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">
+          <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
             <Calendar className="w-3 h-3 inline mr-1" />
             Date Period
           </span>
-          <select
-            value={filters.period}
-            onChange={(e) => update('period', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
+          <select value={filters.period} onChange={(e) => update('period', e.target.value)} className={SELECT_CLS}>
             {DATE_PRESETS.map((p) => (
               <option key={p.value} value={p.value}>
                 {p.label}
@@ -147,39 +178,37 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
           </select>
         </label>
 
-        {/* Custom Dates when Custom selected */}
         {filters.period === 'custom' && (
           <>
             <label className="block">
-              <span className="block text-[11px] font-medium text-slate-500 mb-1">Start Date</span>
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Start Date</span>
               <input
                 type="date"
                 value={filters.start_date}
                 onChange={(e) => update('start_date', e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
+                className={SELECT_CLS}
               />
             </label>
             <label className="block">
-              <span className="block text-[11px] font-medium text-slate-500 mb-1">End Date</span>
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">End Date</span>
               <input
                 type="date"
                 value={filters.end_date}
                 onChange={(e) => update('end_date', e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
+                className={SELECT_CLS}
               />
             </label>
           </>
         )}
 
-        {/* Department (hidden for self scope) */}
-        {scope !== 'self' && (
+        {showDepartment && (
           <label className="block">
-            <span className="block text-[11px] font-medium text-slate-500 mb-1">Department</span>
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Department</span>
             <select
               value={filters.department_id}
               onChange={(e) => update('department_id', e.target.value)}
               disabled={scope === 'department' && options.departments.length <= 1}
-              className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600 disabled:bg-slate-50"
+              className={SELECT_CLS}
             >
               {scope === 'company' && <option value="">All Departments</option>}
               {options.departments.map((d) => (
@@ -191,14 +220,13 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
           </label>
         )}
 
-        {/* Employee (hidden for self scope) */}
-        {scope !== 'self' && (
+        {showEmployee && (
           <label className="block">
-            <span className="block text-[11px] font-medium text-slate-500 mb-1">Employee</span>
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Employee</span>
             <select
               value={filters.employee_id}
               onChange={(e) => update('employee_id', e.target.value)}
-              className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
+              className={SELECT_CLS}
             >
               <option value="">All Employees</option>
               {options.employees.map((e) => (
@@ -210,89 +238,98 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
           </label>
         )}
 
-        {/* Operation */}
-        <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">Operation</span>
-          <select
-            value={filters.operation_id}
-            onChange={(e) => update('operation_id', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
-            <option value="">All Operations</option>
-            {options.operations.map((o) => (
-              <option key={o.id} value={String(o.id)}>
-                {o.code} — {o.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {showOperation && (
+          <label className="block">
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Operation</span>
+            <select
+              value={filters.operation_id}
+              onChange={(e) => update('operation_id', e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">All Operations</option>
+              {options.operations.map((o) => (
+                <option key={o.id} value={String(o.id)}>
+                  {o.code} — {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
-        {/* Product */}
-        <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">Product</span>
-          <select
-            value={filters.product_id}
-            onChange={(e) => update('product_id', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
-            <option value="">All Products</option>
-            {options.products.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {showProduct && (
+          <label className="block">
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Product</span>
+            <select
+              value={filters.product_id}
+              onChange={(e) => update('product_id', e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">All Products</option>
+              {options.products.map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
-        {/* Production Order */}
-        <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">Production Order</span>
-          <select
-            value={filters.production_order_id}
-            onChange={(e) => update('production_order_id', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
-            <option value="">All Orders</option>
-            {options.production_orders.map((o) => (
-              <option key={o.id} value={String(o.id)}>
-                {o.order_number}
-              </option>
-            ))}
-          </select>
-        </label>
+        {showOrder && (
+          <label className="block">
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Production Order
+            </span>
+            <select
+              value={filters.production_order_id}
+              onChange={(e) => update('production_order_id', e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">All Orders</option>
+              {options.production_orders.map((o) => (
+                <option key={o.id} value={String(o.id)}>
+                  {o.order_number}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
-        {/* Shift */}
-        <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">Shift</span>
-          <select
-            value={filters.shift_id}
-            onChange={(e) => update('shift_id', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
-            <option value="">All Shifts</option>
-            {options.shifts.map((s) => (
-              <option key={s.id} value={String(s.id)}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {showShift && (
+          <label className="block">
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">Shift</span>
+            <select
+              value={filters.shift_id}
+              onChange={(e) => update('shift_id', e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">All Shifts</option>
+              {options.shifts.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
-        {/* Quality Status */}
-        <label className="block">
-          <span className="block text-[11px] font-medium text-slate-500 mb-1">Quality Status</span>
-          <select
-            value={filters.quality_status}
-            onChange={(e) => update('quality_status', e.target.value)}
-            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-sky-600"
-          >
-            <option value="">All Statuses</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="rework">Rework</option>
-            <option value="pending">Pending Inspection</option>
-          </select>
-        </label>
+        {showQuality && (
+          <label className="block">
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Quality Status
+            </span>
+            <select
+              value={filters.quality_status}
+              onChange={(e) => update('quality_status', e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">All Statuses</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="rework">Rework</option>
+              <option value="pending">Pending Inspection</option>
+            </select>
+          </label>
+        )}
       </div>
     </section>
   );

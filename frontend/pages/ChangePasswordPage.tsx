@@ -89,22 +89,22 @@ export const ChangePasswordPage: React.FC = () => {
       <PageHeader
         title="Change Password"
         description="Update your account credentials. All other active sessions will be safely terminated."
-        icon={<KeyRound className="w-5 h-5 text-sky-600" />}
+        icon={<KeyRound className="w-5 h-5 text-sky-600 dark:text-sky-400" />}
       />
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
         {isSuccess ? (
           <div className="text-center py-8 space-y-4">
-            <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto">
+            <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7" />
             </div>
-            <h2 className="text-lg font-bold text-slate-900">Password Changed Successfully</h2>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Password Changed Successfully</h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               Your password has been securely updated in the database. All other active sessions have been invalidated.
             </p>
             <button
               onClick={() => setIsSuccess(false)}
-              className="mt-4 px-4 py-2 text-xs font-semibold rounded-xl bg-slate-900 text-white hover:bg-slate-800 transition-colors"
+              className="mt-4 px-4 py-2 text-xs font-semibold rounded-xl bg-slate-900 dark:bg-sky-600 text-white hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors"
             >
               Update Again
             </button>
@@ -114,7 +114,7 @@ export const ChangePasswordPage: React.FC = () => {
             {generalError && (
               <div
                 role="alert"
-                className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2"
+                className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-medium flex items-center gap-2"
               >
                 <div className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0" />
                 <span>{generalError}</span>
@@ -143,17 +143,17 @@ export const ChangePasswordPage: React.FC = () => {
                     setCurrentPassword(e.target.value);
                     if (currentError) setCurrentError(null);
                   }}
-                  className={`block w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border transition-all ${
+                  className={`block w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border transition-all text-slate-900 dark:text-slate-100 ${
                     currentError
-                      ? 'border-rose-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-100'
+                      ? 'border-rose-300 dark:border-rose-800/70 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 dark:focus:ring-rose-500/30 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-500/30'
                   }`}
                   placeholder="••••••••••••"
                 />
                 <button
                   type="button"
                   onClick={() => setShowCurrent(!showCurrent)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   aria-label={showCurrent ? 'Hide password' : 'Show password'}
                 >
                   {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -183,17 +183,17 @@ export const ChangePasswordPage: React.FC = () => {
                     setNewPassword(e.target.value);
                     if (newError) setNewError(null);
                   }}
-                  className={`block w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border transition-all ${
+                  className={`block w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl border transition-all text-slate-900 dark:text-slate-100 ${
                     newError
-                      ? 'border-rose-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-100'
+                      ? 'border-rose-300 dark:border-rose-800/70 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 dark:focus:ring-rose-500/30 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-500/30'
                   }`}
                   placeholder="Min 8 chars, Aa1!"
                 />
                 <button
                   type="button"
                   onClick={() => setShowNew(!showNew)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   aria-label={showNew ? 'Hide password' : 'Show password'}
                 >
                   {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -214,14 +214,14 @@ export const ChangePasswordPage: React.FC = () => {
                               : pwStrength.score >= 3
                               ? 'bg-sky-500'
                               : 'bg-amber-500'
-                            : 'bg-slate-200'
+                            : 'bg-slate-200 dark:bg-slate-700'
                         }`}
                       />
                     ))}
                   </div>
-                  <div className="text-[11px] text-slate-500 flex justify-between">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex justify-between">
                     <span>Upper, lower, digit & special symbol</span>
-                    <span className="font-semibold capitalize text-slate-700">{pwStrength.strength}</span>
+                    <span className="font-semibold capitalize text-slate-700 dark:text-slate-300">{pwStrength.strength}</span>
                   </div>
                 </div>
               )}
@@ -248,10 +248,10 @@ export const ChangePasswordPage: React.FC = () => {
                     setConfirmPassword(e.target.value);
                     if (confirmError) setConfirmError(null);
                   }}
-                  className={`block w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm rounded-xl border transition-all ${
+                  className={`block w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm rounded-xl border transition-all text-slate-900 dark:text-slate-100 ${
                     confirmError
-                      ? 'border-rose-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 bg-rose-50/20'
-                      : 'border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-100'
+                      ? 'border-rose-300 dark:border-rose-800/70 focus:border-rose-500 focus:ring-2 focus:ring-rose-100 dark:focus:ring-rose-500/30 bg-rose-50/20 dark:bg-rose-950/40'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-500/30'
                   }`}
                   placeholder="Repeat new password"
                 />
@@ -260,14 +260,14 @@ export const ChangePasswordPage: React.FC = () => {
 
             <div className="pt-2 flex items-center justify-between">
               <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Bcrypt encrypted & hashed</span>
               </div>
 
               <button
                 type="submit"
                 disabled={isLoading}
-                className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-sm disabled:opacity-50"
+                className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors shadow-sm disabled:opacity-50"
               >
                 {isLoading ? 'Updating Password...' : 'Update Password'}
               </button>

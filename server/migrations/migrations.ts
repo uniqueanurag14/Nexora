@@ -1206,4 +1206,651 @@ export const NEXORA_MIGRATIONS: MigrationDefinition[] = [
         ON dashboard_notification_reads (user_id, read_at DESC)`,
     ],
   },
+  {
+    version: '006_operation_performance_enhancements',
+    name: 'Operation Standard Time Units, Optional Product Assignment, Rework Time, Policy Version History & Performance Snapshots',
+    description:
+      'Extends Operation Master for Minutes/Seconds time units and standard approvers, makes product_id optional where applicable on employee operation assignments, quality inspections, and task sessions, tracks rework_minutes, adds scoring policy version history, historical employee performance snapshots, and Annual Employee Recognition reward category. Strictly zero seed or dummy data.',
+    statements: [
+      // 1. Support both Minutes and Seconds time_unit + original entered standard_time_value on manufacturing_operations
+      `ALTER TABLE manufacturing_operations ADD COLUMN IF NOT EXISTS standard_time_value NUMERIC(12, 4)`,
+      `UPDATE manufacturing_operations SET standard_time_value = standard_time_minutes WHERE standard_time_value IS NULL`,
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        FOR con_name IN
+          SELECT c.conname
+          FROM pg_constraint c
+          WHERE c.conrelid = 'manufacturing_operations'::regclass
+            AND c.contype = 'c'
+            AND pg_get_constraintdef(c.oid) ILIKE '%time_unit%'
+        LOOP
+          EXECUTE format('ALTER TABLE manufacturing_operations DROP CONSTRAINT %I', con_name);
+        END LOOP;
+        ALTER TABLE manufacturing_operations
+          ADD CONSTRAINT chk_manufacturing_operations_time_unit
+          CHECK (time_unit IN ('Minutes', 'Seconds'));
+      END $$;`,
+
+      // 2. Extend operation_standard_history with time_unit, standard_time_value, and approved_by
+      `ALTER TABLE operation_standard_history ADD COLUMN IF NOT EXISTS time_unit VARCHAR(20) NOT NULL DEFAULT 'Minutes'`,
+      `ALTER TABLE operation_standard_history ADD COLUMN IF NOT EXISTS standard_time_value NUMERIC(12, 4)`,
+      `ALTER TABLE operation_standard_history ADD COLUMN IF NOT EXISTS approved_by VARCHAR(255)`,
+      `UPDATE operation_standard_history SET standard_time_value = standard_time_minutes WHERE standard_time_value IS NULL`,
+      `UPDATE operation_standard_history SET approved_by = changed_by WHERE approved_by IS NULL`,
+
+      // 3. Make product_id optional on employee_operation_assignments, quality inspections, and task sessions; track standard_time_version_id & rework_minutes
+      `ALTER TABLE employee_operation_assignments ALTER COLUMN product_id DROP NOT NULL`,
+      `ALTER TABLE employee_operation_assignments ADD COLUMN IF NOT EXISTS standard_time_version_id BIGINT REFERENCES operation_standard_history(id) ON DELETE SET NULL`,
+      `ALTER TABLE operation_quality_inspections ALTER COLUMN product_id DROP NOT NULL`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS rework_minutes NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rework_minutes >= 0)`,
+      `ALTER TABLE task_time_sessions ALTER COLUMN product_id DROP NOT NULL`,
+
+      // 4. Extend performance_scoring_policies with max_final_score_scale & version_number + default productivity_metric_mode = 'gross_output'
+      `ALTER TABLE performance_scoring_policies ALTER COLUMN productivity_metric_mode SET DEFAULT 'gross_output'`,
+      `ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS max_final_score_scale NUMERIC(6, 2) NOT NULL DEFAULT 100.00 CHECK (max_final_score_scale >= 100 AND max_final_score_scale <= 200)`,
+      `ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS version_number INT NOT NULL DEFAULT 1`,
+
+      // 5. Scoring Policy Version History (preserves rule version for historical audits)
+      `CREATE TABLE IF NOT EXISTS performance_scoring_policy_history (
+        id BIGSERIAL PRIMARY KEY,
+        policy_id INT REFERENCES performance_scoring_policies(id) ON DELETE SET NULL,
+        policy_name VARCHAR(120) NOT NULL,
+        version_number INT NOT NULL DEFAULT 1,
+        productivity_weight NUMERIC(5, 2) NOT NULL,
+        quality_weight NUMERIC(5, 2) NOT NULL,
+        consistency_weight NUMERIC(5, 2) NOT NULL,
+        productivity_metric_mode VARCHAR(30) NOT NULL,
+        quality_metric_mode VARCHAR(30) NOT NULL,
+        max_productivity_score_cap NUMERIC(6, 2) NOT NULL,
+        max_final_score_scale NUMERIC(6, 2) NOT NULL DEFAULT 100.00,
+        consistency_min_productivity_pct NUMERIC(5, 2) NOT NULL,
+        consistency_min_quality_pct NUMERIC(5, 2) NOT NULL,
+        min_eligible_workdays_weekly INT NOT NULL,
+        min_eligible_workdays_monthly INT NOT NULL,
+        min_reward_productivity_pct NUMERIC(5, 2) NOT NULL,
+        min_reward_quality_pct NUMERIC(5, 2) NOT NULL,
+        hardware_debounce_seconds INT NOT NULL DEFAULT 2,
+        scoring_bands JSONB NOT NULL DEFAULT '[]'::jsonb,
+        approved_by VARCHAR(255) NOT NULL,
+        effective_from TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        effective_to TIMESTAMPTZ DEFAULT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_scoring_policy_history_eff
+        ON performance_scoring_policy_history (effective_from DESC, id DESC)`,
+
+      // 6. Historical Employee Performance Snapshots (reproducible historical evaluations linked to rule version)
+      `CREATE TABLE IF NOT EXISTS employee_performance_snapshots (
+        id BIGSERIAL PRIMARY KEY,
+        snapshot_code VARCHAR(64) UNIQUE NOT NULL,
+        period_type VARCHAR(20) NOT NULL CHECK (period_type IN ('daily', 'weekly', 'monthly', 'custom')),
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE RESTRICT,
+        emp_id VARCHAR(50) NOT NULL,
+        department_id INT REFERENCES departments(id) ON DELETE SET NULL,
+        policy_version_id BIGINT REFERENCES performance_scoring_policy_history(id) ON DELETE SET NULL,
+        policy_version_number INT NOT NULL DEFAULT 1,
+        time_basis VARCHAR(40) NOT NULL DEFAULT 'scheduled_assignment_shift',
+        is_provisional BOOLEAN NOT NULL DEFAULT FALSE,
+        provisional_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+        available_productive_minutes NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        submitted_qty NUMERIC(14, 4) NOT NULL DEFAULT 0,
+        final_accepted_qty NUMERIC(14, 4) NOT NULL DEFAULT 0,
+        gross_productivity_pct NUMERIC(8, 2) NOT NULL DEFAULT 0,
+        accepted_productivity_pct NUMERIC(8, 2) NOT NULL DEFAULT 0,
+        first_pass_quality_pct NUMERIC(8, 2),
+        final_acceptance_pct NUMERIC(8, 2),
+        consistency_pct NUMERIC(8, 2) NOT NULL DEFAULT 0,
+        final_score NUMERIC(8, 2) NOT NULL DEFAULT 0,
+        scoring_band VARCHAR(60) NOT NULL DEFAULT 'Evaluated',
+        reward_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+        breakdown_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        generated_by VARCHAR(255) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_perf_snapshots_period_emp
+        ON employee_performance_snapshots (period_type, period_start DESC, employee_id)`,
+
+      // 7. Extend reward categories & frequencies to support Annual Employee Recognition
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        FOR con_name IN
+          SELECT c.conname
+          FROM pg_constraint c
+          WHERE c.conrelid = 'employee_reward_rules'::regclass
+            AND c.contype = 'c'
+            AND (pg_get_constraintdef(c.oid) ILIKE '%category%' OR pg_get_constraintdef(c.oid) ILIKE '%frequency%')
+        LOOP
+          EXECUTE format('ALTER TABLE employee_reward_rules DROP CONSTRAINT %I', con_name);
+        END LOOP;
+        ALTER TABLE employee_reward_rules
+          ADD CONSTRAINT chk_employee_reward_rules_category
+          CHECK (category IN (
+            'best_employee_day',
+            'best_employee_week',
+            'best_employee_month',
+            'best_performer_operation',
+            'best_quality_performer',
+            'most_consistent_employee',
+            'annual_recognition',
+            'overall_best_employee'
+          ));
+        ALTER TABLE employee_reward_rules
+          ADD CONSTRAINT chk_employee_reward_rules_frequency
+          CHECK (frequency IN ('daily', 'weekly', 'monthly', 'annual', 'custom'));
+      END $$;`,
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        FOR con_name IN
+          SELECT c.conname
+          FROM pg_constraint c
+          WHERE c.conrelid = 'employee_reward_records'::regclass
+            AND c.contype = 'c'
+            AND pg_get_constraintdef(c.oid) ILIKE '%period_type%'
+        LOOP
+          EXECUTE format('ALTER TABLE employee_reward_records DROP CONSTRAINT %I', con_name);
+        END LOOP;
+        ALTER TABLE employee_reward_records
+          ADD CONSTRAINT chk_employee_reward_records_period_type
+          CHECK (period_type IN ('daily', 'weekly', 'monthly', 'annual', 'custom'));
+      END $$;`,
+    ],
+  },
+  {
+    version: '007_phase1_completion',
+    name: 'Phase 1 Completion: Employee History, Configurable BOM Dependencies, Defect Master & Attachments, WIP Adjustments, Forecast Calendar/Accuracy, Reward Disbursement, Scheduled Reports & Filter Presets',
+    description:
+      'Strictly additive, rollback-safe PostgreSQL schema extensions for Phase 1 completion: employee_edit_history, BOM predecessor/parallel fields & product_bom_revision_history, quality_defect_reasons, QC hold/release & quality_inspection_attachments, WIP transfer target/reason columns, manufacturing_calendar_settings, manufacturing_holidays, production_forecast_history, reward disbursement metadata, scheduled_report_configs, scheduled_report_runs, and dashboard_filter_presets. Strictly zero seed or dummy data.',
+    statements: [
+      // 1. User Management: Employee Edit History
+      `CREATE TABLE IF NOT EXISTS employee_edit_history (
+        id BIGSERIAL PRIMARY KEY,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE CASCADE,
+        emp_id VARCHAR(50) NOT NULL,
+        action VARCHAR(50) NOT NULL,
+        changed_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
+        before_values JSONB,
+        after_values JSONB,
+        changed_by VARCHAR(255) NOT NULL,
+        ip_address VARCHAR(80),
+        reason TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_edit_history_emp
+        ON employee_edit_history (employee_id, created_at DESC)`,
+
+      // 2. Operations & Product BOM: Predecessor, Parallel Group, Version & BOM Revision History
+      `ALTER TABLE product_operation_structures ADD COLUMN IF NOT EXISTS predecessor_operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL`,
+      `ALTER TABLE product_operation_structures ADD COLUMN IF NOT EXISTS parallel_group VARCHAR(60)`,
+      `ALTER TABLE product_operation_structures ADD COLUMN IF NOT EXISTS bom_version INT NOT NULL DEFAULT 1`,
+      `CREATE TABLE IF NOT EXISTS product_bom_revision_history (
+        id BIGSERIAL PRIMARY KEY,
+        product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        structure_id INT,
+        revision_number INT NOT NULL DEFAULT 1,
+        action VARCHAR(30) NOT NULL CHECK (action IN ('created', 'updated', 'removed')),
+        change_reason TEXT DEFAULT '',
+        before_snapshot JSONB,
+        after_snapshot JSONB,
+        changed_by VARCHAR(255) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_prod_bom_rev_product
+        ON product_bom_revision_history (product_id, created_at DESC)`,
+
+      // 3. Quality Inspection: Defect Reason Master, Batch QC Hold/Release & Evidence Attachments
+      `CREATE TABLE IF NOT EXISTS quality_defect_reasons (
+        id SERIAL PRIMARY KEY,
+        reason_code VARCHAR(50) UNIQUE NOT NULL,
+        reason_name VARCHAR(180) NOT NULL,
+        category VARCHAR(80) NOT NULL DEFAULT 'Workmanship',
+        severity VARCHAR(20) NOT NULL DEFAULT 'major' CHECK (severity IN ('minor', 'major', 'critical')),
+        default_operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL,
+        description TEXT DEFAULT '',
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_qc_defect_reasons_active
+        ON quality_defect_reasons (is_active, category)`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS defect_reason_id INT REFERENCES quality_defect_reasons(id) ON DELETE SET NULL`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS defect_category VARCHAR(80) DEFAULT ''`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS qc_hold_status VARCHAR(30) NOT NULL DEFAULT 'released' CHECK (qc_hold_status IN ('released', 'on_hold'))`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS hold_reason TEXT DEFAULT ''`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS released_by VARCHAR(255)`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ`,
+      `CREATE TABLE IF NOT EXISTS quality_inspection_attachments (
+        id BIGSERIAL PRIMARY KEY,
+        file_uid VARCHAR(120) UNIQUE NOT NULL,
+        inspection_id BIGINT NOT NULL REFERENCES operation_quality_inspections(id) ON DELETE CASCADE,
+        original_filename VARCHAR(255) NOT NULL,
+        stored_filename VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(80) NOT NULL,
+        file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0),
+        caption TEXT DEFAULT '',
+        uploaded_by VARCHAR(255) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_qc_attachments_inspection
+        ON quality_inspection_attachments (inspection_id, created_at DESC)`,
+
+      // 4. Production Readiness & WIP: Target Operation & Reason for Transfers/Adjustments
+      `ALTER TABLE wip_quantity_transactions ADD COLUMN IF NOT EXISTS target_operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL`,
+      `ALTER TABLE wip_quantity_transactions ADD COLUMN IF NOT EXISTS reason TEXT DEFAULT ''`,
+
+      // 5. Forecasting & Bottlenecks: Configurable Calendar, Holidays & Forecast Accuracy History
+      `CREATE TABLE IF NOT EXISTS manufacturing_calendar_settings (
+        id SERIAL PRIMARY KEY,
+        setting_name VARCHAR(120) NOT NULL DEFAULT 'Standard Plant Calendar',
+        working_days_per_week INT NOT NULL DEFAULT 6 CHECK (working_days_per_week >= 1 AND working_days_per_week <= 7),
+        working_days_per_month INT NOT NULL DEFAULT 26 CHECK (working_days_per_month >= 1 AND working_days_per_month <= 31),
+        default_shift_minutes INT NOT NULL DEFAULT 480 CHECK (default_shift_minutes > 0 AND default_shift_minutes <= 1440),
+        planned_break_minutes INT NOT NULL DEFAULT 30 CHECK (planned_break_minutes >= 0 AND planned_break_minutes < default_shift_minutes),
+        approved_downtime_minutes INT NOT NULL DEFAULT 0 CHECK (approved_downtime_minutes >= 0),
+        working_weekdays JSONB NOT NULL DEFAULT '["Mon","Tue","Wed","Thu","Fri","Sat"]'::jsonb,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        updated_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS manufacturing_holidays (
+        id SERIAL PRIMARY KEY,
+        holiday_date DATE UNIQUE NOT NULL,
+        name VARCHAR(180) NOT NULL,
+        is_planned_shutdown BOOLEAN NOT NULL DEFAULT FALSE,
+        notes TEXT DEFAULT '',
+        created_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_mfg_holidays_date
+        ON manufacturing_holidays (holiday_date ASC)`,
+      `CREATE TABLE IF NOT EXISTS production_forecast_history (
+        id BIGSERIAL PRIMARY KEY,
+        production_order_id INT REFERENCES work_orders(id) ON DELETE CASCADE,
+        product_id INT REFERENCES products(id) ON DELETE SET NULL,
+        forecast_date DATE NOT NULL DEFAULT CURRENT_DATE,
+        forecasted_daily_output NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        forecasted_weekly_output NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        forecasted_monthly_output NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        actual_daily_output NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        accuracy_pct NUMERIC(6, 2),
+        bottleneck_operation_name VARCHAR(180),
+        estimated_days_remaining NUMERIC(10, 2),
+        created_by VARCHAR(255) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_prod_forecast_hist_order
+        ON production_forecast_history (production_order_id, forecast_date DESC)`,
+
+      // 6. Best Employee & Rewards: Disbursement Metadata
+      `ALTER TABLE employee_reward_records ADD COLUMN IF NOT EXISTS disbursed_by VARCHAR(255)`,
+      `ALTER TABLE employee_reward_records ADD COLUMN IF NOT EXISTS disbursed_at TIMESTAMPTZ`,
+      `ALTER TABLE employee_reward_records ADD COLUMN IF NOT EXISTS payout_reference VARCHAR(120)`,
+      `ALTER TABLE employee_reward_records ADD COLUMN IF NOT EXISTS payout_notes TEXT DEFAULT ''`,
+
+      // 7. Scheduled Reporting, Delivery History & Saved Filter Presets
+      `CREATE TABLE IF NOT EXISTS scheduled_report_configs (
+        id SERIAL PRIMARY KEY,
+        schedule_name VARCHAR(180) NOT NULL,
+        report_type VARCHAR(60) NOT NULL CHECK (
+          report_type IN ('performance', 'production', 'readiness', 'forecast', 'quality', 'rewards')
+        ),
+        frequency VARCHAR(20) NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+        format VARCHAR(16) NOT NULL DEFAULT 'xlsx' CHECK (format IN ('xlsx', 'pdf')),
+        recipients JSONB NOT NULL DEFAULT '[]'::jsonb,
+        filter_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        required_permission VARCHAR(120) NOT NULL DEFAULT 'operations.reports.export',
+        department_scope VARCHAR(120),
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        last_run_at TIMESTAMPTZ,
+        next_run_at TIMESTAMPTZ,
+        created_by VARCHAR(255) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS scheduled_report_runs (
+        id BIGSERIAL PRIMARY KEY,
+        schedule_id INT REFERENCES scheduled_report_configs(id) ON DELETE SET NULL,
+        trigger_type VARCHAR(30) NOT NULL DEFAULT 'manual',
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        row_count INT NOT NULL DEFAULT 0,
+        delivery_status VARCHAR(30) NOT NULL DEFAULT 'generated' CHECK (
+          delivery_status IN ('generated', 'sent', 'emailed', 'failed', 'skipped_no_smtp')
+        ),
+        recipients_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        error_message TEXT DEFAULT '',
+        triggered_by VARCHAR(255) NOT NULL,
+        executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sched_report_runs_sched
+        ON scheduled_report_runs (schedule_id, executed_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS dashboard_filter_presets (
+        id SERIAL PRIMARY KEY,
+        user_id INT NOT NULL,
+        preset_name VARCHAR(120) NOT NULL,
+        module_key VARCHAR(60) NOT NULL DEFAULT 'dashboard',
+        filter_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        is_default BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, module_key, preset_name)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_dash_filter_presets_user
+        ON dashboard_filter_presets (user_id, module_key)`,
+    ],
+  },
+  {
+    version: '008_workforce_shifts_overtime_downtime_quality',
+    name: 'workforce_shifts_overtime_downtime_quality',
+    description:
+      'Additive schema for Overnight Shifts & Multi-Breaks, Employee Shift Schedules, Assignment History, Hardware Device Mappings & Resolution History, Active/Shared Downtime Tracking, Quality Inspection Lifecycle, and Overtime Policies/Records/Audit.',
+    statements: [
+      // 1. Shifts & Working Time enhancements (overnight, description, multiple paid/unpaid breaks, effective dates)
+      `ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS planned_end_date DATE`,
+      `ALTER TABLE manufacturing_shifts ADD COLUMN IF NOT EXISTS description TEXT DEFAULT ''`,
+      `ALTER TABLE manufacturing_shifts ADD COLUMN IF NOT EXISTS is_overnight BOOLEAN NOT NULL DEFAULT FALSE`,
+      `ALTER TABLE manufacturing_shifts ADD COLUMN IF NOT EXISTS breaks JSONB NOT NULL DEFAULT '[]'::jsonb`,
+      `ALTER TABLE manufacturing_shifts ADD COLUMN IF NOT EXISTS effective_from DATE`,
+      `ALTER TABLE manufacturing_shifts ADD COLUMN IF NOT EXISTS effective_to DATE`,
+
+      // Employee-to-Shift schedule assignments (history-preserving)
+      `CREATE TABLE IF NOT EXISTS employee_shift_assignments (
+        id BIGSERIAL PRIMARY KEY,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE CASCADE,
+        shift_id INT NOT NULL REFERENCES manufacturing_shifts(id) ON DELETE RESTRICT,
+        effective_from DATE NOT NULL DEFAULT CURRENT_DATE,
+        effective_to DATE,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        notes TEXT DEFAULT '',
+        assigned_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK (effective_to IS NULL OR effective_to >= effective_from)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_shift_assign_emp
+        ON employee_shift_assignments (employee_id, is_active, effective_from DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_shift_assign_shift
+        ON employee_shift_assignments (shift_id, is_active)`,
+
+      // 2. Employee Assignment History (immutable audit log of creations, edits, transfers, closures)
+      `CREATE TABLE IF NOT EXISTS employee_assignment_history (
+        id BIGSERIAL PRIMARY KEY,
+        assignment_id BIGINT REFERENCES employee_operation_assignments(id) ON DELETE CASCADE,
+        previous_assignment_id BIGINT REFERENCES employee_operation_assignments(id) ON DELETE SET NULL,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE CASCADE,
+        action VARCHAR(40) NOT NULL,
+        effective_start_at TIMESTAMPTZ,
+        effective_end_at TIMESTAMPTZ,
+        before_snapshot JSONB,
+        after_snapshot JSONB,
+        reason TEXT DEFAULT '',
+        changed_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_assign_hist_assign
+        ON employee_assignment_history (assignment_id, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_assign_hist_emp
+        ON employee_assignment_history (employee_id, created_at DESC)`,
+
+      // 3. Hardware Device Mappings & Exception Resolution History
+      `CREATE TABLE IF NOT EXISTS hardware_device_mappings (
+        id SERIAL PRIMARY KEY,
+        hardware_id VARCHAR(100) UNIQUE NOT NULL,
+        employee_id INT REFERENCES performance_employees(id) ON DELETE SET NULL,
+        operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL,
+        workstation VARCHAR(120) DEFAULT '',
+        product_id INT REFERENCES products(id) ON DELETE SET NULL,
+        production_order_id INT REFERENCES work_orders(id) ON DELETE SET NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        notes TEXT DEFAULT '',
+        updated_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_hw_dev_map_hw
+        ON hardware_device_mappings (UPPER(TRIM(hardware_id)))`,
+
+      `CREATE TABLE IF NOT EXISTS hardware_exception_resolution_history (
+        id BIGSERIAL PRIMARY KEY,
+        event_id BIGINT NOT NULL REFERENCES hardware_production_events(id) ON DELETE CASCADE,
+        event_uid VARCHAR(120) NOT NULL,
+        action VARCHAR(40) NOT NULL,
+        previous_status VARCHAR(40),
+        new_status VARCHAR(40),
+        resolution_notes TEXT DEFAULT '',
+        before_snapshot JSONB,
+        after_snapshot JSONB,
+        resolved_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_hw_exc_hist_event
+        ON hardware_exception_resolution_history (event_id, created_at DESC)`,
+
+      // Expand hardware_production_events processing_status constraint safely for full exception taxonomy
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        SELECT conname INTO con_name
+        FROM pg_constraint
+        WHERE conrelid = 'hardware_production_events'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%processing_status%'
+        LIMIT 1;
+        IF con_name IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE hardware_production_events DROP CONSTRAINT %I', con_name);
+        END IF;
+        ALTER TABLE hardware_production_events
+          ADD CONSTRAINT chk_hw_events_processing_status CHECK (
+            processing_status IN (
+              'accepted',
+              'duplicate_idempotent',
+              'duplicate_debounce',
+              'exception_unassigned',
+              'exception_ambiguous',
+              'invalid_hardware',
+              'inactive_hardware',
+              'rejected_inactive',
+              'exception_expired_assignment',
+              'exception_invalid_operation',
+              'exception_invalid_timestamp',
+              'exception_missing_reference',
+              'exception_validation_error',
+              'resolved_accepted',
+              'resolved_discarded'
+            )
+          );
+      EXCEPTION WHEN undefined_table THEN NULL;
+      END $$`,
+      `ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS overtime_record_id BIGINT`,
+
+      // 4. Downtime Tracking enhancements (start/end lifecycle, planned/unplanned, shared workstation/dept scope, approval)
+      `ALTER TABLE production_downtime_logs ALTER COLUMN end_at DROP NOT NULL`,
+      `ALTER TABLE production_downtime_logs ALTER COLUMN duration_minutes DROP NOT NULL`,
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        SELECT conname INTO con_name
+        FROM pg_constraint
+        WHERE conrelid = 'production_downtime_logs'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%downtime_type%'
+        LIMIT 1;
+        IF con_name IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE production_downtime_logs DROP CONSTRAINT %I', con_name);
+        END IF;
+        ALTER TABLE production_downtime_logs
+          ADD CONSTRAINT chk_downtime_type_v2 CHECK (
+            downtime_type IN (
+              'planned_downtime',
+              'unplanned_downtime',
+              'approved_break',
+              'machine_breakdown',
+              'material_shortage',
+              'material_unavailable',
+              'power_outage',
+              'power_failure',
+              'maintenance',
+              'quality_stoppage',
+              'changeover',
+              'training',
+              'other_authorised',
+              'other'
+            )
+          );
+      EXCEPTION WHEN undefined_table THEN NULL;
+      END $$`,
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        SELECT conname INTO con_name
+        FROM pg_constraint
+        WHERE conrelid = 'production_downtime_logs'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%duration_minutes%'
+        LIMIT 1;
+        IF con_name IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE production_downtime_logs DROP CONSTRAINT %I', con_name);
+        END IF;
+        ALTER TABLE production_downtime_logs
+          ADD CONSTRAINT chk_downtime_duration_v2 CHECK (duration_minutes IS NULL OR duration_minutes >= 0);
+      EXCEPTION WHEN undefined_table THEN NULL;
+      END $$`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS downtime_category VARCHAR(30) NOT NULL DEFAULT 'unplanned' CHECK (downtime_category IN ('planned', 'unplanned'))`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS scope_type VARCHAR(30) NOT NULL DEFAULT 'employee' CHECK (scope_type IN ('employee', 'workstation', 'department'))`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS workstation VARCHAR(120) DEFAULT ''`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS affected_employee_ids INT[] NOT NULL DEFAULT ARRAY[]::INT[]`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'approved' CHECK (status IN ('active', 'pending_approval', 'approved', 'rejected', 'completed'))`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS reported_by VARCHAR(255)`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS updated_by VARCHAR(255)`,
+      `ALTER TABLE production_downtime_logs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `CREATE INDEX IF NOT EXISTS idx_downtime_scope_status
+        ON production_downtime_logs (scope_type, status, start_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_downtime_workstation
+        ON production_downtime_logs (UPPER(TRIM(workstation)), start_at DESC)`,
+
+      // 5. Quality Inspection Lifecycle enhancements (edit, rework completion, reinspection, final approval, duplicate guard)
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS assignment_id BIGINT REFERENCES employee_operation_assignments(id) ON DELETE SET NULL`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS workflow_status VARCHAR(30) NOT NULL DEFAULT 'completed' CHECK (workflow_status IN ('pending', 'in_review', 'accepted', 'rejected', 'rework', 'reinspected', 'completed', 'on_hold'))`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS rework_completed_qty NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (rework_completed_qty >= 0)`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS rework_completed_at TIMESTAMPTZ`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS reinspected_at TIMESTAMPTZ`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS final_approved_by VARCHAR(255)`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS final_approved_at TIMESTAMPTZ`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(150)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_op_qc_idempotency
+        ON operation_quality_inspections (idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> ''`,
+
+      // 6. Overtime Management (Section 13: Policies, Records, Audit History)
+      `CREATE TABLE IF NOT EXISTS overtime_policies (
+        id SERIAL PRIMARY KEY,
+        policy_name VARCHAR(140) NOT NULL,
+        is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        eligible_employee_types JSONB NOT NULL DEFAULT '[]'::jsonb,
+        eligible_department_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        eligible_role_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        shift_id INT REFERENCES manufacturing_shifts(id) ON DELETE SET NULL,
+        max_hours_per_day NUMERIC(6, 2) NOT NULL DEFAULT 4.00 CHECK (max_hours_per_day > 0 AND max_hours_per_day <= 16),
+        max_hours_per_week NUMERIC(6, 2) NOT NULL DEFAULT 16.00 CHECK (max_hours_per_week > 0 AND max_hours_per_week <= 60),
+        min_duration_minutes INT NOT NULL DEFAULT 30 CHECK (min_duration_minutes >= 0),
+        requires_approval BOOLEAN NOT NULL DEFAULT TRUE,
+        allow_emergency_post_approval BOOLEAN NOT NULL DEFAULT TRUE,
+        rate_multiplier NUMERIC(6, 2) NOT NULL DEFAULT 1.50 CHECK (rate_multiplier >= 1.00),
+        holiday_rate_multiplier NUMERIC(6, 2) NOT NULL DEFAULT 2.00 CHECK (holiday_rate_multiplier >= 1.00),
+        effective_from DATE NOT NULL DEFAULT CURRENT_DATE,
+        effective_to DATE,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_by VARCHAR(255),
+        updated_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+
+      `CREATE TABLE IF NOT EXISTS employee_overtime_records (
+        id BIGSERIAL PRIMARY KEY,
+        overtime_code VARCHAR(60) UNIQUE NOT NULL,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE RESTRICT,
+        department_id INT REFERENCES departments(id) ON DELETE SET NULL,
+        shift_id INT REFERENCES manufacturing_shifts(id) ON DELETE SET NULL,
+        operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL,
+        production_order_id INT REFERENCES work_orders(id) ON DELETE SET NULL,
+        workstation VARCHAR(120) DEFAULT '',
+        overtime_type VARCHAR(30) NOT NULL DEFAULT 'planned' CHECK (overtime_type IN ('planned', 'emergency')),
+        overtime_window VARCHAR(30) NOT NULL DEFAULT 'after_shift' CHECK (overtime_window IN ('before_shift', 'after_shift', 'non_working_day', 'overnight')),
+        work_date DATE NOT NULL,
+        planned_start_at TIMESTAMPTZ NOT NULL,
+        planned_end_at TIMESTAMPTZ NOT NULL,
+        planned_minutes NUMERIC(10, 2) NOT NULL CHECK (planned_minutes > 0),
+        actual_start_at TIMESTAMPTZ,
+        actual_end_at TIMESTAMPTZ,
+        actual_minutes NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (actual_minutes >= 0),
+        approved_downtime_minutes NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (approved_downtime_minutes >= 0),
+        rate_multiplier NUMERIC(6, 2) NOT NULL DEFAULT 1.50 CHECK (rate_multiplier >= 1.00),
+        reason TEXT NOT NULL DEFAULT '',
+        status VARCHAR(30) NOT NULL DEFAULT 'requested' CHECK (
+          status IN ('draft', 'requested', 'approved', 'rejected', 'in_progress', 'completed', 'cancelled')
+        ),
+        requested_by VARCHAR(255),
+        approved_by VARCHAR(255),
+        approved_at TIMESTAMPTZ,
+        rejection_reason TEXT DEFAULT '',
+        is_post_work_emergency BOOLEAN NOT NULL DEFAULT FALSE,
+        notes TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK (planned_end_at > planned_start_at),
+        CHECK (actual_end_at IS NULL OR actual_start_at IS NULL OR actual_end_at > actual_start_at)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_overtime_emp_date
+        ON employee_overtime_records (employee_id, work_date DESC, status)`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_overtime_window
+        ON employee_overtime_records (employee_id, planned_start_at, planned_end_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_overtime_status
+        ON employee_overtime_records (status, work_date DESC)`,
+
+      `CREATE TABLE IF NOT EXISTS overtime_audit_history (
+        id BIGSERIAL PRIMARY KEY,
+        overtime_id BIGINT NOT NULL REFERENCES employee_overtime_records(id) ON DELETE CASCADE,
+        action VARCHAR(50) NOT NULL,
+        from_status VARCHAR(30),
+        to_status VARCHAR(30),
+        reason TEXT DEFAULT '',
+        before_snapshot JSONB,
+        after_snapshot JSONB,
+        changed_by VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_overtime_audit_ot
+        ON overtime_audit_history (overtime_id, created_at DESC)`,
+    ],
+  },
+  {
+    version: '009_workforce_workflow_completeness',
+    name: 'Workforce Workflows Completeness: Hardware Device Label, Rework Scrap Persistence & Query Indexes',
+    description:
+      'Idempotent additive schema alignment: adds device_label to hardware_device_mappings, adds rejected_after_rework_qty to operation_quality_inspections for exact rework-outcome accounting, and adds supporting composite indexes. Strictly zero seed or dummy data.',
+    statements: [
+      `ALTER TABLE hardware_device_mappings ADD COLUMN IF NOT EXISTS device_label VARCHAR(120) DEFAULT ''`,
+      `ALTER TABLE operation_quality_inspections ADD COLUMN IF NOT EXISTS rejected_after_rework_qty NUMERIC(12, 4) NOT NULL DEFAULT 0 CHECK (rejected_after_rework_qty >= 0)`,
+      `CREATE INDEX IF NOT EXISTS idx_emp_op_assign_dept
+        ON employee_operation_assignments (department_id, status, start_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_hw_prod_events_emp_status
+        ON hardware_production_events (employee_id, processing_status, event_timestamp DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_op_qc_workflow_status
+        ON operation_quality_inspections (workflow_status, inspected_at DESC)`,
+    ],
+  },
 ];
+

@@ -107,15 +107,15 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
-              <Key className="w-7 h-7 text-sky-600" />
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+              <Key className="w-7 h-7 text-sky-600 dark:text-sky-400" />
               Permissions Catalog & Directory
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300">
               {filteredPermissions.length} Active System Key{filteredPermissions.length !== 1 ? 's' : ''}
             </span>
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Authoritative registry of all system authorization capabilities, categorized by module and mapped to assigned roles.
           </p>
         </div>
@@ -124,7 +124,7 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
           <button
             onClick={fetchData}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 shadow-xs transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 shadow-xs transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh Catalog
@@ -143,13 +143,13 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 text-sm">
           {error}
         </div>
       )}
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
@@ -157,18 +157,18 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
             placeholder="Search by permission code (e.g. users.view)..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            className="w-full pl-9.5 pr-4 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+            className="w-full pl-9.5 pr-4 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-500/20 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
             <Filter className="w-3.5 h-3.5 text-slate-400" />
             <span>Module:</span>
             <select
               value={selectedModuleFilter}
               onChange={e => setSelectedModuleFilter(e.target.value)}
-              className="py-1.5 px-2.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none"
+              className="py-1.5 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 focus:outline-none"
             >
               <option value="all">All Modules</option>
               {modules.map(m => (
@@ -179,12 +179,12 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
             <span>Category:</span>
             <select
               value={selectedCategoryFilter}
               onChange={e => setSelectedCategoryFilter(e.target.value)}
-              className="py-1.5 px-2.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none"
+              className="py-1.5 px-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 focus:outline-none"
             >
               <option value="all">All Categories</option>
               <option value="action">Actions</option>
@@ -197,47 +197,47 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
 
       {/* Permissions List */}
       {isLoading ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-500 flex flex-col items-center justify-center gap-3 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center text-sm text-slate-500 dark:text-slate-400 flex flex-col items-center justify-center gap-3 shadow-xs">
           <div className="w-7 h-7 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
-          <span className="font-medium text-slate-600">Loading system catalog...</span>
+          <span className="font-medium text-slate-600 dark:text-slate-300">Loading system catalog...</span>
         </div>
       ) : Object.keys(groupedPermissions).length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center shadow-xs">
           <Key className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-          <h3 className="text-sm font-bold text-slate-800">No Permissions Found</h3>
-          <p className="text-xs text-slate-500 mt-1">Try clearing your search query or filters.</p>
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">No Permissions Found</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Try clearing your search query or filters.</p>
         </div>
       ) : (
         <div className="space-y-6">
           {Object.entries(groupedPermissions).map(([modName, perms]) => (
-            <div key={modName} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-              <div className="px-6 py-3.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+            <div key={modName} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+              <div className="px-6 py-3.5 bg-slate-50/80 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-sky-600" />
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">{modName} Module</h3>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                  <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">{modName} Module</h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
                     {perms.length} key{perms.length !== 1 ? 's' : ''}
                   </span>
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {perms.map(p => {
                   const assignedRoles = getRolesForPermission(p.code);
                   return (
-                    <div key={p.code} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors">
+                    <div key={p.code} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-800/60 transition-colors">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <code className="text-xs font-bold font-mono text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-100">
+                          <code className="text-xs font-bold font-mono text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-2 py-0.5 rounded-md border border-sky-100 dark:border-sky-800/70">
                             {p.code}
                           </code>
-                          <span className="text-xs font-semibold text-slate-800">{p.name}</span>
-                          <span className="px-2 py-0.2 rounded text-[10px] uppercase font-bold bg-slate-100 text-slate-500">
+                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">{p.name}</span>
+                          <span className="px-2 py-0.2 rounded text-[10px] uppercase font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
                             {p.category}
                           </span>
                         </div>
                         {p.description && (
-                          <p className="text-xs text-slate-500">{p.description}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">{p.description}</p>
                         )}
                       </div>
 
@@ -248,10 +248,10 @@ export const PermissionsCatalogPage: React.FC<PermissionsCatalogPageProps> = ({ 
                             key={r.id}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                               r.code === 'super_admin'
-                                ? 'bg-purple-100 text-purple-700 border border-purple-200'
+                                ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70'
                                 : r.code === 'admin'
-                                ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                                : 'bg-slate-100 text-slate-700'
+                                ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                             }`}
                           >
                             <Shield className="w-2.5 h-2.5" />

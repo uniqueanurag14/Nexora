@@ -566,24 +566,24 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Top Header & Tab Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Supplier & Procurement Management
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Vendor records, digital purchase requests, supplier negotiations, and warehouse goods intake
           </p>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200 flex-wrap">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 flex-wrap">
           <button
             onClick={() => setActiveTab('directory')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
               activeTab === 'directory'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Supplier Directory
@@ -592,8 +592,8 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             onClick={() => setActiveTab('purchase-requests')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
               activeTab === 'purchase-requests'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Purchase Requests
@@ -602,8 +602,8 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             onClick={() => setActiveTab('approvals')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
               activeTab === 'approvals'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Supplier Approvals {approvalItems.length > 0 && `(${approvalItems.length})`}
@@ -612,8 +612,8 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             onClick={() => setActiveTab('conversations')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
               activeTab === 'conversations'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Email Conversations
@@ -623,24 +623,24 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
       {/* Global Alerts */}
       {errorMsg && (
-        <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             <span>{errorMsg}</span>
           </div>
-          <button onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-700">
+          <button onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-300">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {successMsg && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
+        <div className="p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{successMsg}</span>
           </div>
-          <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-700">
+          <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -651,7 +651,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* ======================================================== */}
       {activeTab === 'directory' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-3 w-full md:w-auto">
               <div className="relative w-full md:w-72">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -661,14 +661,14 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   value={supplierSearch}
                   onChange={e => setSupplierSearch(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && fetchSuppliers()}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <select
                 value={supplierStatusFilter}
                 onChange={e => setSupplierStatusFilter(e.target.value)}
-                className="py-1.5 px-3 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                className="py-1.5 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active Only</option>
@@ -689,10 +689,10 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold uppercase tracking-wider">
+              <table className="w-full text-left text-xs text-slate-600 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4">Supplier Code</th>
                     <th className="py-3 px-4">Supplier Name</th>
@@ -704,7 +704,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {suppliers.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-12 text-center text-slate-400">
@@ -713,29 +713,29 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     </tr>
                   ) : (
                     suppliers.map(s => (
-                      <tr key={s.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-sky-700">{s.code}</td>
+                      <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-sky-700 dark:text-sky-300">{s.code}</td>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{s.name}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{s.name}</div>
                           <div className="text-slate-400 text-[11px] flex items-center gap-1 mt-0.5">
                             <Mail className="w-3 h-3" />
                             {s.email || 'No email registered'}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700">{s.category || 'General'}</td>
+                        <td className="py-3 px-4 text-slate-700 dark:text-slate-300">{s.category || 'General'}</td>
                         <td className="py-3 px-4">
-                          <div className="text-slate-900 font-medium">
+                          <div className="text-slate-900 dark:text-slate-100 font-medium">
                             {s.contact_person || (s.contact_first_name ? `${s.contact_first_name} ${s.contact_last_name || ''}`.trim() : 'N/A')}
                           </div>
                           {s.phone && <div className="text-slate-400 text-[11px]">{s.phone}</div>}
                         </td>
-                        <td className="py-3 px-4 font-medium text-slate-700">{s.payment_terms || 'Net 30 Days'}</td>
-                        <td className="py-3 px-4 font-mono text-slate-600">{s.tax_id || 'Not Provided'}</td>
+                        <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">{s.payment_terms || 'Net 30 Days'}</td>
+                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">{s.tax_id || 'Not Provided'}</td>
                         <td className="py-3 px-4">
                           <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
                             s.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
                           }`}>
                             {s.status.toUpperCase()}
                           </span>
@@ -752,7 +752,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                             <button
                               onClick={() => handleOpenEditSupplier(s)}
                               title="Edit Supplier"
-                              className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
@@ -773,13 +773,13 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             </div>
 
             {/* Pagination */}
-            <div className="p-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <div>Total {totalSuppliers} registered suppliers</div>
               <div className="flex items-center gap-2">
                 <button
                   disabled={supplierPage <= 1}
                   onClick={() => setSupplierPage(p => Math.max(1, p - 1))}
-                  className="p-1 border border-slate-300 rounded hover:bg-white disabled:opacity-40"
+                  className="p-1 border border-slate-300 dark:border-slate-700 rounded hover:bg-white dark:hover:bg-slate-800 disabled:opacity-40"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -787,7 +787,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                 <button
                   disabled={supplierPage >= supplierTotalPages}
                   onClick={() => setSupplierPage(p => Math.min(supplierTotalPages, p + 1))}
-                  className="p-1 border border-slate-300 rounded hover:bg-white disabled:opacity-40"
+                  className="p-1 border border-slate-300 dark:border-slate-700 rounded hover:bg-white dark:hover:bg-slate-800 disabled:opacity-40"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -802,7 +802,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* ======================================================== */}
       {activeTab === 'purchase-requests' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-3 w-full md:w-auto">
               <div className="relative w-full md:w-72">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -812,14 +812,14 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   value={reorderSearch}
                   onChange={e => setReorderSearch(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && fetchReorders()}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <select
                 value={reorderStatusFilter}
                 onChange={e => setReorderStatusFilter(e.target.value)}
-                className="py-1.5 px-3 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                className="py-1.5 px-3 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
               >
                 <option value="all">All Request Statuses</option>
                 <option value="pending_supplier_response">Awaiting Supplier Response</option>
@@ -841,10 +841,10 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             </button>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold uppercase tracking-wider">
+              <table className="w-full text-left text-xs text-slate-600 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4">Request #</th>
                     <th className="py-3 px-4">Item Details</th>
@@ -857,7 +857,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {reorders.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-slate-400">
@@ -866,38 +866,38 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     </tr>
                   ) : (
                     reorders.map(ro => (
-                      <tr key={ro.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-sky-700">{ro.reorder_no}</td>
+                      <tr key={ro.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-sky-700 dark:text-sky-300">{ro.reorder_no}</td>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{ro.item_name}</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{ro.item_name}</div>
                           <div className="text-slate-400 text-[11px] font-mono">{ro.item_code}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{ro.supplier_name}</div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{ro.supplier_name}</div>
                           <div className="text-slate-400 text-[11px]">{ro.supplier_email}</div>
                         </td>
-                        <td className="py-3 px-4 text-right font-bold text-slate-900">
-                          {ro.quantity} <span className="text-[11px] font-normal text-slate-500">{ro.uom_symbol}</span>
+                        <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-slate-100">
+                          {ro.quantity} <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">{ro.uom_symbol}</span>
                           {ro.received_quantity !== undefined && ro.received_quantity > 0 && (
-                            <div className="text-emerald-600 text-[10px]">Recv: {ro.received_quantity}</div>
+                            <div className="text-emerald-600 dark:text-emerald-400 text-[10px]">Recv: {ro.received_quantity}</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right text-slate-700">₹{ro.unit_price}</td>
-                        <td className="py-3 px-4 text-right font-bold text-slate-900">₹{ro.total_amount?.toLocaleString()}</td>
-                        <td className="py-3 px-4 text-slate-600">
+                        <td className="py-3 px-4 text-right text-slate-700 dark:text-slate-300">₹{ro.unit_price}</td>
+                        <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-slate-100">₹{ro.total_amount?.toLocaleString()}</td>
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                           {ro.expected_delivery_date || 'Not specified'}
                         </td>
                         <td className="py-3 px-4">
                           <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
                             ro.status === 'accepted' || ro.status === 'received'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
                               : ro.status === 'counteroffer_received'
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70'
                               : ro.status === 'partially_received'
-                              ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                              ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
                               : ro.status === 'rejected' || ro.status === 'cancelled'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                              ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
                           }`}>
                             {ro.status.replace(/_/g, ' ')}
                           </span>
@@ -927,7 +927,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                             <button
                               onClick={() => setViewPRDetails(ro)}
                               title="View Details"
-                              className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
                             >
                               <Eye className="w-4 h-4" />
                             </button>
@@ -948,11 +948,11 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* ======================================================== */}
       {activeTab === 'approvals' && (
         <div className="space-y-4">
-          <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 flex items-start gap-3">
-            <Building2 className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
+          <div className="p-4 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-xl text-xs text-sky-900 dark:text-sky-200 flex items-start gap-3">
+            <Building2 className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
             <div>
               <p className="font-bold">Strict Term Locking & Inventory Segregation Rule</p>
-              <p className="text-sky-800 mt-0.5 leading-relaxed">
+              <p className="text-sky-800 dark:text-sky-300 mt-0.5 leading-relaxed">
                 When a supplier accepts an order via email or public link, the terms and unit prices are securely locked.
                 <strong> Supplier approval alone DOES NOT increment warehouse stock.</strong> Physical stock balances are only updated upon official Goods Receipt intake into the designated warehouse facility.
               </p>
@@ -961,59 +961,59 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
           <div className="space-y-3">
             {approvalItems.length === 0 ? (
-              <div className="bg-white p-12 text-center text-slate-400 rounded-xl border border-slate-200 shadow-xs">
+              <div className="bg-white dark:bg-slate-900 p-12 text-center text-slate-400 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
                 No supplier approvals or counteroffers currently require action.
               </div>
             ) : (
               approvalItems.map(ro => (
-                <div key={ro.id} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div key={ro.id} className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="font-mono font-bold text-sky-700 text-sm">{ro.reorder_no}</span>
+                      <span className="font-mono font-bold text-sky-700 dark:text-sky-300 text-sm">{ro.reorder_no}</span>
                       <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                         ro.status === 'accepted'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
                           : ro.status === 'counteroffer_received'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-sky-50 text-sky-700 border border-sky-200'
+                          ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70'
+                          : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
                       }`}>
                         {ro.status.replace(/_/g, ' ').toUpperCase()}
                       </span>
-                      <span className="text-xs text-slate-400">• Vendor: <strong className="text-slate-800">{ro.supplier_name}</strong></span>
+                      <span className="text-xs text-slate-400">• Vendor: <strong className="text-slate-800 dark:text-slate-200">{ro.supplier_name}</strong></span>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                       <div>
                         <span className="text-slate-400 block">Item SKU:</span>
-                        <span className="font-semibold text-slate-900">{ro.item_name} ({ro.item_code})</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{ro.item_name} ({ro.item_code})</span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Agreed Quantity:</span>
-                        <span className="font-bold text-slate-900">{ro.quantity} {ro.uom_symbol}</span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">{ro.quantity} {ro.uom_symbol}</span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Unit Price:</span>
-                        <span className="font-semibold text-slate-900">₹{ro.unit_price}</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">₹{ro.unit_price}</span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Total Contract:</span>
-                        <span className="font-bold text-sky-700">₹{ro.total_amount?.toLocaleString()}</span>
+                        <span className="font-bold text-sky-700 dark:text-sky-300">₹{ro.total_amount?.toLocaleString()}</span>
                       </div>
                     </div>
 
                     {ro.status === 'counteroffer_received' && (
-                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs space-y-1">
-                        <div className="font-bold text-amber-900 flex items-center gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg text-xs space-y-1">
+                        <div className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                           Supplier Proposed Counteroffer:
                         </div>
-                        <div className="grid grid-cols-3 gap-2 text-amber-800 font-medium pt-1">
+                        <div className="grid grid-cols-3 gap-2 text-amber-800 dark:text-amber-300 font-medium pt-1">
                           <div>Counter Price: <strong>₹{ro.counter_unit_price}</strong></div>
                           <div>Counter Qty: <strong>{ro.counter_quantity}</strong></div>
                           <div>Delivery: <strong>{ro.counter_delivery_date || 'N/A'}</strong></div>
                         </div>
                         {ro.supplier_response_notes && (
-                          <div className="text-[11px] text-amber-700 italic mt-1">
+                          <div className="text-[11px] text-amber-700 dark:text-amber-300 italic mt-1">
                             "{ro.supplier_response_notes}"
                           </div>
                         )}
@@ -1042,13 +1042,13 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                         </button>
                         <button
                           onClick={() => handleOpenReviseOffer(ro)}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                          className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                         >
                           Revise Proposal
                         </button>
                         <button
                           onClick={() => handleCancelReorder(ro.id)}
-                          className="px-3 py-2 text-xs font-semibold rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50"
+                          className="px-3 py-2 text-xs font-semibold rounded-lg border border-rose-300 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60"
                         >
                           Reject
                         </button>
@@ -1067,7 +1067,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* ======================================================== */}
       {activeTab === 'conversations' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between gap-3">
             <div className="relative w-full md:w-80">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -1075,31 +1075,31 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                 placeholder="Filter by Request #, vendor name, subject..."
                 value={conversationFilter}
                 onChange={e => setConversationFilter(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
               />
             </div>
             <button
               onClick={fetchConversations}
-              className="p-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600"
+              className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-300"
               title="Refresh Thread"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs divide-y divide-slate-100">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800">
             {filteredConversations.length === 0 ? (
               <div className="p-12 text-center text-slate-400 text-xs">
                 No email conversation or negotiation records found.
               </div>
             ) : (
               filteredConversations.map(c => (
-                <div key={c.id} className="p-4 hover:bg-slate-50/70 transition-colors space-y-2">
+                <div key={c.id} className="p-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/60 transition-colors space-y-2">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-sky-700">{c.reorder_no}</span>
+                      <span className="font-mono font-bold text-sky-700 dark:text-sky-300">{c.reorder_no}</span>
                       <span className="text-slate-300">•</span>
-                      <span className="font-semibold text-slate-900">{c.supplier_name}</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{c.supplier_name}</span>
                       <span className="text-slate-400 text-[11px]">({c.supplier_email})</span>
                     </div>
                     <div className="text-slate-400 text-[11px] flex items-center gap-1">
@@ -1108,20 +1108,20 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-xs font-semibold text-slate-800">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                     Subject: {c.subject}
                   </div>
 
-                  <div className="p-3 bg-slate-50 rounded-lg text-xs text-slate-600 leading-relaxed font-mono whitespace-pre-wrap border border-slate-100">
+                  <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-lg text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-mono whitespace-pre-wrap border border-slate-100 dark:border-slate-800">
                     {c.message}
                   </div>
 
                   {c.status_after && (
-                    <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
                       <span>Status transition:</span>
-                      <span className="font-medium text-slate-700">{c.status_before || 'init'}</span>
+                      <span className="font-medium text-slate-700 dark:text-slate-300">{c.status_before || 'init'}</span>
                       <ArrowRight className="w-3 h-3 text-slate-400" />
-                      <span className="font-semibold text-sky-700">{c.status_after}</span>
+                      <span className="font-semibold text-sky-700 dark:text-sky-300">{c.status_after}</span>
                     </div>
                   )}
                 </div>
@@ -1135,15 +1135,15 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: CREATE / EDIT SUPPLIER */}
       {/* ======================================================== */}
       {isCreateSupplierOpen || editSupplier ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {editSupplier ? 'Edit Supplier Record' : 'Register New Vendor'}
               </h3>
               <button
                 onClick={() => { setIsCreateSupplierOpen(false); setEditSupplier(null); }}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1152,24 +1152,24 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             <form onSubmit={handleSaveSupplier} className="space-y-3.5 overflow-y-auto flex-1 pr-1">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier Code *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier Code *</label>
                   <input
                     type="text"
                     required
                     value={supplierFormData.code}
                     onChange={e => setSupplierFormData({ ...supplierFormData, code: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-mono"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-mono bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   {supplierFormErrors.code && <p className="text-[11px] text-rose-500 mt-0.5">{supplierFormErrors.code}</p>}
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Company / Supplier Name *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Company / Supplier Name *</label>
                   <input
                     type="text"
                     required
                     value={supplierFormData.name}
                     onChange={e => setSupplierFormData({ ...supplierFormData, name: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   {supplierFormErrors.name && <p className="text-[11px] text-rose-500 mt-0.5">{supplierFormErrors.name}</p>}
                 </div>
@@ -1177,31 +1177,31 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Category</label>
                   <input
                     type="text"
                     placeholder="e.g. Electronics, Raw Materials"
                     value={supplierFormData.category}
                     onChange={e => setSupplierFormData({ ...supplierFormData, category: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tax ID / GSTIN</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Tax ID / GSTIN</label>
                   <input
                     type="text"
                     placeholder="27AADCB2230M1ZT"
                     value={supplierFormData.tax_id}
                     onChange={e => setSupplierFormData({ ...supplierFormData, tax_id: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-mono"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-mono bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Terms</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Terms</label>
                   <select
                     value={supplierFormData.payment_terms}
                     onChange={e => setSupplierFormData({ ...supplierFormData, payment_terms: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   >
                     <option value="Immediate / Advance">Immediate / Advance</option>
                     <option value="Net 15 Days">Net 15 Days</option>
@@ -1211,66 +1211,66 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-3 grid grid-cols-3 gap-3">
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-3 grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Person</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Contact Person</label>
                   <input
                     type="text"
                     value={supplierFormData.contact_person}
                     onChange={e => setSupplierFormData({ ...supplierFormData, contact_person: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Email Address</label>
                   <input
                     type="email"
                     value={supplierFormData.email}
                     onChange={e => setSupplierFormData({ ...supplierFormData, email: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   {supplierFormErrors.email && <p className="text-[11px] text-rose-500 mt-0.5">{supplierFormErrors.email}</p>}
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone Number</label>
                   <input
                     type="text"
                     value={supplierFormData.phone}
                     onChange={e => setSupplierFormData({ ...supplierFormData, phone: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Address Line 1</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Address Line 1</label>
                   <input
                     type="text"
                     value={supplierFormData.address_line1}
                     onChange={e => setSupplierFormData({ ...supplierFormData, address_line1: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">City, State</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">City, State</label>
                   <input
                     type="text"
                     placeholder="e.g. Pune, Maharashtra"
                     value={supplierFormData.city}
                     onChange={e => setSupplierFormData({ ...supplierFormData, city: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Vendor Notes / Agreement Particulars</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Vendor Notes / Agreement Particulars</label>
                 <textarea
                   rows={2}
                   value={supplierFormData.notes}
                   onChange={e => setSupplierFormData({ ...supplierFormData, notes: e.target.value })}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
@@ -1280,16 +1280,16 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   id="sup_is_active"
                   checked={supplierFormData.status === 'active'}
                   onChange={e => setSupplierFormData({ ...supplierFormData, status: e.target.checked ? 'active' : 'disabled' })}
-                  className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  className="rounded border-slate-300 dark:border-slate-700 text-sky-600 dark:text-sky-400 focus:ring-sky-500"
                 />
-                <label htmlFor="sup_is_active" className="text-xs text-slate-700 font-medium">Supplier is Active</label>
+                <label htmlFor="sup_is_active" className="text-xs text-slate-700 dark:text-slate-300 font-medium">Supplier is Active</label>
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => { setIsCreateSupplierOpen(false); setEditSupplier(null); }}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   Cancel
                 </button>
@@ -1310,16 +1310,16 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: DELETE / DISABLE SUPPLIER TARGET */}
       {/* ======================================================== */}
       {deleteSupplierTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3 text-amber-600">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400">
               <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h3 className="text-base font-bold text-slate-900">Decommission Supplier</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Decommission Supplier</h3>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to remove or disable <strong className="text-slate-900">{deleteSupplierTarget.name}</strong> ({deleteSupplierTarget.code})?
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Are you sure you want to remove or disable <strong className="text-slate-900 dark:text-slate-100">{deleteSupplierTarget.name}</strong> ({deleteSupplierTarget.code})?
             </p>
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 space-y-1">
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg text-[11px] text-amber-800 dark:text-amber-300 space-y-1">
               <p className="font-semibold">Transaction Integrity Rule:</p>
               <p>If purchase requests, orders, or stock transactions exist for this vendor, the system will prevent permanent deletion and disable the vendor profile instead.</p>
             </div>
@@ -1327,14 +1327,14 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
               <button
                 type="button"
                 onClick={() => setDeleteSupplierTarget(null)}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
               >
                 Abort
               </button>
               <button
                 type="button"
                 onClick={() => handleDeleteSupplierConfirm(true)}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60"
               >
                 Disable Supplier
               </button>
@@ -1354,21 +1354,21 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: SUPPLIER TRANSACTION HISTORY DRAWER */}
       {/* ======================================================== */}
       {supplierHistoryTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">{supplierHistoryTarget.name}</h3>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{supplierHistoryTarget.name}</h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">{supplierHistoryTarget.code} • Transaction History</p>
               </div>
-              <button onClick={() => setSupplierHistoryTarget(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setSupplierHistoryTarget(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="overflow-y-auto flex-1">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-semibold uppercase">
+              <table className="w-full text-left text-xs text-slate-600 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold uppercase">
                   <tr>
                     <th className="py-2.5 px-3">Request #</th>
                     <th className="py-2.5 px-3">Item Name</th>
@@ -1377,7 +1377,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     <th className="py-2.5 px-3">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {supplierHistoryReorders.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-400">
@@ -1386,13 +1386,13 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     </tr>
                   ) : (
                     supplierHistoryReorders.map(ro => (
-                      <tr key={ro.id} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-3 font-mono font-bold text-sky-700">{ro.reorder_no}</td>
-                        <td className="py-2 px-3 text-slate-900 font-medium">{ro.item_name}</td>
-                        <td className="py-2 px-3 text-right font-bold text-slate-900">{ro.quantity}</td>
-                        <td className="py-2 px-3 text-right text-slate-700">₹{ro.total_amount?.toLocaleString()}</td>
+                      <tr key={ro.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                        <td className="py-2 px-3 font-mono font-bold text-sky-700 dark:text-sky-300">{ro.reorder_no}</td>
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100 font-medium">{ro.item_name}</td>
+                        <td className="py-2 px-3 text-right font-bold text-slate-900 dark:text-slate-100">{ro.quantity}</td>
+                        <td className="py-2 px-3 text-right text-slate-700 dark:text-slate-300">₹{ro.total_amount?.toLocaleString()}</td>
                         <td className="py-2 px-3">
-                          <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700">
+                          <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                             {ro.status.replace(/_/g, ' ')}
                           </span>
                         </td>
@@ -1403,10 +1403,10 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
               </table>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-100">
+            <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 onClick={() => setSupplierHistoryTarget(null)}
-                className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
               >
                 Close
               </button>
@@ -1419,22 +1419,22 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: CREATE PURCHASE REQUEST */}
       {/* ======================================================== */}
       {isCreatePROpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">Initiate Purchase Request</h3>
-              <button onClick={() => setIsCreatePROpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Initiate Purchase Request</h3>
+              <button onClick={() => setIsCreatePROpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSavePurchaseRequest} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Select Item SKU *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Select Item SKU *</label>
                 <select
                   value={prFormData.item_id}
                   onChange={e => handleItemSelectInPR(parseInt(e.target.value, 10))}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 >
                   {inventoryItems.map(it => (
                     <option key={it.id} value={it.id}>
@@ -1445,11 +1445,11 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Vendor *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Target Vendor *</label>
                 <select
                   value={prFormData.supplier_id}
                   onChange={e => setPRFormData({ ...prFormData, supplier_id: parseInt(e.target.value, 10) })}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 >
                   {suppliers.map(s => (
                     <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
@@ -1459,18 +1459,18 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Order Quantity *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Order Quantity *</label>
                   <input
                     type="number"
                     min="1"
                     required
                     value={prFormData.quantity}
                     onChange={e => setPRFormData({ ...prFormData, quantity: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-bold"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-bold bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Expected Unit Price (₹) *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Expected Unit Price (₹) *</label>
                   <input
                     type="number"
                     min="0"
@@ -1478,18 +1478,18 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     required
                     value={prFormData.unit_price}
                     onChange={e => setPRFormData({ ...prFormData, unit_price: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-bold"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-bold bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Target Destination Warehouse</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Target Destination Warehouse</label>
                   <select
                     value={prFormData.destination_warehouse_id}
                     onChange={e => setPRFormData({ ...prFormData, destination_warehouse_id: parseInt(e.target.value, 10) })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   >
                     {warehouses.map(w => (
                       <option key={w.id} value={w.id}>{w.code} - {w.name}</option>
@@ -1497,37 +1497,37 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Expected Delivery Date</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Expected Delivery Date</label>
                   <input
                     type="date"
                     value={prFormData.expected_delivery_date}
                     onChange={e => setPRFormData({ ...prFormData, expected_delivery_date: e.target.value })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Remarks & Instructions for Supplier</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Remarks & Instructions for Supplier</label>
                 <textarea
                   rows={2}
                   value={prFormData.notes}
                   onChange={e => setPRFormData({ ...prFormData, notes: e.target.value })}
                   placeholder="Payment term references, delivery timings, batch requirements..."
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              <div className="p-3 bg-slate-50 rounded-lg text-xs flex justify-between font-bold text-slate-900 border border-slate-100">
+              <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-lg text-xs flex justify-between font-bold text-slate-900 dark:text-slate-100 border border-slate-100 dark:border-slate-800">
                 <span>Calculated Total:</span>
-                <span className="text-sky-700">₹{(prFormData.quantity * prFormData.unit_price).toLocaleString()}</span>
+                <span className="text-sky-700 dark:text-sky-300">₹{(prFormData.quantity * prFormData.unit_price).toLocaleString()}</span>
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsCreatePROpen(false)}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   Cancel
                 </button>
@@ -1548,40 +1548,40 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: GOODS RECEIPT INTAKE (Cross-Module) */}
       {/* ======================================================== */}
       {goodsReceiptTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Goods Receipt Intake</h3>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Goods Receipt Intake</h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">{goodsReceiptTarget.reorder_no} • {goodsReceiptTarget.supplier_name}</p>
               </div>
-              <button onClick={() => setGoodsReceiptTarget(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setGoodsReceiptTarget(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitGoodsReceipt} className="space-y-3.5">
-              <div className="p-3 bg-slate-50 rounded-lg text-xs space-y-1">
+              <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-lg text-xs space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Ordered Item:</span>
-                  <span className="font-semibold text-slate-900">{goodsReceiptTarget.item_name} ({goodsReceiptTarget.item_code})</span>
+                  <span className="text-slate-500 dark:text-slate-400">Ordered Item:</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{goodsReceiptTarget.item_name} ({goodsReceiptTarget.item_code})</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Contract Quantity:</span>
-                  <span className="font-bold text-slate-900">{goodsReceiptTarget.quantity} {goodsReceiptTarget.uom_symbol}</span>
+                  <span className="text-slate-500 dark:text-slate-400">Contract Quantity:</span>
+                  <span className="font-bold text-slate-900 dark:text-slate-100">{goodsReceiptTarget.quantity} {goodsReceiptTarget.uom_symbol}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Previously Received:</span>
-                  <span className="font-medium text-emerald-700">{goodsReceiptTarget.received_quantity || 0}</span>
+                  <span className="text-slate-500 dark:text-slate-400">Previously Received:</span>
+                  <span className="font-medium text-emerald-700 dark:text-emerald-300">{goodsReceiptTarget.received_quantity || 0}</span>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Destination Warehouse Facility *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Destination Warehouse Facility *</label>
                 <select
                   value={goodsReceiptWarehouseId}
                   onChange={e => setGoodsReceiptWarehouseId(parseInt(e.target.value, 10))}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 >
                   {warehouses.map(w => (
                     <option key={w.id} value={w.id}>{w.code} - {w.name}</option>
@@ -1591,7 +1591,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Physical Intake Qty *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Physical Intake Qty *</label>
                   <input
                     type="number"
                     min="1"
@@ -1599,40 +1599,40 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     required
                     value={goodsReceiptQuantity}
                     onChange={e => setGoodsReceiptQuantity(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-bold"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-bold bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Challan / Invoice #</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Delivery Challan / Invoice #</label>
                   <input
                     type="text"
                     value={goodsReceiptChallan}
                     onChange={e => setGoodsReceiptChallan(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-mono"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-mono bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Intake Remarks / Quality Inspection Notes</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Intake Remarks / Quality Inspection Notes</label>
                 <textarea
                   rows={2}
                   value={goodsReceiptNotes}
                   onChange={e => setGoodsReceiptNotes(e.target.value)}
                   placeholder="Verified packaging condition, seal intact..."
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-800">
+              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-lg text-[11px] text-emerald-800 dark:text-emerald-300">
                 <strong>Inventory Ledger Effect:</strong> Submitting will instantly credit {goodsReceiptQuantity} units to the destination warehouse ledger, update request status, and create an auditable stock receipt record.
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setGoodsReceiptTarget(null)}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   Cancel
                 </button>
@@ -1653,49 +1653,49 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: VIEW PURCHASE REQUEST DETAILS & AUDIT */}
       {/* ======================================================== */}
       {viewPRDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">{viewPRDetails.reorder_no}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Status: <strong className="text-slate-800">{viewPRDetails.status.toUpperCase()}</strong></p>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{viewPRDetails.reorder_no}</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Status: <strong className="text-slate-800 dark:text-slate-200">{viewPRDetails.status.toUpperCase()}</strong></p>
               </div>
-              <button onClick={() => setViewPRDetails(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setViewPRDetails(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-3 overflow-y-auto flex-1 text-xs">
-              <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-lg">
+              <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 dark:bg-slate-950/60 rounded-lg">
                 <div>
-                  <span className="text-slate-500 block">Item:</span>
-                  <span className="font-semibold text-slate-900">{viewPRDetails.item_name} ({viewPRDetails.item_code})</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">Item:</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{viewPRDetails.item_name} ({viewPRDetails.item_code})</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Supplier:</span>
-                  <span className="font-semibold text-slate-900">{viewPRDetails.supplier_name} ({viewPRDetails.supplier_email})</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">Supplier:</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{viewPRDetails.supplier_name} ({viewPRDetails.supplier_email})</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Ordered Quantity:</span>
-                  <span className="font-bold text-slate-900">{viewPRDetails.quantity} {viewPRDetails.uom_symbol}</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">Ordered Quantity:</span>
+                  <span className="font-bold text-slate-900 dark:text-slate-100">{viewPRDetails.quantity} {viewPRDetails.uom_symbol}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Agreed Unit Price:</span>
-                  <span className="font-bold text-slate-900">₹{viewPRDetails.unit_price} (Total: ₹{viewPRDetails.total_amount?.toLocaleString()})</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">Agreed Unit Price:</span>
+                  <span className="font-bold text-slate-900 dark:text-slate-100">₹{viewPRDetails.unit_price} (Total: ₹{viewPRDetails.total_amount?.toLocaleString()})</span>
                 </div>
               </div>
 
               {viewPRDetails.token && (
-                <div className="p-3 bg-sky-50 rounded-lg border border-sky-100 flex items-center justify-between">
+                <div className="p-3 bg-sky-50 dark:bg-sky-950/40 rounded-lg border border-sky-100 dark:border-sky-800/70 flex items-center justify-between">
                   <div className="truncate mr-2">
-                    <span className="text-sky-800 font-semibold block text-[11px]">Cryptographic Supplier Link:</span>
-                    <span className="text-sky-600 font-mono text-[10px] truncate block">
+                    <span className="text-sky-800 dark:text-sky-300 font-semibold block text-[11px]">Cryptographic Supplier Link:</span>
+                    <span className="text-sky-600 dark:text-sky-400 font-mono text-[10px] truncate block">
                       {viewPRDetails.supplier_link || `${window.location.origin}/supplier-portal/${viewPRDetails.token}`}
                     </span>
                   </div>
                   <button
                     onClick={() => handleCopySupplierLink(viewPRDetails.token, viewPRDetails.supplier_link)}
-                    className="p-1.5 bg-white text-sky-700 border border-sky-200 rounded hover:bg-sky-50 shrink-0"
+                    className="p-1.5 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70 rounded hover:bg-sky-50 dark:hover:bg-sky-950/60 shrink-0"
                     title="Copy Link"
                   >
                     <Copy className="w-3.5 h-3.5" />
@@ -1705,15 +1705,15 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
               {viewPRDetails.negotiations && viewPRDetails.negotiations.length > 0 && (
                 <div>
-                  <h4 className="font-bold text-slate-800 mb-2">Negotiation & Status Audit Trail:</h4>
-                  <div className="space-y-2 border border-slate-200 rounded-lg p-3 divide-y divide-slate-100">
+                  <h4 className="font-bold text-slate-800 dark:text-slate-200 mb-2">Negotiation & Status Audit Trail:</h4>
+                  <div className="space-y-2 border border-slate-200 dark:border-slate-800 rounded-lg p-3 divide-y divide-slate-100 dark:divide-slate-800">
                     {viewPRDetails.negotiations.map(n => (
                       <div key={n.id} className="pt-2 first:pt-0">
                         <div className="flex justify-between text-[11px]">
-                          <span className="font-semibold text-slate-900 capitalize">{n.actor} - {n.action}</span>
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 capitalize">{n.actor} - {n.action}</span>
                           <span className="text-slate-400">{new Date(n.timestamp).toLocaleString()}</span>
                         </div>
-                        {n.notes && <p className="text-slate-600 text-[11px] mt-0.5">{n.notes}</p>}
+                        {n.notes && <p className="text-slate-600 dark:text-slate-300 text-[11px] mt-0.5">{n.notes}</p>}
                       </div>
                     ))}
                   </div>
@@ -1721,10 +1721,10 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
               )}
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-100">
+            <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 onClick={() => setViewPRDetails(null)}
-                className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
               >
                 Close
               </button>
@@ -1737,11 +1737,11 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
       {/* MODAL: REVISE PROPOSAL / COUNTER-PROPOSE */}
       {/* ======================================================== */}
       {negotiatePRTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">Revise Offer to Supplier</h3>
-              <button onClick={() => setNegotiatePRTarget(null)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Revise Offer to Supplier</h3>
+              <button onClick={() => setNegotiatePRTarget(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1749,7 +1749,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
             <form onSubmit={handleSubmitRevisedOffer} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Revised Unit Price (₹) *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Revised Unit Price (₹) *</label>
                   <input
                     type="number"
                     min="1"
@@ -1757,48 +1757,48 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
                     required
                     value={reviseFormData.unit_price}
                     onChange={e => setReviseFormData({ ...reviseFormData, unit_price: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-bold"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-bold bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Revised Quantity *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Revised Quantity *</label>
                   <input
                     type="number"
                     min="1"
                     required
                     value={reviseFormData.quantity}
                     onChange={e => setReviseFormData({ ...reviseFormData, quantity: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500 font-bold"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 font-bold bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Delivery Date</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Target Delivery Date</label>
                 <input
                   type="date"
                   value={reviseFormData.expected_delivery_date}
                   onChange={e => setReviseFormData({ ...reviseFormData, expected_delivery_date: e.target.value })}
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Counter-Proposal Justification</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Counter-Proposal Justification</label>
                 <textarea
                   rows={2}
                   value={reviseFormData.notes}
                   onChange={e => setReviseFormData({ ...reviseFormData, notes: e.target.value })}
                   placeholder="Explain revised pricing or delivery timeline request..."
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-1 focus:ring-sky-500"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 focus:ring-1 focus:ring-sky-500 bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setNegotiatePRTarget(null)}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   Cancel
                 </button>

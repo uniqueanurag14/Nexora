@@ -138,9 +138,9 @@ export const SupplierManagementPage: React.FC = () => {
         </button>
       </div>
 
-      <div className="flex items-center bg-slate-900/60 p-4 rounded-xl border border-slate-800">
+      <div className="flex items-center bg-slate-900/60 dark:bg-slate-950/80 p-4 rounded-xl border border-slate-800">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500" />
+          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
           <input
             type="text"
             placeholder="Search suppliers by name, code, or email..."
@@ -151,12 +151,12 @@ export const SupplierManagementPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div className="bg-slate-900 dark:bg-slate-800 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         {filtered.length === 0 ? (
           <div className="p-12 text-center space-y-3">
-            <Building2 className="w-12 h-12 text-slate-600 mx-auto" />
+            <Building2 className="w-12 h-12 text-slate-600 dark:text-slate-300 mx-auto" />
             <h3 className="text-base font-bold text-white">No Suppliers Registered</h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
               Add your vendors to associate them with catalog inventory items and enable automated reorder dispatch.
             </p>
             <button
@@ -189,7 +189,7 @@ export const SupplierManagementPage: React.FC = () => {
                       <span>{s.name}</span>
                     </div>
                     {s.address && (
-                      <span className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
                         <MapPin className="w-3 h-3" />
                         {s.address}
                       </span>
@@ -201,7 +201,7 @@ export const SupplierManagementPage: React.FC = () => {
                       {s.email}
                     </div>
                     {s.phone && (
-                      <div className="text-slate-500 flex items-center gap-1.5">
+                      <div className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                         <Phone className="w-3 h-3" />
                         {s.phone}
                       </div>
@@ -236,8 +236,8 @@ export const SupplierManagementPage: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-indigo-400" />

@@ -16,7 +16,7 @@ interface BreadcrumbsProps {
 
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, onHomeClick }) => {
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center text-xs text-slate-500">
+    <nav aria-label="Breadcrumb" className="flex items-center text-xs text-slate-500 dark:text-slate-400">
       <ol className="flex items-center space-x-1 sm:space-x-2">
         <li>
           <button
@@ -37,7 +37,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, onHomeClick }) 
               {isLast || !item.onClick ? (
                 <span
                   className={`font-semibold capitalize ${
-                    isLast ? 'text-slate-900' : 'text-slate-600'
+                    isLast ? 'text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300'
                   }`}
                   aria-current={isLast ? 'page' : undefined}
                 >
@@ -46,7 +46,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, onHomeClick }) 
               ) : (
                 <button
                   onClick={item.onClick}
-                  className="hover:text-sky-600 transition-colors font-medium text-slate-600 capitalize"
+                  className="hover:text-sky-600 transition-colors font-medium text-slate-600 dark:text-slate-300 capitalize"
                 >
                   {item.label}
                 </button>

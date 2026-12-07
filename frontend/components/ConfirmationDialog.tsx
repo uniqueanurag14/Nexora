@@ -32,23 +32,23 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
           <div
             className={`p-2.5 rounded-xl shrink-0 ${
               isDestructive
-                ? 'bg-rose-50 text-rose-600'
-                : 'bg-amber-50 text-amber-600'
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400'
             }`}
           >
             <AlertTriangle className="w-5 h-5" />
           </div>
-          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-0.5">
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-0.5">
             {message}
           </p>
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
+        <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}
             disabled={isLoading}
-            className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
+            className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             {cancelLabel}
           </button>
@@ -59,7 +59,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
             className={`px-4 py-2 text-xs font-semibold rounded-xl text-white transition-colors shadow-sm disabled:opacity-50 ${
               isDestructive
                 ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-slate-900 hover:bg-slate-800'
+                : 'bg-slate-900 dark:bg-sky-600 hover:bg-slate-800'
             }`}
           >
             {isLoading ? 'Processing...' : confirmLabel}

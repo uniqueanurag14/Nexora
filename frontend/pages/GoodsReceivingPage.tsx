@@ -208,18 +208,18 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
-            <ClipboardCheck className="w-6 h-6 text-[#0084CC]" />
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+            <ClipboardCheck className="w-6 h-6 text-[#0084CC] dark:text-sky-400" />
             Goods Receiving (GRN &amp; Quality Checks)
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Record incoming deliveries, verify received quantities, log quality inspections, and post accepted stock into PostgreSQL.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => void loadData()}
-            className="px-3 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+            className="px-3 py-2 text-sm font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-1.5"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -235,55 +235,55 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
       </div>
 
       {errorMsg && (
-        <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-sm text-red-700">
+        <div className="p-3.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg flex items-center gap-2 text-sm text-red-700 dark:text-red-300">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
       {successMsg && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center gap-2 text-sm text-emerald-700">
+        <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-lg flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
           <CheckCircle className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-sm text-slate-500">
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center text-sm text-slate-500 dark:text-slate-400">
           Loading Goods Receipt Notes from PostgreSQL...
         </div>
       ) : grns.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-2">
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center space-y-2">
           <ClipboardCheck className="w-10 h-10 text-slate-300 mx-auto" />
-          <p className="text-sm font-semibold text-slate-700">No goods receipt notes available</p>
-          <p className="text-xs text-slate-500">Create a GRN when supplier shipments arrive to run quality checks and update stock.</p>
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No goods receipt notes available</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Create a GRN when supplier shipments arrive to run quality checks and update stock.</p>
         </div>
       ) : (
         <div className="space-y-4">
           {grns.map(grn => (
-            <div key={grn.id} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-3">
+            <div key={grn.id} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div>
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="font-bold text-slate-900">{grn.grn_number}</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">{grn.grn_number}</span>
                     {grn.po_number && (
-                      <span className="text-xs font-medium px-2 py-0.5 rounded bg-sky-50 text-[#0084CC]">
+                      <span className="text-xs font-medium px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-[#0084CC] dark:text-sky-400">
                         PO: {grn.po_number}
                       </span>
                     )}
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 uppercase">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase">
                       QC: {grn.qc_status}
                     </span>
                     <span
                       className={`text-xs font-semibold px-2 py-0.5 rounded uppercase ${
-                        grn.stock_posted ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        grn.stock_posted ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                       }`}
                     >
                       {grn.stock_posted ? 'Stock Posted' : 'Pending Stock Post'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Supplier: <span className="font-medium text-slate-700">{grn.supplier_name}</span> • Warehouse:{' '}
-                    <span className="font-medium text-slate-700">{grn.warehouse_name}</span> • Receipt Date:{' '}
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Supplier: <span className="font-medium text-slate-700 dark:text-slate-300">{grn.supplier_name}</span> • Warehouse:{' '}
+                    <span className="font-medium text-slate-700 dark:text-slate-300">{grn.warehouse_name}</span> • Receipt Date:{' '}
                     {String(grn.receipt_date).slice(0, 10)}
                     {grn.delivery_challan_no ? ` • Challan: ${grn.delivery_challan_no}` : ''}
                   </p>
@@ -305,9 +305,9 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         remarks: '',
                       });
                     }}
-                    className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                    className="px-3 py-1.5 text-xs font-semibold border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-1.5"
                   >
-                    <ShieldCheck className="w-4 h-4 text-[#0084CC]" />
+                    <ShieldCheck className="w-4 h-4 text-[#0084CC] dark:text-sky-400" />
                     Add Quality Check
                   </button>
                   {!grn.stock_posted && (
@@ -325,7 +325,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="text-slate-500 border-b border-slate-100">
+                    <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
                       <th className="py-2 pr-3">Item</th>
                       <th className="py-2 px-3 text-right">Expected</th>
                       <th className="py-2 px-3 text-right">Received</th>
@@ -335,18 +335,18 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                       <th className="py-2 pl-3">QC Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {grn.items.map(it => (
                       <tr key={it.id}>
-                        <td className="py-2 pr-3 font-medium text-slate-800">
+                        <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-200">
                           {it.item_code} — {it.item_name}
                         </td>
-                        <td className="py-2 px-3 text-right text-slate-600">{it.expected_quantity} {it.uom}</td>
-                        <td className="py-2 px-3 text-right font-semibold text-slate-800">{it.received_quantity}</td>
-                        <td className="py-2 px-3 text-right font-semibold text-emerald-700">{it.accepted_quantity}</td>
-                        <td className="py-2 px-3 text-right font-semibold text-red-600">{it.rejected_quantity}</td>
-                        <td className="py-2 px-3 text-slate-600">{it.batch_number || '-'}</td>
-                        <td className="py-2 pl-3 uppercase font-semibold text-slate-700">{it.qc_status}</td>
+                        <td className="py-2 px-3 text-right text-slate-600 dark:text-slate-300">{it.expected_quantity} {it.uom}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-slate-800 dark:text-slate-200">{it.received_quantity}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-300">{it.accepted_quantity}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-red-600 dark:text-red-400">{it.rejected_quantity}</td>
+                        <td className="py-2 px-3 text-slate-600 dark:text-slate-300">{it.batch_number || '-'}</td>
+                        <td className="py-2 pl-3 uppercase font-semibold text-slate-700 dark:text-slate-300">{it.qc_status}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -354,10 +354,10 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
               </div>
 
               {grn.quality_checks && grn.quality_checks.length > 0 && (
-                <div className="bg-slate-50 rounded-lg p-3 space-y-1.5">
-                  <p className="text-xs font-semibold text-slate-700">Quality Check Log ({grn.quality_checks.length})</p>
+                <div className="bg-slate-50 dark:bg-slate-950/60 rounded-lg p-3 space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Quality Check Log ({grn.quality_checks.length})</p>
                   {grn.quality_checks.map(qc => (
-                    <div key={qc.id} className="text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                    <div key={qc.id} className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
                       <span>
                         <strong>{qc.parameter_name}</strong> ({qc.result.toUpperCase()}) — Passed: {qc.passed_qty}, Failed: {qc.failed_qty}
                         {qc.remarks ? ` • ${qc.remarks}` : ''}
@@ -374,22 +374,22 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
 
       {/* Create GRN Modal */}
       {isGrnModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-lg font-bold text-slate-900">Record Goods Receipt Note (GRN)</h2>
-              <button onClick={() => setIsGrnModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Record Goods Receipt Note (GRN)</h2>
+              <button onClick={() => setIsGrnModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreateGrn} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Link Purchase Order (Optional)</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Link Purchase Order (Optional)</label>
                   <select
                     value={grnForm.po_id}
                     onChange={e => handleSelectPo(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Direct Receipt --</option>
                     {purchaseOrders
@@ -402,12 +402,12 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier *</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier *</label>
                   <select
                     required
                     value={grnForm.supplier_id}
                     onChange={e => setGrnForm({ ...grnForm, supplier_id: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Select Supplier --</option>
                     {suppliers.map(s => (
@@ -416,11 +416,11 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Receiving Warehouse</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Receiving Warehouse</label>
                   <select
                     value={grnForm.warehouse_id}
                     onChange={e => setGrnForm({ ...grnForm, warehouse_id: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">Main Warehouse</option>
                     {warehouses.map(w => (
@@ -429,26 +429,26 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Delivery Challan / Invoice No.</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Delivery Challan / Invoice No.</label>
                   <input
                     value={grnForm.delivery_challan_no}
                     onChange={e => setGrnForm({ ...grnForm, delivery_challan_no: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle Number</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Vehicle Number</label>
                   <input
                     value={grnForm.vehicle_no}
                     onChange={e => setGrnForm({ ...grnForm, vehicle_no: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-slate-600">Received Line Items</span>
+                  <span className="text-xs font-semibold uppercase text-slate-600 dark:text-slate-300">Received Line Items</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -472,13 +472,13 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         ],
                       }))
                     }
-                    className="text-xs font-semibold text-[#0084CC] hover:underline"
+                    className="text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline"
                   >
                     + Add Line
                   </button>
                 </div>
                 {grnForm.items.map((it, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2 rounded-lg">
+                  <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg">
                     <input
                       required
                       value={it.item_name}
@@ -488,7 +488,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         setGrnForm({ ...grnForm, items: next });
                       }}
                       placeholder="Item Name"
-                      className="col-span-4 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-4 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -502,7 +502,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         setGrnForm({ ...grnForm, items: next });
                       }}
                       placeholder="Received"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -515,7 +515,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         setGrnForm({ ...grnForm, items: next });
                       }}
                       placeholder="Accepted"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -528,7 +528,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         setGrnForm({ ...grnForm, items: next });
                       }}
                       placeholder="Rejected"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       value={it.batch_number}
@@ -538,14 +538,14 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                         setGrnForm({ ...grnForm, items: next });
                       }}
                       placeholder="Batch #"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 ))}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setIsGrnModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 rounded-lg">
+                <button type="button" onClick={() => setIsGrnModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 dark:border-slate-800 rounded-lg">
                   Cancel
                 </button>
                 <button type="submit" className="px-4 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3]">
@@ -559,21 +559,21 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
 
       {/* Quality Check Modal */}
       {qcTargetGrn && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-lg font-bold text-slate-900">Quality Check — {qcTargetGrn.grn_number}</h2>
-              <button onClick={() => setQcTargetGrn(null)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Quality Check — {qcTargetGrn.grn_number}</h2>
+              <button onClick={() => setQcTargetGrn(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleRecordQc} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">GRN Item</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">GRN Item</label>
                 <select
                   value={qcForm.grn_item_id}
                   onChange={e => setQcForm({ ...qcForm, grn_item_id: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 >
                   {qcTargetGrn.items.map(it => (
                     <option key={it.id} value={it.id}>{it.item_code} — {it.item_name} (Rec: {it.received_quantity})</option>
@@ -581,43 +581,43 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Inspection Parameter *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Inspection Parameter *</label>
                 <input
                   required
                   value={qcForm.parameter_name}
                   onChange={e => setQcForm({ ...qcForm, parameter_name: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Passed Qty</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Passed Qty</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={qcForm.passed_qty}
                     onChange={e => setQcForm({ ...qcForm, passed_qty: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Failed Qty</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Failed Qty</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={qcForm.failed_qty}
                     onChange={e => setQcForm({ ...qcForm, failed_qty: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Result</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Result</label>
                   <select
                     value={qcForm.result}
                     onChange={e => setQcForm({ ...qcForm, result: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   >
                     <option value="pass">Pass</option>
                     <option value="conditional">Conditional</option>
@@ -626,16 +626,16 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Remarks</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Remarks</label>
                 <textarea
                   rows={2}
                   value={qcForm.remarks}
                   onChange={e => setQcForm({ ...qcForm, remarks: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setQcTargetGrn(null)} className="px-4 py-2 text-sm border border-slate-200 rounded-lg">
+                <button type="button" onClick={() => setQcTargetGrn(null)} className="px-4 py-2 text-sm border border-slate-200 dark:border-slate-800 rounded-lg">
                   Cancel
                 </button>
                 <button type="submit" className="px-4 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3]">

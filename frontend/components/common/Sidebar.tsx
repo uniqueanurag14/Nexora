@@ -200,10 +200,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               : 'px-3 py-2.5 text-xs'
           } ${
             active && !hasChildren
-              ? 'bg-sky-50 text-sky-700 font-bold border border-sky-100 shadow-2xs'
+              ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-bold border border-sky-100 dark:border-sky-800/70 shadow-2xs'
               : active && hasChildren
-              ? 'bg-slate-100/80 text-slate-900 font-semibold'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60 font-medium'
+              ? 'bg-slate-100/80 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 font-semibold'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/60 dark:hover:bg-slate-800 font-medium'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -211,7 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={`shrink-0 transition-colors ${
                 isCollapsed ? 'w-5 h-5' : 'w-4 h-4'
               } ${
-                active ? 'text-sky-600' : 'text-slate-400 group-hover:text-slate-600'
+                active ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 group-hover:text-slate-600'
               }`}
             />
 
@@ -225,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed && (
             <div className="flex items-center gap-1.5 shrink-0 ml-2">
               {item.module_badge && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-200/80 text-slate-600">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-200/80 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300">
                   {item.module_badge}
                 </span>
               )}
@@ -245,7 +245,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {isCollapsed && (
             <div
               role="tooltip"
-              className="absolute left-full ml-3 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 shadow-lg"
+              className="absolute left-full ml-3 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 shadow-lg"
             >
               {item.label}
               {item.module_badge && (
@@ -259,7 +259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Accordion Nested Child Items */}
         {hasChildren && !isCollapsed && isExpanded && item.children && (
-          <div className="pl-6 pr-1 py-1 space-y-1 border-l-2 border-slate-200/80 ml-4 animate-fadeIn">
+          <div className="pl-6 pr-1 py-1 space-y-1 border-l-2 border-slate-200/80 dark:border-slate-800 ml-4 animate-fadeIn">
             {item.children.map((child: any) => renderMenuItem(child, depth + 1))}
           </div>
         )}
@@ -268,16 +268,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const sidebarContent = (
-    <div className="h-full flex flex-col justify-between bg-white border-r border-slate-200 select-none">
+    <div className="h-full flex flex-col justify-between bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none">
       {/* Brand Header */}
-      <div className="p-4 border-b border-slate-200/80 flex items-center justify-between">
+      <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
         {!isCollapsed ? (
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-sky-600 text-white font-extrabold flex items-center justify-center text-sm shadow-xs">
               N
             </div>
             <div>
-              <span className="font-extrabold text-sm tracking-tight text-slate-900">
+              <span className="font-extrabold text-sm tracking-tight text-slate-900 dark:text-slate-100">
                 Nexora
               </span>
               <span className="block text-[10px] font-semibold text-slate-400 uppercase tracking-widest">
@@ -294,7 +294,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Mobile close button */}
         <button
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           aria-label="Close sidebar"
         >
           <X className="w-5 h-5" />
@@ -307,17 +307,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Footer User Info & Collapse Toggle */}
-      <div className="p-3 border-t border-slate-200/80 bg-slate-50/50 space-y-2">
+      <div className="p-3 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-2">
         {!isCollapsed && user && (
-          <div className="p-2 rounded-xl bg-white border border-slate-200/80 flex items-center gap-3 shadow-2xs">
-            <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 font-bold flex items-center justify-center text-xs shrink-0">
+          <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center gap-3 shadow-2xs">
+            <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-bold flex items-center justify-center text-xs shrink-0">
               {user.name.charAt(0).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <span className="block text-xs font-bold text-slate-900 truncate">
+              <span className="block text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                 {user.name}
               </span>
-              <span className="block text-[10px] text-slate-500 capitalize">
+              <span className="block text-[10px] text-slate-500 dark:text-slate-400 capitalize">
                 {user.role.replace('_', ' ')}
               </span>
             </div>
@@ -327,7 +327,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Desktop Expand / Collapse Toggle Button */}
         <button
           onClick={onToggleCollapse}
-          className={`hidden lg:flex w-full items-center justify-center gap-2 py-2 px-3 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors text-xs font-semibold ${
+          className={`hidden lg:flex w-full items-center justify-center gap-2 py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-xs font-semibold ${
             isCollapsed ? 'justify-center' : ''
           }`}
           title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -361,7 +361,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="lg:hidden fixed inset-0 z-50 flex">
           {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

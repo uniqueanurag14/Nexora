@@ -24,7 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           N
         </div>
         <div>
-          <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+          <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white dark:from-slate-900 via-slate-200 to-slate-400 bg-clip-text text-transparent">
             NEXORA
           </span>
           <span className="ml-2 text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">

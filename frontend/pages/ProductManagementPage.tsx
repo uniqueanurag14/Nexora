@@ -189,18 +189,18 @@ export const ProductManagementPage: React.FC = () => {
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
-            <Layers className="w-6 h-6 text-[#0084CC]" />
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+            <Layers className="w-6 h-6 text-[#0084CC] dark:text-sky-400" />
             Product Management &amp; BOM
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Define manufactured products, register sub-components, and build versioned Bills of Materials (BOM) in PostgreSQL.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => void loadProducts()}
-            className="px-3 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+            className="px-3 py-2 text-sm font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-1.5"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -216,13 +216,13 @@ export const ProductManagementPage: React.FC = () => {
       </div>
 
       {errorMsg && (
-        <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-sm text-red-700">
+        <div className="p-3.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg flex items-center gap-2 text-sm text-red-700 dark:text-red-300">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
       {successMsg && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center gap-2 text-sm text-emerald-700">
+        <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-lg flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
           <CheckCircle className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
@@ -230,7 +230,7 @@ export const ProductManagementPage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Products Catalog */}
-        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -239,41 +239,41 @@ export const ProductManagementPage: React.FC = () => {
                 onChange={e => setSearch(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && void loadProducts()}
                 placeholder="Search products by code or name..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
               />
             </div>
-            <button onClick={() => void loadProducts()} className="px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg">
+            <button onClick={() => void loadProducts()} className="px-3 py-2 text-xs font-semibold bg-slate-100 dark:bg-slate-800 rounded-lg">
               Find
             </button>
           </div>
 
           {loading ? (
-            <p className="text-center text-sm text-slate-500 py-8">Loading products...</p>
+            <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-8">Loading products...</p>
           ) : products.length === 0 ? (
             <div className="text-center py-10 space-y-1">
               <Layers className="w-8 h-8 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">No products available</p>
-              <p className="text-xs text-slate-500">Create your first product to configure components and BOMs.</p>
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No products available</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Create your first product to configure components and BOMs.</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[600px] overflow-y-auto">
               {products.map(p => (
                 <button
                   key={p.id}
                   onClick={() => void loadProductDetail(p.id)}
                   className={`w-full text-left p-3 rounded-lg transition-colors ${
-                    selectedProduct?.id === p.id ? 'bg-sky-50 border border-sky-200' : 'hover:bg-slate-50'
+                    selectedProduct?.id === p.id ? 'bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-sm text-slate-900">{p.name}</span>
-                    <span className="text-xs font-mono text-slate-500">{p.product_code}</span>
+                    <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{p.name}</span>
+                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{p.product_code}</span>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-slate-500 mt-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mt-1">
                     <span>{p.category} • {p.uom}</span>
                     <span>Std Cost: {formatInr(p.standard_cost)}</span>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-1.5">
+                  <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
                     <span>Components: {p.component_count ?? 0}</span>
                     <span>BOMs: {p.bom_count ?? 0}</span>
                   </div>
@@ -286,19 +286,19 @@ export const ProductManagementPage: React.FC = () => {
         {/* Right: Selected Product Components & BOM */}
         <div className="lg:col-span-7 space-y-5">
           {!selectedProduct ? (
-            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-2">
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center space-y-2">
               <FileSpreadsheet className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">Select a product to manage components &amp; BOM</p>
-              <p className="text-xs text-slate-500">All product specifications, component trees, and BOM costs are stored in PostgreSQL.</p>
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">Select a product to manage components &amp; BOM</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">All product specifications, component trees, and BOM costs are stored in PostgreSQL.</p>
             </div>
           ) : (
             <>
-              <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    {selectedProduct.name} <span className="text-sm font-mono text-slate-500">({selectedProduct.product_code})</span>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {selectedProduct.name} <span className="text-sm font-mono text-slate-500 dark:text-slate-400">({selectedProduct.product_code})</span>
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Category: {selectedProduct.category} • Selling Price: {formatInr(selectedProduct.selling_price)} • Standard Cost:{' '}
                     {formatInr(selectedProduct.standard_cost)}
                   </p>
@@ -313,20 +313,20 @@ export const ProductManagementPage: React.FC = () => {
               </div>
 
               {/* Components Panel */}
-              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-                <h3 className="text-sm font-bold text-slate-800">Product Components ({selectedProduct.components?.length || 0})</h3>
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Product Components ({selectedProduct.components?.length || 0})</h3>
                 <form onSubmit={handleAddComponent} className="grid grid-cols-12 gap-2">
                   <input
                     required
                     value={componentForm.component_name}
                     onChange={e => setComponentForm({ ...componentForm, component_name: e.target.value })}
                     placeholder="Component Name *"
-                    className="col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    className="col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   <select
                     value={componentForm.component_type}
                     onChange={e => setComponentForm({ ...componentForm, component_type: e.target.value })}
-                    className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   >
                     <option value="raw_material">Raw Material</option>
                     <option value="component">Sub-Component</option>
@@ -339,7 +339,7 @@ export const ProductManagementPage: React.FC = () => {
                     value={componentForm.quantity_per_unit}
                     onChange={e => setComponentForm({ ...componentForm, quantity_per_unit: e.target.value })}
                     placeholder="Qty/Unit"
-                    className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   <input
                     type="number"
@@ -348,7 +348,7 @@ export const ProductManagementPage: React.FC = () => {
                     value={componentForm.unit_cost}
                     onChange={e => setComponentForm({ ...componentForm, unit_cost: e.target.value })}
                     placeholder="Cost"
-                    className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                   <button type="submit" className="col-span-1 bg-[#0084CC] text-white rounded-lg text-xs font-semibold hover:bg-[#0073b3]">
                     Add
@@ -356,11 +356,11 @@ export const ProductManagementPage: React.FC = () => {
                 </form>
 
                 {!selectedProduct.components || selectedProduct.components.length === 0 ? (
-                  <p className="text-xs text-slate-500">No components registered for this product yet.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">No components registered for this product yet.</p>
                 ) : (
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="text-slate-500 border-b border-slate-100">
+                      <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
                         <th className="py-2">Component</th>
                         <th className="py-2">Type</th>
                         <th className="py-2 text-right">Qty/Unit</th>
@@ -368,15 +368,15 @@ export const ProductManagementPage: React.FC = () => {
                         <th className="py-2 text-right"></th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {selectedProduct.components.map(c => (
                         <tr key={c.id}>
-                          <td className="py-2 font-medium text-slate-800">{c.component_name}</td>
-                          <td className="py-2 text-slate-600">{c.component_type.replace(/_/g, ' ')}</td>
+                          <td className="py-2 font-medium text-slate-800 dark:text-slate-200">{c.component_name}</td>
+                          <td className="py-2 text-slate-600 dark:text-slate-300">{c.component_type.replace(/_/g, ' ')}</td>
                           <td className="py-2 text-right">{c.quantity_per_unit} {c.uom}</td>
                           <td className="py-2 text-right">{formatInr(c.unit_cost)}</td>
                           <td className="py-2 text-right">
-                            <button onClick={() => void handleDeleteComponent(c.id)} className="text-red-500 hover:text-red-700">
+                            <button onClick={() => void handleDeleteComponent(c.id)} className="text-red-500 hover:text-red-700 dark:hover:text-red-300">
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </td>
@@ -388,35 +388,35 @@ export const ProductManagementPage: React.FC = () => {
               </div>
 
               {/* BOMs Panel */}
-              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-                <h3 className="text-sm font-bold text-slate-800">Bills of Materials ({selectedProduct.boms?.length || 0})</h3>
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Bills of Materials ({selectedProduct.boms?.length || 0})</h3>
                 {!selectedProduct.boms || selectedProduct.boms.length === 0 ? (
-                  <p className="text-xs text-slate-500">No BOM versions defined yet. Click "Build New BOM" to define material quantities and cost rollup.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">No BOM versions defined yet. Click "Build New BOM" to define material quantities and cost rollup.</p>
                 ) : (
                   <div className="space-y-3">
                     {selectedProduct.boms.map(bom => (
-                      <div key={bom.id} className="border border-slate-200 rounded-lg p-3.5 space-y-2">
+                      <div key={bom.id} className="border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-slate-900">
+                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
                             {bom.bom_code} (v{bom.version}) • Batch Size: {bom.batch_size}
                           </span>
-                          <span className="text-xs font-bold text-[#0084CC]">
+                          <span className="text-xs font-bold text-[#0084CC] dark:text-sky-400">
                             Material Cost: {formatInr(bom.total_material_cost)}
                           </span>
                         </div>
                         <table className="w-full text-left text-xs">
                           <thead>
-                            <tr className="text-slate-500 border-b border-slate-100">
+                            <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
                               <th className="py-1">Material</th>
                               <th className="py-1 text-right">Qty</th>
                               <th className="py-1 text-right">Scrap %</th>
                               <th className="py-1 text-right">Line Cost</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100">
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {bom.items.map(bi => (
                               <tr key={bi.id}>
-                                <td className="py-1 font-medium text-slate-800">{bi.item_code} — {bi.item_name}</td>
+                                <td className="py-1 font-medium text-slate-800 dark:text-slate-200">{bi.item_code} — {bi.item_name}</td>
                                 <td className="py-1 text-right">{bi.quantity} {bi.uom}</td>
                                 <td className="py-1 text-right">{bi.scrap_percent}%</td>
                                 <td className="py-1 text-right font-semibold">{formatInr(bi.line_cost)}</td>
@@ -436,77 +436,77 @@ export const ProductManagementPage: React.FC = () => {
 
       {/* Create Product Modal */}
       {isProductModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-lg font-bold text-slate-900">Register New Product</h2>
-              <button onClick={() => setIsProductModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Register New Product</h2>
+              <button onClick={() => setIsProductModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreateProduct} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Product Code</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Product Code</label>
                   <input
                     value={productForm.product_code}
                     onChange={e => setProductForm({ ...productForm, product_code: e.target.value })}
                     placeholder="Auto if blank"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">SKU</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">SKU</label>
                   <input
                     value={productForm.sku}
                     onChange={e => setProductForm({ ...productForm, sku: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Product Name *</label>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Product Name *</label>
                 <input
                   required
                   value={productForm.name}
                   onChange={e => setProductForm({ ...productForm, name: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Category</label>
                   <input
                     value={productForm.category}
                     onChange={e => setProductForm({ ...productForm, category: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Selling Price</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Selling Price</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={productForm.selling_price}
                     onChange={e => setProductForm({ ...productForm, selling_price: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Standard Cost</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Standard Cost</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={productForm.standard_cost}
                     onChange={e => setProductForm({ ...productForm, standard_cost: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setIsProductModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 rounded-lg">
+                <button type="button" onClick={() => setIsProductModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 dark:border-slate-800 rounded-lg">
                   Cancel
                 </button>
                 <button type="submit" className="px-4 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg">
@@ -520,39 +520,39 @@ export const ProductManagementPage: React.FC = () => {
 
       {/* Build BOM Modal */}
       {isBomModalOpen && selectedProduct && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-lg font-bold text-slate-900">Build BOM — {selectedProduct.name}</h2>
-              <button onClick={() => setIsBomModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Build BOM — {selectedProduct.name}</h2>
+              <button onClick={() => setIsBomModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreateBom} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">BOM Version</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">BOM Version</label>
                   <input
                     value={bomForm.version}
                     onChange={e => setBomForm({ ...bomForm, version: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Batch Size</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Batch Size</label>
                   <input
                     type="number"
                     min="1"
                     value={bomForm.batch_size}
                     onChange={e => setBomForm({ ...bomForm, batch_size: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-slate-600">BOM Materials</span>
+                  <span className="text-xs font-semibold uppercase text-slate-600 dark:text-slate-300">BOM Materials</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -564,13 +564,13 @@ export const ProductManagementPage: React.FC = () => {
                         ],
                       }))
                     }
-                    className="text-xs font-semibold text-[#0084CC] hover:underline"
+                    className="text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline"
                   >
                     + Add Material
                   </button>
                 </div>
                 {bomForm.items.map((it, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2 rounded-lg">
+                  <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg">
                     <select
                       value={it.inventory_item_id}
                       onChange={e => {
@@ -585,7 +585,7 @@ export const ProductManagementPage: React.FC = () => {
                         }
                         setBomForm({ ...bomForm, items: next });
                       }}
-                      className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                      className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     >
                       <option value="">Custom Material</option>
                       {inventoryItems.map(inv => (
@@ -601,7 +601,7 @@ export const ProductManagementPage: React.FC = () => {
                         setBomForm({ ...bomForm, items: next });
                       }}
                       placeholder="Material Name"
-                      className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -614,7 +614,7 @@ export const ProductManagementPage: React.FC = () => {
                         setBomForm({ ...bomForm, items: next });
                       }}
                       placeholder="Qty"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -627,7 +627,7 @@ export const ProductManagementPage: React.FC = () => {
                         setBomForm({ ...bomForm, items: next });
                       }}
                       placeholder="Unit Cost"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                     <input
                       type="number"
@@ -640,14 +640,14 @@ export const ProductManagementPage: React.FC = () => {
                         setBomForm({ ...bomForm, items: next });
                       }}
                       placeholder="Scrap %"
-                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded"
+                      className="col-span-2 px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
                   </div>
                 ))}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setIsBomModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 rounded-lg">
+                <button type="button" onClick={() => setIsBomModalOpen(false)} className="px-4 py-2 text-sm border border-slate-200 dark:border-slate-800 rounded-lg">
                   Cancel
                 </button>
                 <button type="submit" className="px-4 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg">

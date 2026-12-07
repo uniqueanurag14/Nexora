@@ -35,8 +35,17 @@ export function isDbConnected(): boolean {
   return isDbReady() && lastKnownPgConnected;
 }
 
+let testDbProvider: (() => Promise<DbPoolHandle>) | null = null;
+
+export function setTestDbProvider(provider: (() => Promise<DbPoolHandle>) | null): void {
+  testDbProvider = provider;
+}
+
 export async function getDb(options: { silent?: boolean } = {}): Promise<DbPoolHandle> {
   if (process.env.DISABLE_PG_FOR_TESTS === 'true') {
+    if (testDbProvider) {
+      return testDbProvider();
+    }
     const noopQuery = async <T = any>(): Promise<{ rows: T[] }> => ({ rows: [] });
     return {
       query: noopQuery,

@@ -9,6 +9,7 @@ import {
   Activity,
   Cog,
   ClipboardCheck,
+  ShieldCheck,
   PackageCheck,
   TrendingUp,
   Trophy,
@@ -20,6 +21,7 @@ export type OperationsEngineTab =
   | 'performance'
   | 'operations'
   | 'assignments'
+  | 'quality'
   | 'readiness'
   | 'forecasting'
   | 'rewards';
@@ -60,14 +62,23 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
 
   const isSuper = user?.role === 'super_admin' || user?.role === 'admin';
   const canManageOps = isSuper || hasPermission('operations.manage');
+  const canManageShifts = isSuper || hasPermission('operations.shifts.manage') || canManageOps;
   const canManageStandards = isSuper || hasPermission('operations.standard_time.manage');
   const canAssign = isSuper || hasPermission('operations.assignments.manage');
-  const canApproveQc = isSuper || hasPermission('operations.quality.approve');
+  const canRecordDowntime = isSuper || hasPermission('operations.downtime.record') || canAssign;
+  const canApproveDowntime = isSuper || hasPermission('operations.downtime.approve') || canAssign;
+  const canApproveQc =
+    isSuper || hasPermission('operations.quality.approve') || hasPermission('operations.quality.inspect');
+  const canApproveFinalQc =
+    isSuper || hasPermission('operations.quality.final_approve') || hasPermission('operations.quality.approve');
   const canCorrectProduction = isSuper || hasPermission('operations.production.correct');
   const canManageReadiness = isSuper || hasPermission('operations.readiness.manage');
   const canExport = isSuper || hasPermission('operations.reports.export');
   const canManageRewards = isSuper || hasPermission('operations.rewards.manage');
   const canApproveRewards = isSuper || hasPermission('operations.rewards.approve');
+  const canManageOvertime = isSuper || hasPermission('operations.overtime.manage') || canManageOps;
+  const canRequestOvertime = isSuper || hasPermission('operations.overtime.request') || canManageOvertime;
+  const canApproveOvertime = isSuper || hasPermission('operations.overtime.approve') || canManageOps;
 
   const loadHeaderData = useCallback(async () => {
     setLoading(true);
@@ -82,7 +93,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
         employees: optRes.data.employees || [],
         operations: optRes.data.operations || [],
         products: optRes.data.products || [],
-        work_orders: optRes.data.work_orders || [],
+        work_orders: optRes.data.work_orders || optRes.data.production_orders || [],
         shifts: optRes.data.shifts || [],
       });
     } else if (!optRes.success) {
@@ -101,37 +112,81 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
   const switchTab = (tab: OperationsEngineTab) => {
     setActiveTab(tab);
     if (onNavigate) {
-      if (tab === 'readiness') onNavigate('/workforce/operations-engine/readiness');
+      if (tab === 'operations') onNavigate('/workforce/operations-engine/operations');
+      else if (tab === 'assignments') onNavigate('/workforce/operations-engine/assignments');
+      else if (tab === 'quality') onNavigate('/workforce/operations-engine/quality');
+      else if (tab === 'readiness') onNavigate('/workforce/operations-engine/readiness');
       else if (tab === 'forecasting') onNavigate('/workforce/operations-engine/forecasting');
       else if (tab === 'rewards') onNavigate('/workforce/operations-engine/rewards');
       else onNavigate('/workforce/operations-engine');
     }
   };
 
-  const tabs: Array<{ id: OperationsEngineTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'performance', label: 'Fair Performance & Reports', icon: Activity },
-    { id: 'operations', label: 'Operations & Product BOM', icon: Cog },
-    { id: 'assignments', label: 'Assignments, QC & Exceptions', icon: ClipboardCheck },
-    { id: 'readiness', label: 'Production Readiness & WIP', icon: PackageCheck },
-    { id: 'forecasting', label: 'Forecasting & Bottlenecks', icon: TrendingUp },
-    { id: 'rewards', label: 'Best Employee & Rewards', icon: Trophy },
-  ];
+  const sectionMeta: Record<
+    OperationsEngineTab,
+    { title: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }
+  > = {
+    performance: {
+      title: 'Fair Performance & Reports',
+      subtitle: 'Standard-time-earned productivity, quality-adjusted scoring, snapshots, and exportable reports.',
+      icon: Activity,
+    },
+    operations: {
+      title: 'Operations & Product BOM',
+      subtitle: 'Manufacturing operation standards, effective-dated time revisions, product BOM sequences, and shifts.',
+      icon: Cog,
+    },
+    assignments: {
+      title: 'Assign Operations',
+      subtitle: 'Employee operation assignments, mid-shift transfers, hardware exception resolution, and downtime tracking.',
+      icon: ClipboardCheck,
+    },
+    quality: {
+      title: 'Quality Inspection',
+      subtitle: 'First-pass quality approvals, rejection tracking, rework recovery, and defect source attribution.',
+      icon: ShieldCheck,
+    },
+    readiness: {
+      title: 'Production Readiness & WIP',
+      subtitle: 'Component WIP availability, assembly-ready toy sets, atomic assembly consumption, and final finished readiness.',
+      icon: PackageCheck,
+    },
+    forecasting: {
+      title: 'Forecasting & Bottlenecks',
+      subtitle: 'Bottleneck-constrained daily, weekly, and monthly finished-product output estimates and staffing recommendations.',
+      icon: TrendingUp,
+    },
+    rewards: {
+      title: 'Best Employee & Rewards',
+      subtitle: 'Fair eligibility scoring, reward categories, nominations, and management approval workflow.',
+      icon: Trophy,
+    },
+  };
+
+  const activeMeta = sectionMeta[activeTab] || sectionMeta.performance;
+  const ActiveIcon = activeMeta.icon;
 
   return (
     <div className="p-6 max-w-[1600px] mx-auto space-y-6">
-      {/* Page Header */}
+      {/* Dedicated Section Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Operation Performance, Quality & Production Readiness
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Standard-time-earned productivity, quality inspection, atomic WIP assembly consumption, forecasting, and fair employee recognition.
-          </p>
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center text-[#0084CC] dark:text-sky-400 shrink-0 mt-0.5">
+            <ActiveIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              {activeMeta.title}
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+              {activeMeta.subtitle}
+            </p>
+          </div>
         </div>
         <button
+          type="button"
           onClick={loadHeaderData}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Sync Live Data
@@ -139,7 +194,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
       </div>
 
       {error && (
-        <div className="flex items-start gap-2.5 p-3.5 border border-rose-200 bg-rose-50 text-rose-800 text-sm rounded-lg">
+        <div className="flex items-start gap-2.5 p-3.5 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-sm rounded-lg">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <div>
             <p className="font-semibold">Database Synchronization Notice</p>
@@ -148,71 +203,49 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
         </div>
       )}
 
-      {/* Executive KPI Strip (100% live PostgreSQL counters) */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">Active Roster / Today</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {summary?.employees_recorded_today ?? 0} / {summary?.active_employees ?? 0}
+      {/* Executive KPI Strip shown on Fair Performance & Reports overview */}
+      {activeTab === 'performance' && (
+        <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Active Roster / Today</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              {summary?.employees_recorded_today ?? 0} / {summary?.active_employees ?? 0}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Today Components</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              {summary?.daily_component_production ?? 0}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Assembly Ready Sets</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-sky-700 dark:text-sky-400 tabular-nums">
+              {summary?.assembly_ready_toys ?? 0}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Finished Readiness</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-[#0084CC] dark:text-cyan-400 tabular-nums">
+              {Number(summary?.finished_toy_readiness_pct ?? 0).toFixed(1)}%
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Quality Acceptance</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+              {summary?.quality_acceptance_rate_pct != null
+                ? `${Number(summary.quality_acceptance_rate_pct).toFixed(1)}%`
+                : '—'}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">HW Exceptions Open</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+              {summary?.open_hardware_exceptions ?? 0}
+            </div>
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">Today Components</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {summary?.daily_component_production ?? 0}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">Assembly Ready Sets</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-sky-700 tabular-nums">
-            {summary?.assembly_ready_toys ?? 0}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">Finished Readiness</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-[#0084CC] tabular-nums">
-            {Number(summary?.finished_toy_readiness_pct ?? 0).toFixed(1)}%
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">Quality Acceptance</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-            {summary?.quality_acceptance_rate_pct != null
-              ? `${Number(summary.quality_acceptance_rate_pct).toFixed(1)}%`
-              : '—'}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-semibold text-slate-500">HW Exceptions Open</div>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-amber-700 tabular-nums">
-            {summary?.open_hardware_exceptions ?? 0}
-          </div>
-        </div>
-      </div>
-
-      {/* Primary Workspace Navigation Tabs */}
-      <div className="border-b border-slate-200 overflow-x-auto">
-        <nav className="flex items-center gap-6 min-w-max">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => switchTab(tab.id)}
-                className={`inline-flex items-center gap-2 pb-3 text-sm font-semibold border-b-2 transition-colors ${
-                  active
-                    ? 'border-[#0084CC] text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${active ? 'text-[#0084CC]' : 'text-slate-400'}`} />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      )}
 
       {/* Active Workspace Section */}
       <div>
@@ -221,7 +254,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             mode="performance"
             options={options}
             canExport={canExport}
-            canManagePolicy={canManageOps}
+            canManagePolicy={canManageRewards}
             canManageRewards={canManageRewards}
             canApproveRewards={canApproveRewards}
           />
@@ -230,16 +263,32 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
           <OperationsMasterSection
             options={options}
             canManage={canManageOps}
+            canManageShifts={canManageShifts}
             canManageStandards={canManageStandards}
+            canManageOvertime={canManageOvertime}
+            canRequestOvertime={canRequestOvertime}
+            canApproveOvertime={canApproveOvertime}
+            canExport={canExport}
             onRefreshOptions={loadHeaderData}
           />
         )}
-        {activeTab === 'assignments' && (
+        {(activeTab === 'assignments' || activeTab === 'quality') && (
           <AssignmentsQualitySection
             options={options}
             canAssign={canAssign}
             canApproveQc={canApproveQc}
+            canApproveFinalQc={canApproveFinalQc}
             canCorrectProduction={canCorrectProduction}
+            canRecordDowntime={canRecordDowntime}
+            canApproveDowntime={canApproveDowntime}
+            initialSubView={activeTab === 'quality' ? 'quality' : 'assignments'}
+            onSubViewChange={(nextSub) => {
+              if (nextSub === 'quality' && activeTab !== 'quality') {
+                switchTab('quality');
+              } else if (nextSub === 'assignments' && activeTab !== 'assignments') {
+                switchTab('assignments');
+              }
+            }}
           />
         )}
         {activeTab === 'readiness' && (
@@ -263,7 +312,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             mode="rewards"
             options={options}
             canExport={canExport}
-            canManagePolicy={canManageOps}
+            canManagePolicy={canManageRewards}
             canManageRewards={canManageRewards}
             canApproveRewards={canApproveRewards}
           />

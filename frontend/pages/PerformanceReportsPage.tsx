@@ -247,12 +247,12 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* 1. Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <div className="flex items-center gap-3">
             <button
               onClick={() => onNavigate('/dashboard')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 bg-white hover:bg-slate-100 hover:text-slate-900 font-semibold text-xs transition-colors shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 font-semibold text-xs transition-colors shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"
               title="Return to main dashboard"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -260,13 +260,13 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
             </button>
 
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-200">
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70">
                 Workforce Performance
               </span>
               {branding.companyName && (
                 <>
                   <span className="text-slate-300">•</span>
-                  <span className="text-xs font-semibold text-slate-500">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     {branding.companyName}
                   </span>
                 </>
@@ -274,11 +274,11 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
             </div>
           </div>
 
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight mt-2 flex items-center gap-2.5">
-            <BarChart2 className="w-6 h-6 text-indigo-600" />
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mt-2 flex items-center gap-2.5">
+            <BarChart2 className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
             <span>Workforce Performance Reports Dashboard</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Real-time PostgreSQL analytics for workforce shift completions, IoT hardware validation, and personnel productivity.
           </p>
         </div>
@@ -288,8 +288,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
           <div
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
               sseConnected
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-slate-50 text-slate-500 border-slate-200'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                : 'bg-slate-50 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
             }`}
             title={sseConnected ? 'Real-Time SSE Connected' : 'Polling fallback active'}
           >
@@ -300,10 +300,10 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
           <button
             onClick={() => fetchReports()}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300 transition-colors shadow-2xs cursor-pointer"
             title={`Last refreshed at ${lastRefreshedAt.toLocaleTimeString()}`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-600' : 'text-slate-500'}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'}`} />
             <span>Refresh</span>
           </button>
 
@@ -320,16 +320,16 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
       {/* 2. Troubleshooting Mode Notice (when simulated events included) */}
       {includeSimulated && (
-        <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between gap-3 text-amber-900 text-xs animate-in slide-in-from-top-1 duration-200 shadow-2xs">
+        <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-xl flex items-center justify-between gap-3 text-amber-900 dark:text-amber-200 text-xs animate-in slide-in-from-top-1 duration-200 shadow-2xs">
           <div className="flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
             <div>
               <strong>Troubleshooting Mode Active:</strong> Simulated test events are currently included in calculations. Official production reports exclude simulated events by default to maintain audit compliance.
             </div>
           </div>
           <button
             onClick={() => setIncludeSimulated(false)}
-            className="px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold text-[11px] transition-colors shrink-0 cursor-pointer"
+            className="px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-950 dark:text-amber-200 font-bold text-[11px] transition-colors shrink-0 cursor-pointer"
           >
             Exclude Simulated
           </button>
@@ -337,10 +337,10 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
       )}
 
       {/* 3. Reporting Period Selector & Filters Panel */}
-      <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
+      <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Prominent Period Tabs */}
-          <div className="flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-semibold">
+          <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-800 text-xs font-semibold">
             {[
               { id: 'daily', label: 'Daily (Today)' },
               { id: 'weekly', label: 'Weekly (This Week)' },
@@ -352,8 +352,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                 onClick={() => setPeriod(tab.id)}
                 className={`px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                   period === tab.id
-                    ? 'bg-white text-indigo-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-200/60'
                 }`}
               >
                 {tab.label}
@@ -362,22 +362,22 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
           </div>
 
           {/* Simulated Events Toggle */}
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={includeSimulated}
               onChange={e => setIncludeSimulated(e.target.checked)}
-              className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
+              className="w-4 h-4 text-indigo-600 dark:text-indigo-400 rounded border-slate-300 dark:border-slate-700 focus:ring-indigo-500 cursor-pointer"
             />
             <span>Include Simulated Events (Troubleshooting)</span>
           </label>
         </div>
 
         {/* Secondary Filter Controls: Custom Range, Personnel, Department */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3 text-xs">
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-3 text-xs">
           {period === 'custom' && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-500 font-medium flex items-center gap-1">
+              <span className="text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-slate-400" />
                 <span>Date Range:</span>
               </span>
@@ -385,8 +385,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                 type="date"
                 value={startDate}
                 onChange={e => setStartDate(e.target.value)}
-                className={`py-1.5 px-2.5 rounded-lg border bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 ${
-                  dateValidationError ? 'border-rose-400 focus:ring-rose-400' : 'border-slate-300 focus:ring-indigo-500'
+                className={`py-1.5 px-2.5 rounded-lg border bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:ring-2 ${
+                  dateValidationError ? 'border-rose-400 focus:ring-rose-400' : 'border-slate-300 dark:border-slate-700 focus:ring-indigo-500'
                 }`}
                 placeholder="Start Date"
               />
@@ -395,13 +395,13 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                 type="date"
                 value={endDate}
                 onChange={e => setEndDate(e.target.value)}
-                className={`py-1.5 px-2.5 rounded-lg border bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 ${
-                  dateValidationError ? 'border-rose-400 focus:ring-rose-400' : 'border-slate-300 focus:ring-indigo-500'
+                className={`py-1.5 px-2.5 rounded-lg border bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:ring-2 ${
+                  dateValidationError ? 'border-rose-400 focus:ring-rose-400' : 'border-slate-300 dark:border-slate-700 focus:ring-indigo-500'
                 }`}
                 placeholder="End Date"
               />
               {dateValidationError && (
-                <span className="text-xs text-rose-600 font-semibold flex items-center gap-1">
+                <span className="text-xs text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   {dateValidationError}
                 </span>
@@ -415,7 +415,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
             <select
               value={selectedEmployeeId}
               onChange={e => setSelectedEmployeeId(e.target.value)}
-              className="py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="all">All Personnel</option>
               {employeesList.map(emp => (
@@ -432,7 +432,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
             <select
               value={selectedDepartment}
               onChange={e => setSelectedDepartment(e.target.value)}
-              className="py-1.5 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="all">All Departments</option>
               {departments.map(dept => (
@@ -452,7 +452,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                 setStartDate('');
                 setEndDate('');
               }}
-              className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 underline underline-offset-2 ml-auto cursor-pointer"
+              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 underline underline-offset-2 ml-auto cursor-pointer"
             >
               Reset Filters
             </button>
@@ -462,12 +462,12 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
       {/* Fetch Error Display */}
       {fetchError && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between gap-3 text-rose-900 text-xs shadow-2xs">
+        <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 rounded-2xl flex items-center justify-between gap-3 text-rose-900 dark:text-rose-200 text-xs shadow-2xs">
           <div className="flex items-center gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
             <div>
               <p className="font-bold">Error loading performance reports</p>
-              <p className="text-rose-700 mt-0.5">{fetchError}</p>
+              <p className="text-rose-700 dark:text-rose-300 mt-0.5">{fetchError}</p>
             </div>
           </div>
           <button
@@ -481,10 +481,10 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
       {/* Empty State: If No Registered Performance Employees exist at all */}
       {!isLoading && totalRegisteredCount === 0 && (
-        <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-slate-300 shadow-xs space-y-3">
+        <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 shadow-xs space-y-3">
           <Users className="w-10 h-10 text-slate-300 mx-auto" />
-          <h3 className="text-base font-bold text-slate-800">No Performance Employees Registered</h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
+          <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">No Performance Employees Registered</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             To start recording work-completion events and generating performance reports, you must first register active personnel.
           </p>
           <div className="pt-2">
@@ -502,20 +502,20 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
       {/* 4. Performance Summary Cards (backed by PostgreSQL) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Work Events */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5 hover:border-slate-300 transition-colors">
-          <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-500 truncate">Total Work Events</div>
-            <div className="text-2xl font-extrabold text-slate-900 tracking-tight">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Total Work Events</div>
+            <div className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
               {reportData?.stats.total_events ?? 0}
             </div>
             <div className="text-[11px] text-slate-400 capitalize truncate flex items-center gap-1.5 mt-0.5">
               <span>{period} aggregate</span>
               {reportData?.comparison && showComparison && reportData.comparison.percent_change !== null && (
                 <span className={`inline-flex items-center text-[10px] font-bold ${
-                  reportData.comparison.percent_change >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                  reportData.comparison.percent_change >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                 }`}>
                   {reportData.comparison.percent_change >= 0 ? (
                     <TrendingUp className="w-3 h-3 mr-0.5" />
@@ -530,13 +530,13 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         </div>
 
         {/* Active Personnel */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5 hover:border-slate-300 transition-colors">
-          <div className="w-12 h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors">
+          <div className="w-12 h-12 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Users className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-500 truncate">Active Personnel</div>
-            <div className="text-2xl font-extrabold text-sky-600 tracking-tight">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Active Personnel</div>
+            <div className="text-2xl font-extrabold text-sky-600 dark:text-sky-400 tracking-tight">
               {activeCountInPeriod}
             </div>
             <div className="text-[11px] text-slate-400 truncate mt-0.5">
@@ -546,13 +546,13 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         </div>
 
         {/* Hardware Verified */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5 hover:border-slate-300 transition-colors">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <Cpu className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-500 truncate">Hardware Verified</div>
-            <div className="text-2xl font-extrabold text-emerald-600 tracking-tight">
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Hardware Verified</div>
+            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 tracking-tight">
               {reportData?.stats.hardware_events ?? 0}
             </div>
             <div className="text-[11px] text-slate-400 truncate mt-0.5">
@@ -564,19 +564,19 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         </div>
 
         {/* Top Performing Personnel */}
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center gap-3.5 hover:border-slate-300 transition-colors">
-          <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
             <Award className="w-6 h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-slate-500 truncate">Top Performing Personnel</div>
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">Top Performing Personnel</div>
             {topPerformer ? (
               <>
-                <div className="text-sm font-bold text-slate-900 truncate">
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                   {topPerformer.name || `${topPerformer.first_name} ${topPerformer.last_name}`}
                 </div>
-                <div className="text-[11px] text-slate-500 truncate font-medium">
-                  {topPerformer.emp_id} • <strong className="text-indigo-600 font-bold">{topPerformer.completed_count}</strong> completions
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-medium">
+                  {topPerformer.emp_id} • <strong className="text-indigo-600 dark:text-indigo-400 font-bold">{topPerformer.completed_count}</strong> completions
                 </div>
               </>
             ) : (
@@ -594,9 +594,9 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
       {/* 5. Period Comparison Banner (if enabled and historical data exists) */}
       {reportData?.comparison && (
-        <div className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between text-xs text-slate-600 gap-2">
+        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-wrap items-center justify-between text-xs text-slate-600 dark:text-slate-300 gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-800">Historical Comparison:</span>
+            <span className="font-semibold text-slate-800 dark:text-slate-200">Historical Comparison:</span>
             <span>Current ({reportData.comparison.current_label}): <strong>{reportData.comparison.current_total}</strong> events</span>
             <span className="text-slate-300">vs</span>
             <span>Previous ({reportData.comparison.prev_label}): <strong>{reportData.comparison.prev_total}</strong> events</span>
@@ -605,8 +605,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
             {reportData.comparison.percent_change !== null && (
               <span className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
                 reportData.comparison.percent_change >= 0
-                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                  : 'bg-rose-100 text-rose-800 border border-rose-200'
+                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                  : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
               }`}>
                 {reportData.comparison.percent_change >= 0 ? '+' : ''}{reportData.comparison.percent_change}% change
               </span>
@@ -618,11 +618,11 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
       {/* 6. Dual Visual Analytics Grid: Activity Trend Over Time & Hourly Distribution */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Chart 1: Activity Trend Over Time */}
-        <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <BarChart2 className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm font-bold text-slate-900">
+              <BarChart2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Activity Trend Over Time
               </h2>
             </div>
@@ -633,7 +633,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
           {reportData?.trend && reportData.trend.length > 0 ? (
             <div className="pt-2">
-              <div className="h-44 flex items-end gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
+              <div className="h-44 flex items-end gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 overflow-x-auto">
                 {(() => {
                   const maxVal = Math.max(...reportData.trend.map(t => t.event_count), 1);
                   return reportData.trend.map((point, idx) => {
@@ -645,7 +645,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       >
                         {/* Tooltip on hover */}
                         <div className="absolute bottom-full mb-2 hidden group-hover:flex flex-col items-center z-20 pointer-events-none">
-                          <div className="bg-slate-900 text-white text-[10px] font-semibold py-1 px-2 rounded shadow-lg whitespace-nowrap">
+                          <div className="bg-slate-900 dark:bg-sky-600 text-white text-[10px] font-semibold py-1 px-2 rounded shadow-lg whitespace-nowrap">
                             <div>Interval: {point.time_bucket}</div>
                             <div>Total: {point.event_count} events</div>
                             <div>Hardware: {point.hardware_count}</div>
@@ -653,7 +653,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                           </div>
                         </div>
 
-                        <span className="text-[10px] font-bold text-slate-600">
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
                           {point.event_count}
                         </span>
                         <div
@@ -683,11 +683,11 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         </div>
 
         {/* Chart 2: Hourly Activity Distribution (00:00 to 23:00) */}
-        <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-sky-600" />
-              <h2 className="text-sm font-bold text-slate-900">
+              <Clock className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Hourly Activity Distribution
               </h2>
             </div>
@@ -698,7 +698,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
           {reportData?.hourly_distribution && reportData.hourly_distribution.some(h => h.event_count > 0) ? (
             <div className="pt-2">
-              <div className="h-44 flex items-end gap-1 sm:gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto">
+              <div className="h-44 flex items-end gap-1 sm:gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-2 overflow-x-auto">
                 {(() => {
                   const maxHourlyVal = Math.max(...reportData.hourly_distribution.map(h => h.event_count), 1);
                   return reportData.hourly_distribution.map((bucket, idx) => {
@@ -713,7 +713,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       >
                         {/* Tooltip on hover */}
                         <div className="absolute bottom-full mb-2 hidden group-hover:flex flex-col items-center z-20 pointer-events-none">
-                          <div className="bg-slate-900 text-white text-[10px] font-semibold py-1 px-2 rounded shadow-lg whitespace-nowrap">
+                          <div className="bg-slate-900 dark:bg-sky-600 text-white text-[10px] font-semibold py-1 px-2 rounded shadow-lg whitespace-nowrap">
                             <div>Hour: {bucket.label}</div>
                             <div>Total Events: {bucket.event_count}</div>
                             <div>Hardware: {bucket.hardware_count}</div>
@@ -721,7 +721,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                           </div>
                         </div>
 
-                        <span className={`text-[9px] font-bold ${bucket.event_count > 0 ? 'text-sky-700' : 'text-slate-300'}`}>
+                        <span className={`text-[9px] font-bold ${bucket.event_count > 0 ? 'text-sky-700 dark:text-sky-300' : 'text-slate-300'}`}>
                           {bucket.event_count > 0 ? bucket.event_count : ''}
                         </span>
                         <div
@@ -729,7 +729,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                           className={`w-full rounded-t-sm transition-all shadow-2xs ${
                             bucket.event_count > 0
                               ? 'bg-linear-to-t from-sky-600 to-sky-400 group-hover:from-sky-500 group-hover:to-sky-300'
-                              : 'bg-slate-100'
+                              : 'bg-slate-100 dark:bg-slate-800'
                           }`}
                         />
                         {/* Label every 4 hours for readability */}
@@ -758,32 +758,32 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
       </div>
 
       {/* 7. Personnel Performance Ledger Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         {/* Ledger Header & Exact Section Label */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 Personnel Performance Ledger
               </h2>
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700/70 text-slate-700 dark:text-slate-300">
                 ({activeCountInPeriod} active in period)
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Comprehensive personnel activity log. Registered employees remain visible with zero-activity status unless explicitly filtered.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 tracking-wide">
+            <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 tracking-wide">
               PostgreSQL Real-Time Aggregate
             </span>
           </div>
         </div>
 
         {/* Ledger Toolbar: Search, Active Only Toggle, Page Size */}
-        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white text-xs">
+        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 text-xs">
           <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
             {/* Search Input */}
             <div className="relative flex-1 max-w-sm">
@@ -796,12 +796,12 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                   setCurrentPage(1);
                 }}
                 placeholder="Search by ID, name, or department..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
             {/* Filter: Only show active in period */}
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={onlyActiveInPeriod}
@@ -809,21 +809,21 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                   setOnlyActiveInPeriod(e.target.checked);
                   setCurrentPage(1);
                 }}
-                className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
+                className="w-4 h-4 text-indigo-600 dark:text-indigo-400 rounded border-slate-300 dark:border-slate-700 focus:ring-indigo-500 cursor-pointer"
               />
               <span>Only Show Active in Period</span>
             </label>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-slate-500 text-xs font-medium">Rows per page:</span>
+            <span className="text-slate-500 dark:text-slate-400 text-xs font-medium">Rows per page:</span>
             <select
               value={pageSize}
               onChange={e => {
                 setPageSize(Number(e.target.value));
                 setCurrentPage(1);
               }}
-              className="py-1 px-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              className="py-1 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
               <option value={10}>10</option>
               <option value={25}>25</option>
@@ -836,12 +836,12 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         {isLoading ? (
           <div className="py-20 text-center">
             <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-xs font-semibold text-slate-600">Compiling real-time PostgreSQL performance aggregate...</p>
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Compiling real-time PostgreSQL performance aggregate...</p>
           </div>
         ) : paginatedEmployees.length === 0 ? (
-          <div className="py-16 text-center text-slate-500 space-y-2">
+          <div className="py-16 text-center text-slate-500 dark:text-slate-400 space-y-2">
             <AlertTriangle className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="text-sm font-semibold text-slate-700">No personnel records match the current filters</p>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No personnel records match the current filters</p>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
               {onlyActiveInPeriod
                 ? 'No personnel recorded qualifying work events in this timeframe. Uncheck "Only Show Active in Period" to see registered staff.'
@@ -851,10 +851,10 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-100/90 text-slate-600 font-semibold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-100/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800 uppercase tracking-wider text-[10px]">
                 <tr>
                   <th
-                    className="py-3 px-4 cursor-pointer hover:text-slate-900 select-none"
+                    className="py-3 px-4 cursor-pointer hover:text-slate-900 dark:hover:text-slate-200 select-none"
                     onClick={() => {
                       if (sortField === 'emp_id') {
                         setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -870,7 +870,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                     </div>
                   </th>
                   <th
-                    className="py-3 px-4 cursor-pointer hover:text-slate-900 select-none"
+                    className="py-3 px-4 cursor-pointer hover:text-slate-900 dark:hover:text-slate-200 select-none"
                     onClick={() => {
                       if (sortField === 'name') {
                         setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -887,7 +887,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                   </th>
                   <th className="py-3 px-4">Department / Designation</th>
                   <th
-                    className="py-3 px-4 text-center cursor-pointer hover:text-slate-900 select-none"
+                    className="py-3 px-4 text-center cursor-pointer hover:text-slate-900 dark:hover:text-slate-200 select-none"
                     onClick={() => {
                       if (sortField === 'event_count') {
                         setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -905,7 +905,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                   <th className="py-3 px-4">Source Breakdown</th>
                   <th className="py-3 px-4">First Activity</th>
                   <th
-                    className="py-3 px-4 cursor-pointer hover:text-slate-900 select-none"
+                    className="py-3 px-4 cursor-pointer hover:text-slate-900 dark:hover:text-slate-200 select-none"
                     onClick={() => {
                       if (sortField === 'latest_activity') {
                         setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -923,24 +923,24 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                   <th className="py-3 px-4 text-center">Last Source</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
                 {paginatedEmployees.map(emp => {
                   const hasActivity = emp.completed_count > 0;
                   return (
                     <tr
                       key={emp.emp_id || emp.raw_id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        !hasActivity ? 'bg-slate-50/40 text-slate-400' : ''
+                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors ${
+                        !hasActivity ? 'bg-slate-50/40 dark:bg-slate-950/50 text-slate-400' : ''
                       }`}
                     >
                       {/* Employee ID */}
-                      <td className="py-3 px-4 font-mono font-bold text-slate-700">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-700 dark:text-slate-300">
                         {emp.emp_id || emp.employee_id}
                       </td>
 
                       {/* Personnel Name */}
-                      <td className="py-3 px-4 font-semibold text-slate-900">
-                        <div className={!hasActivity ? 'text-slate-600' : ''}>
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
+                        <div className={!hasActivity ? 'text-slate-600 dark:text-slate-300' : ''}>
                           {emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || `Employee #${emp.emp_id}`}
                         </div>
                       </td>
@@ -948,7 +948,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       {/* Department & Designation */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-[11px] font-medium">
                             {emp.department || '—'}
                           </span>
                           {emp.designation && (
@@ -963,8 +963,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       <td className="py-3 px-4 text-center">
                         <span className={`inline-block px-2.5 py-1 rounded-lg font-bold text-xs ${
                           hasActivity
-                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                            : 'bg-slate-100 text-slate-400'
+                            ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
                         }`}>
                           {emp.completed_count}
                         </span>
@@ -973,14 +973,14 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       {/* Source Breakdown (HW vs Test) */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 text-sky-700 font-medium">
+                          <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 font-medium">
                             <Cpu className="w-3 h-3 text-sky-500" />
                             <span>{emp.hardware_count} HW</span>
                           </span>
                           {includeSimulated && (
                             <>
                               <span className="text-slate-300">•</span>
-                              <span className="inline-flex items-center gap-1 text-purple-700 font-medium">
+                              <span className="inline-flex items-center gap-1 text-purple-700 dark:text-purple-300 font-medium">
                                 <Zap className="w-3 h-3 text-purple-500" />
                                 <span>{emp.simulated_count} Test</span>
                               </span>
@@ -990,24 +990,24 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
                       </td>
 
                       {/* First Activity Timestamp */}
-                      <td className="py-3 px-4 text-slate-600 text-[11px]">
+                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300 text-[11px]">
                         {emp.first_event ? new Date(emp.first_event).toLocaleString() : '—'}
                       </td>
 
                       {/* Latest Activity Timestamp */}
-                      <td className="py-3 px-4 text-slate-800 font-semibold text-[11px]">
+                      <td className="py-3 px-4 text-slate-800 dark:text-slate-200 font-semibold text-[11px]">
                         {emp.last_event ? new Date(emp.last_event).toLocaleString() : '—'}
                       </td>
 
                       {/* Last Event Source Badge */}
                       <td className="py-3 px-4 text-center">
                         {emp.last_source === 'HARDWARE' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
                             <Cpu className="w-3 h-3" />
                             <span>HARDWARE</span>
                           </span>
                         ) : emp.last_source === 'SIMULATED' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70">
                             <Zap className="w-3 h-3" />
                             <span>SIMULATED</span>
                           </span>
@@ -1024,32 +1024,32 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         )}
 
         {/* Ledger Pagination Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+        <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
           <div>
-            Showing <strong className="font-semibold text-slate-900">{totalLedgerItems === 0 ? 0 : (currentPage - 1) * pageSize + 1}</strong> to{' '}
-            <strong className="font-semibold text-slate-900">{Math.min(currentPage * pageSize, totalLedgerItems)}</strong> of{' '}
-            <strong className="font-semibold text-slate-900">{totalLedgerItems}</strong> personnel
+            Showing <strong className="font-semibold text-slate-900 dark:text-slate-100">{totalLedgerItems === 0 ? 0 : (currentPage - 1) * pageSize + 1}</strong> to{' '}
+            <strong className="font-semibold text-slate-900 dark:text-slate-100">{Math.min(currentPage * pageSize, totalLedgerItems)}</strong> of{' '}
+            <strong className="font-semibold text-slate-900 dark:text-slate-100">{totalLedgerItems}</strong> personnel
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
               disabled={currentPage <= 1}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               title="Previous page"
             >
-              <ChevronLeft className="w-4 h-4 text-slate-600" />
+              <ChevronLeft className="w-4 h-4 text-slate-600 dark:text-slate-300" />
             </button>
-            <span className="font-semibold text-slate-700 px-2">
+            <span className="font-semibold text-slate-700 dark:text-slate-300 px-2">
               Page {currentPage} of {totalPages}
             </span>
             <button
               onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
               disabled={currentPage >= totalPages}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               title="Next page"
             >
-              <ChevronRight className="w-4 h-4 text-slate-600" />
+              <ChevronRight className="w-4 h-4 text-slate-600 dark:text-slate-300" />
             </button>
           </div>
         </div>

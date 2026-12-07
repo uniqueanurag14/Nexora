@@ -1261,22 +1261,76 @@ class Store {
           created_at: now,
           updated_at: now,
         },
-      ];
-      hasChanged = true;
-    } else {
-      if (!this.data.roles.find(r => r.code === 'performance_user')) {
-        const nextId = this.data.roles.length > 0 ? Math.max(...this.data.roles.map(r => r.id)) + 1 : 5;
-        this.data.roles.push({
-          id: nextId,
-          name: 'Performance User',
-          code: 'performance_user',
-          description: 'Dedicated workforce performance monitoring, employee registration, and work event tracking',
+        {
+          id: 6,
+          name: 'Production Manager',
+          code: 'production_manager',
+          description: 'Company-wide production planning, WIP readiness, forecasting, and fair performance analytics',
           is_system: true,
           is_active: true,
           created_at: now,
           updated_at: now,
-        });
-        hasChanged = true;
+        },
+        {
+          id: 7,
+          name: 'Department Supervisor',
+          code: 'department_supervisor',
+          description: 'Department-scoped workforce supervision, operation assignments, and shift performance tracking',
+          is_system: true,
+          is_active: true,
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          id: 8,
+          name: 'Quality Inspector',
+          code: 'quality_inspector',
+          description: 'Operation and finished product quality inspection, defect tracking, and rework approval',
+          is_system: true,
+          is_active: true,
+          created_at: now,
+          updated_at: now,
+        },
+      ];
+      hasChanged = true;
+    } else {
+      const requiredAdditionalRoles = [
+        {
+          code: 'performance_user',
+          name: 'Performance User',
+          description: 'Dedicated workforce performance monitoring, employee registration, and work event tracking',
+        },
+        {
+          code: 'production_manager',
+          name: 'Production Manager',
+          description: 'Company-wide production planning, WIP readiness, forecasting, and fair performance analytics',
+        },
+        {
+          code: 'department_supervisor',
+          name: 'Department Supervisor',
+          description: 'Department-scoped workforce supervision, operation assignments, and shift performance tracking',
+        },
+        {
+          code: 'quality_inspector',
+          name: 'Quality Inspector',
+          description: 'Operation and finished product quality inspection, defect tracking, and rework approval',
+        },
+      ];
+      for (const reqRole of requiredAdditionalRoles) {
+        if (!this.data.roles.find(r => r.code === reqRole.code)) {
+          const nextId = this.data.roles.length > 0 ? Math.max(...this.data.roles.map(r => r.id)) + 1 : 5;
+          this.data.roles.push({
+            id: nextId,
+            name: reqRole.name,
+            code: reqRole.code,
+            description: reqRole.description,
+            is_system: true,
+            is_active: true,
+            created_at: now,
+            updated_at: now,
+          });
+          hasChanged = true;
+        }
       }
     }
 
@@ -1380,15 +1434,28 @@ class Store {
 
       // Performance & Operation-Based Manufacturing Engine Permissions
       { code: 'performance.view', name: 'View Live Performance & Work Events', module: 'Performance', category: 'action' },
+      { code: 'performance.view_department', name: 'View Department-Scoped Employee Performance Only', module: 'Performance', category: 'action' },
+      { code: 'performance.view_self', name: 'View Own Employee Performance & Scores Only', module: 'Performance', category: 'action' },
       { code: 'performance.manage', name: 'Register and Manage Performance Employees', module: 'Performance', category: 'action' },
       { code: 'performance.simulate', name: 'Simulate Hardware Work Events', module: 'Performance', category: 'action' },
       { code: 'performance.export', name: 'Export Performance Reports to CSV/Excel/PDF', module: 'Performance', category: 'action' },
       { code: 'operations.view', name: 'View Operation Master & Product Operation Structures', module: 'Operations Performance', category: 'action' },
       { code: 'operations.manage', name: 'Create and Edit Manufacturing Operations & Shifts', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.shifts.view', name: 'View Manufacturing Shifts & Schedules', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.shifts.manage', name: 'Create, Edit, Activate/Deactivate Shifts & Assign Shift Schedules', module: 'Operations Performance', category: 'action' },
       { code: 'operations.standard_time.manage', name: 'Manage Operation Standard Times & Version History', module: 'Operations Performance', category: 'action' },
       { code: 'operations.assignments.manage', name: 'Assign & Transfer Employees Across Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.downtime.record', name: 'Start, End, and Record Production Downtime', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.downtime.approve', name: 'Approve or Reject Production Downtime Logs', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.inspect', name: 'Create and Review Quality Inspections & Rework', module: 'Operations Performance', category: 'action' },
       { code: 'operations.quality.approve', name: 'Record & Approve Operation Quality Inspections & Rework', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.defect_reasons.manage', name: 'Create and Manage Quality Defect Reasons', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.final_approve', name: 'Approve Final Assembly Quality Inspection', module: 'Operations Performance', category: 'action' },
       { code: 'operations.production.correct', name: 'Resolve Hardware Exceptions & Correct Production Quantities', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.overtime.view', name: 'View Employee Overtime Records & Reports', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.overtime.request', name: 'Request, Edit, and Record Employee Overtime', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.overtime.approve', name: 'Approve, Reject, or Cancel Employee Overtime', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.overtime.manage', name: 'Configure Overtime Policies & Rules', module: 'Operations Performance', category: 'action' },
       { code: 'operations.readiness.view', name: 'View Group Production & Finished Product Readiness', module: 'Operations Performance', category: 'action' },
       { code: 'operations.readiness.manage', name: 'Record WIP Transfers, Assembly Consumption & Final QC', module: 'Operations Performance', category: 'action' },
       { code: 'operations.forecasts.view', name: 'View Production Forecasting & Bottleneck Reports', module: 'Operations Performance', category: 'action' },
@@ -1513,8 +1580,13 @@ class Store {
         'inventory.receive', 'inventory.issue', 'inventory.adjust', 'inventory.transfer', 'inventory.reorder',
         'inventory.export', 'inventory.import', 'inventory.reports.view',
         'performance.view', 'performance.manage', 'performance.simulate', 'performance.export',
-        'operations.view', 'operations.manage', 'operations.standard_time.manage',
-        'operations.assignments.manage', 'operations.quality.approve', 'operations.production.correct',
+        'operations.view', 'operations.manage', 'operations.shifts.view', 'operations.shifts.manage',
+        'operations.standard_time.manage', 'operations.assignments.manage',
+        'operations.downtime.record', 'operations.downtime.approve',
+        'operations.quality.inspect', 'operations.quality.approve',
+        'operations.quality.defect_reasons.manage', 'operations.quality.final_approve',
+        'operations.production.correct',
+        'operations.overtime.view', 'operations.overtime.request', 'operations.overtime.approve', 'operations.overtime.manage',
         'operations.readiness.view', 'operations.readiness.manage', 'operations.forecasts.view',
         'operations.rewards.manage', 'operations.rewards.approve', 'operations.reports.export',
         'dashboard.employee_summary.view', 'dashboard.production_summary.view', 'dashboard.employee_performance.view',
@@ -1580,9 +1652,51 @@ class Store {
       ],
     };
 
+    const newOperationalRoleGrants: Record<string, string[]> = {
+      production_manager: [
+        'menu.dashboard', 'dashboard.view', 'menu.workforce',
+        'dashboard.employee_summary.view', 'dashboard.production_summary.view',
+        'dashboard.employee_performance.view', 'dashboard.production_forecast.view',
+        'dashboard.product_readiness.view', 'dashboard.quality_reports.view',
+        'dashboard.rewards.view', 'dashboard.notifications.view', 'dashboard.recent_activity.view',
+        'performance.view', 'performance.export',
+        'operations.view', 'operations.manage', 'operations.shifts.view', 'operations.shifts.manage',
+        'operations.assignments.manage', 'operations.readiness.view', 'operations.readiness.manage',
+        'operations.forecasts.view', 'operations.rewards.manage', 'operations.rewards.approve',
+        'operations.reports.export',
+        'reports.employee_performance.view', 'reports.production.view', 'reports.quality.view', 'reports.forecast.view',
+        'reports.export.excel', 'reports.export.pdf',
+        'production.view', 'production.manage',
+        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
+      ],
+      department_supervisor: [
+        'menu.dashboard', 'dashboard.view', 'menu.workforce',
+        'dashboard.employee_summary.view', 'dashboard.production_summary.view',
+        'dashboard.employee_performance.view', 'dashboard.quality_reports.view',
+        'dashboard.notifications.view', 'dashboard.recent_activity.view',
+        'performance.view', 'performance.view_department', 'performance.manage', 'performance.export',
+        'operations.view', 'operations.shifts.view', 'operations.assignments.manage',
+        'operations.downtime.record', 'operations.overtime.view', 'operations.overtime.request',
+        'operations.quality.view',
+        'reports.employee_performance.view', 'reports.export.excel',
+        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
+      ],
+      quality_inspector: [
+        'menu.dashboard', 'dashboard.view', 'menu.workforce',
+        'dashboard.quality_reports.view', 'dashboard.production_summary.view',
+        'dashboard.notifications.view', 'dashboard.recent_activity.view',
+        'operations.quality.inspect', 'operations.quality.approve', 'operations.quality.view',
+        'operations.quality.defect_reasons.manage', 'operations.quality.final_approve',
+        'operations.readiness.view',
+        'reports.quality.view', 'reports.export.excel',
+        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
+      ],
+    };
+
     if (!this.data.role_permissions || !Array.isArray(this.data.role_permissions)) {
       this.data.role_permissions = [];
     }
+    const seededRolesSet = new Set(this.data.role_permissions.map(rp => rp.role));
     for (const [role, codes] of Object.entries(defaultRoleGrants)) {
       for (const code of codes) {
         const key = `${role}:${code}`;
@@ -1590,6 +1704,18 @@ class Store {
           this.data.role_permissions.push({ role, permission_code: code });
           existingRolePerms.add(key);
           hasChanged = true;
+        }
+      }
+    }
+    for (const [role, codes] of Object.entries(newOperationalRoleGrants)) {
+      if (!seededRolesSet.has(role)) {
+        for (const code of codes) {
+          const key = `${role}:${code}`;
+          if (!existingRolePerms.has(key)) {
+            this.data.role_permissions.push({ role, permission_code: code });
+            existingRolePerms.add(key);
+            hasChanged = true;
+          }
         }
       }
     }
@@ -1756,15 +1882,31 @@ class Store {
       repMenu.display_order = 3;
     }
 
-    // Subitem 4: Operation Performance & Production Readiness Engine
+    // Subitems 4–10: Phase 1 Operations, Quality, Readiness, Forecasting & Rewards (Sidebar Navigation ONLY)
     const opsSubmenus: NavigationMenuEntity[] = [
-      { id: 63, label: 'Operations & Productivity Engine', icon: 'Sliders', route: '/workforce/operations-engine', parent_id: 60, display_order: 4, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
-      { id: 64, label: 'Production Readiness & WIP', icon: 'CheckSquare', route: '/workforce/operations-engine/readiness', parent_id: 60, display_order: 5, is_active: true, required_permission: 'operations.readiness.view', module_tag: 'module5', is_implemented: true },
-      { id: 65, label: 'Forecasting & Bottlenecks', icon: 'TrendingUp', route: '/workforce/operations-engine/forecasting', parent_id: 60, display_order: 6, is_active: true, required_permission: 'operations.forecasts.view', module_tag: 'module5', is_implemented: true },
-      { id: 66, label: 'Best Employee & Rewards', icon: 'Sparkles', route: '/workforce/operations-engine/rewards', parent_id: 60, display_order: 7, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
+      { id: 63, label: 'Fair Performance & Reports', icon: 'Activity', route: '/workforce/operations-engine', parent_id: 60, display_order: 4, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
+      { id: 631, label: 'Operations & Product BOM', icon: 'Cog', route: '/workforce/operations-engine/operations', parent_id: 60, display_order: 5, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
+      { id: 632, label: 'Assign Operations', icon: 'ClipboardCheck', route: '/workforce/operations-engine/assignments', parent_id: 60, display_order: 6, is_active: true, required_permission: 'operations.assignments.manage', module_tag: 'module5', is_implemented: true },
+      { id: 633, label: 'Quality Inspection', icon: 'ShieldCheck', route: '/workforce/operations-engine/quality', parent_id: 60, display_order: 7, is_active: true, required_permission: 'operations.quality.approve', module_tag: 'module5', is_implemented: true },
+      { id: 64, label: 'Production Readiness & WIP', icon: 'PackageCheck', route: '/workforce/operations-engine/readiness', parent_id: 60, display_order: 8, is_active: true, required_permission: 'operations.readiness.view', module_tag: 'module5', is_implemented: true },
+      { id: 65, label: 'Forecasting & Bottlenecks', icon: 'TrendingUp', route: '/workforce/operations-engine/forecasting', parent_id: 60, display_order: 9, is_active: true, required_permission: 'operations.forecasts.view', module_tag: 'module5', is_implemented: true },
+      { id: 66, label: 'Best Employee & Rewards', icon: 'Trophy', route: '/workforce/operations-engine/rewards', parent_id: 60, display_order: 10, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
     ];
     for (const sub of opsSubmenus) {
-      if (!this.data.navigation_menus.some(m => m.id === sub.id)) {
+      const existing = this.data.navigation_menus.find(m => m.id === sub.id || (m.parent_id === 60 && m.route === sub.route));
+      if (existing) {
+        existing.id = sub.id;
+        existing.label = sub.label;
+        existing.icon = sub.icon;
+        existing.route = sub.route;
+        existing.parent_id = 60;
+        existing.display_order = sub.display_order;
+        existing.is_active = true;
+        existing.required_permission = sub.required_permission;
+        existing.module_tag = sub.module_tag;
+        existing.is_implemented = true;
+        hasChanged = true;
+      } else {
         this.data.navigation_menus.push(sub);
         hasChanged = true;
       }
@@ -2114,7 +2256,52 @@ class Store {
     }
 
     this.save();
+    this.syncRoleToRelationalPg(entry);
     return entry;
+  }
+
+  private syncRoleToRelationalPg(role: RoleEntity): void {
+    if (process.env.DISABLE_PG_FOR_TESTS === 'true') return;
+    try {
+      const pool = getPool();
+      if (!pool) return;
+      void pool
+        .query(
+          `INSERT INTO roles (id, code, name, description, is_system, is_active, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+           ON CONFLICT (id) DO UPDATE
+           SET code = EXCLUDED.code,
+               name = EXCLUDED.name,
+               description = EXCLUDED.description,
+               is_system = EXCLUDED.is_system,
+               is_active = EXCLUDED.is_active,
+               updated_at = NOW()`,
+          [role.id, role.code, role.name, role.description || '', Boolean(role.is_system), role.is_active !== false]
+        )
+        .catch(() => {});
+    } catch {}
+  }
+
+  private syncDepartmentToRelationalPg(dept: DepartmentEntity): void {
+    if (process.env.DISABLE_PG_FOR_TESTS === 'true') return;
+    try {
+      const pool = getPool();
+      if (!pool) return;
+      void pool
+        .query(
+          `INSERT INTO departments (id, code, name, description, status, is_active, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+           ON CONFLICT (id) DO UPDATE
+           SET code = EXCLUDED.code,
+               name = EXCLUDED.name,
+               description = EXCLUDED.description,
+               status = EXCLUDED.status,
+               is_active = EXCLUDED.is_active,
+               updated_at = NOW()`,
+          [dept.id, dept.code, dept.name, dept.description || '', dept.status || 'active', dept.status !== 'disabled']
+        )
+        .catch(() => {});
+    } catch {}
   }
 
   public updateRole(id: number, data: Partial<RoleEntity>, permissions?: string[]): RoleEntity | undefined {
@@ -2132,6 +2319,7 @@ class Store {
     }
 
     this.save();
+    this.syncRoleToRelationalPg(role);
     return role;
   }
 
@@ -2230,6 +2418,7 @@ class Store {
 
     this.data.departments.push(newDept);
     this.save();
+    this.syncDepartmentToRelationalPg(newDept);
     return newDept;
   }
 
@@ -2270,6 +2459,7 @@ class Store {
 
     dept.updated_at = new Date().toISOString();
     this.save();
+    this.syncDepartmentToRelationalPg(dept);
     return dept;
   }
 

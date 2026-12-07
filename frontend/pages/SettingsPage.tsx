@@ -132,19 +132,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       showCategorySidebar={false}
     >
       {!hasAccess ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center max-w-lg mx-auto shadow-sm my-12">
-          <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4 border border-amber-200">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center max-w-lg mx-auto shadow-sm my-12">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto mb-4 border border-amber-200 dark:border-amber-800/70">
             <ShieldAlert className="w-7 h-7" />
           </div>
-          <h2 className="text-base font-bold text-slate-900 mb-2">Access Restricted</h2>
-          <p className="text-xs text-slate-600 leading-relaxed mb-6">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-2">Access Restricted</h2>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-6">
             Your user account does not have authorization to view this settings category ({activeSlug}).
             Please contact your system administrator to request access.
           </p>
           <button
             type="button"
             onClick={() => handleNavigate('/dashboard')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors"
           >
             <span>Return to Dashboard</span>
             <ArrowRight className="w-3.5 h-3.5" />
