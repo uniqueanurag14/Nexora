@@ -14,21 +14,36 @@ import bcrypt
 from Backend.core.config import settings
 
 PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_BYTES = 72
+BCRYPT_HASH_RE = re.compile(r"^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$")
 
-# Password hashing using native bcrypt
+
+# Password hashing using native bcrypt (12 rounds, no silent >72-byte truncation)
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verifies a plaintext password against a bcrypt hash."""
+    if not plain_password or not hashed_password:
+        return False
     try:
-        pw_bytes = plain_password.encode("utf-8")[:72]
-        hash_bytes = hashed_password.encode("utf-8")
+        pw_bytes = plain_password.encode("utf-8")
+        if len(pw_bytes) > PASSWORD_MAX_BYTES:
+            return False
+        if not BCRYPT_HASH_RE.match(hashed_password.strip()):
+            return False
+        hash_bytes = hashed_password.strip().encode("utf-8")
         return bcrypt.checkpw(pw_bytes, hash_bytes)
     except Exception:
         return False
 
 
 def get_password_hash(password: str) -> str:
-    """Generates a secure bcrypt password hash."""
-    pw_bytes = password.encode("utf-8")[:72]
+    """Generates a secure bcrypt password hash (12 rounds)."""
+    if not password:
+        raise ValueError("Password is required for hashing.")
+    pw_bytes = password.encode("utf-8")
+    if len(pw_bytes) > PASSWORD_MAX_BYTES:
+        raise ValueError(f"Password must not exceed {PASSWORD_MAX_BYTES} bytes.")
+    if BCRYPT_HASH_RE.match(password.strip()):
+        raise ValueError("Refusing to double-hash an already hashed bcrypt value.")
     salt = bcrypt.gensalt(rounds=12)
     return bcrypt.hashpw(pw_bytes, salt).decode("utf-8")
 
@@ -36,7 +51,7 @@ def get_password_hash(password: str) -> str:
 def validate_password_strength(password: str) -> tuple[bool, str]:
     """
     Validates password against security policy:
-    - At least 8 characters
+    - At least 8 characters and at most 72 UTF-8 bytes
     - At least one lowercase letter
     - At least one uppercase letter
     - At least one digit
@@ -44,6 +59,8 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
     """
     if len(password) < PASSWORD_MIN_LENGTH:
         return False, f"Password must be at least {PASSWORD_MIN_LENGTH} characters long."
+    if len(password.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        return False, f"Password must not exceed {PASSWORD_MAX_BYTES} bytes."
     if not re.search(r"[a-z]", password):
         return False, "Password must contain at least one lowercase letter."
     if not re.search(r"[A-Z]", password):

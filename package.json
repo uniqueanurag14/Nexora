@@ -22,7 +22,8 @@
     "db:update": "tsx scripts/db-update.ts",
     "db:init": "python3 database/db_init.py",
     "db:clean": "python3 database/db_clean.py",
-    "db:remove": "python3 database/db_remove.py"
+    "db:remove": "python3 database/db_remove.py",
+    "superadmin:recover": "tsx scripts/recover-super-admin.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

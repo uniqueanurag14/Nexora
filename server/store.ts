@@ -1,8 +1,8 @@
 import dotenv from 'dotenv';
 dotenv.config();
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { getPool } from './db.ts';
+import { authService } from './authService.ts';
 
 export interface UserEntity {
   id: number;
@@ -20,6 +20,12 @@ export interface UserEntity {
   roles?: string[];
   is_active: boolean;
   is_verified: boolean;
+  is_locked?: boolean;
+  locked_until?: string | null;
+  failed_login_count?: number;
+  failed_login_attempts?: number;
+  last_failed_login_at?: string | null;
+  password_changed_at?: string | null;
   last_login_at: string | null;
   created_at: string;
 }
@@ -1002,6 +1008,51 @@ class Store {
     this.initSeed();
   }
 
+  private parseStateJsonValue(raw: unknown): Record<string, any> | null {
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof raw === 'object') {
+      return raw as Record<string, any>;
+    }
+    return null;
+  }
+
+  private async ensureNexoraAppStateSchema(pool: ReturnType<typeof getPool>): Promise<boolean> {
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS nexora_app_state (
+          state_key VARCHAR(120) PRIMARY KEY,
+          state_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await pool.query(`ALTER TABLE nexora_app_state ADD COLUMN IF NOT EXISTS state_data JSONB DEFAULT '{}'::jsonb`);
+      await pool.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'nexora_app_state' AND column_name = 'payload'
+          ) THEN
+            EXECUTE 'UPDATE nexora_app_state SET state_data = COALESCE(state_data, payload, ''{}''::jsonb) WHERE state_data IS NULL';
+            BEGIN EXECUTE 'ALTER TABLE nexora_app_state ALTER COLUMN payload DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+          END IF;
+          UPDATE nexora_app_state SET state_data = '{}'::jsonb WHERE state_data IS NULL;
+        END $$
+      `);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Hydrates the store directly from PostgreSQL (`nexora_app_state`).
    * Zero JSON or file-based storage is ever read or written.
@@ -1012,16 +1063,38 @@ class Store {
     }
     try {
       const pool = getPool();
-      const res = await pool.query<{ state_data: any }>(
-        `SELECT state_data FROM nexora_app_state WHERE state_key = 'primary' LIMIT 1`
-      );
-      if (res.rows[0]?.state_data && typeof res.rows[0].state_data === 'object') {
-        const parsed = res.rows[0].state_data;
+      let res: { rows: Array<{ state_data?: any; payload?: any }> };
+      try {
+        res = await pool.query<{ state_data: any }>(
+          `SELECT state_data FROM nexora_app_state WHERE state_key = 'primary' LIMIT 1`
+        );
+      } catch (err: any) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (err?.code === '42703' || err?.code === '42P01' || msg.includes('state_data') || msg.includes('nexora_app_state')) {
+          await this.ensureNexoraAppStateSchema(pool);
+          try {
+            res = await pool.query<{ state_data: any }>(
+              `SELECT state_data FROM nexora_app_state WHERE state_key = 'primary' LIMIT 1`
+            );
+          } catch {
+            res = await pool
+              .query<{ payload: any }>(`SELECT payload FROM nexora_app_state WHERE state_key = 'primary' LIMIT 1`)
+              .catch(() => ({ rows: [] }));
+          }
+        } else {
+          throw err;
+        }
+      }
+
+      const rawState = res.rows[0]?.state_data ?? res.rows[0]?.payload;
+      const parsed = this.parseStateJsonValue(rawState);
+      if (parsed) {
         for (const key of Object.keys(parsed)) {
           (this.data as any)[key] = parsed[key];
         }
         this.pgLastSavedBytes = Buffer.byteLength(JSON.stringify(parsed), 'utf-8');
       }
+      await this.reconcileUsersFromRelationalPg(pool);
       this.normalizeData();
       this.initSeed();
       this.pgHydrated = true;
@@ -1033,22 +1106,72 @@ class Store {
     }
   }
 
+  private async reconcileUsersFromRelationalPg(pool: ReturnType<typeof getPool>): Promise<void> {
+    try {
+      const usersRes = await pool.query<any>('SELECT * FROM users ORDER BY id ASC');
+      if (!usersRes.rows || usersRes.rows.length === 0) {
+        return;
+      }
+      const rolesMap = new Map<number, string[]>();
+      try {
+        const urRes = await pool.query<{ user_id: number; role_code: string }>(
+          'SELECT user_id, role_code FROM user_roles ORDER BY id ASC'
+        );
+        for (const row of urRes.rows || []) {
+          const list = rolesMap.get(Number(row.user_id)) || [];
+          if (row.role_code && !list.includes(row.role_code)) {
+            list.push(row.role_code);
+          }
+          rolesMap.set(Number(row.user_id), list);
+        }
+      } catch {
+        // user_roles table might not exist prior to migration 010
+      }
+
+      for (const row of usersRes.rows) {
+        this.upsertUserFromPostgres(row, rolesMap.get(Number(row.id)), false);
+      }
+    } catch {
+      // Non-fatal if relational users table not yet provisioned
+    }
+  }
+
   private async persistSnapshotToPostgres(payload: string): Promise<void> {
     if (!process.env.DATABASE_URL || process.env.DISABLE_PG_FOR_TESTS === 'true') {
       return;
     }
+    const pool = getPool();
+    const upsertSql = `INSERT INTO nexora_app_state (state_key, state_data, updated_at)
+       VALUES ('primary', $1::jsonb, NOW())
+       ON CONFLICT (state_key)
+       DO UPDATE SET state_data = EXCLUDED.state_data, updated_at = NOW()`;
     try {
-      const pool = getPool();
-      await pool.query(
-        `INSERT INTO nexora_app_state (state_key, state_data, updated_at)
-         VALUES ('primary', $1::jsonb, NOW())
-         ON CONFLICT (state_key)
-         DO UPDATE SET state_data = EXCLUDED.state_data, updated_at = NOW()`,
-        [payload]
-      );
+      await pool.query(upsertSql, [payload]);
       this.pgHydrated = true;
       this.pgLastSavedBytes = Buffer.byteLength(payload, 'utf-8');
     } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (
+        err?.code === '42703' ||
+        err?.code === '42P01' ||
+        err?.code === '23502' ||
+        msg.includes('state_data') ||
+        msg.includes('payload') ||
+        msg.includes('nexora_app_state')
+      ) {
+        const repaired = await this.ensureNexoraAppStateSchema(pool);
+        if (repaired) {
+          try {
+            await pool.query(upsertSql, [payload]);
+            this.pgHydrated = true;
+            this.pgLastSavedBytes = Buffer.byteLength(payload, 'utf-8');
+            return;
+          } catch (retryErr: any) {
+            console.warn('[PostgreSQL Store Persist Warning]:', retryErr?.message || retryErr);
+            return;
+          }
+        }
+      }
       console.warn('[PostgreSQL Store Persist Warning]:', err?.message || err);
     }
   }
@@ -1162,49 +1285,57 @@ class Store {
     const now = new Date().toISOString();
 
     let hasChanged = false;
+    const superAdminEnabledRaw = (process.env.SUPER_ADMIN_ENABLED ?? 'true').trim().toLowerCase();
+    const superAdminEnabled = !['false', '0', 'no', 'off'].includes(superAdminEnabledRaw);
 
-    // Check for existing super admin by email, role, or username
-    const existingAdmin =
-      this.data.users.find(u => u.email.toLowerCase() === adminEmail) ||
-      this.data.users.find(u => u.role === 'super_admin') ||
-      this.data.users.find(u => u.username === 'superadmin');
+    if (superAdminEnabled) {
+      // Check for existing super admin by email, role, or username
+      const existingAdmin =
+        this.data.users.find(u => u.email.trim().toLowerCase() === adminEmail) ||
+        this.data.users.find(u => u.role === 'super_admin' || (Array.isArray(u.roles) && u.roles.includes('super_admin'))) ||
+        this.data.users.find(u => (u.username || '').trim().toLowerCase() === 'superadmin');
 
-    if (!existingAdmin) {
-      const salt = bcrypt.genSaltSync(12);
-      const hash = bcrypt.hashSync(rawPassword, salt);
+      if (!existingAdmin) {
+        const hash = authService.hashPasswordSync(rawPassword);
 
-      this.data.users.push({
-        id: this.data.users.length > 0 ? Math.max(...this.data.users.map(u => u.id)) + 1 : 1,
-        first_name: adminFirstName,
-        last_name: adminLastName,
-        name: `${adminFirstName} ${adminLastName}`.trim(),
-        email: adminEmail,
-        username: 'superadmin',
-        phone: '+1-555-0199',
-        department: 'System Architecture',
-        password_hash: hash,
-        role: 'super_admin',
-        roles: ['super_admin'],
-        is_active: true,
-        is_verified: true,
-        last_login_at: null,
-        created_at: now,
-      });
-      hasChanged = true;
-    } else {
-      // Retain the existing account, identity, and password. Never reset password or overwrite existing records.
-      if (!existingAdmin.first_name || !existingAdmin.last_name) {
-        existingAdmin.first_name = existingAdmin.first_name || adminFirstName;
-        existingAdmin.last_name = existingAdmin.last_name || adminLastName;
-        existingAdmin.name = `${existingAdmin.first_name} ${existingAdmin.last_name}`.trim();
+        this.data.users.push({
+          id: this.data.users.length > 0 ? Math.max(...this.data.users.map(u => u.id)) + 1 : 1,
+          first_name: adminFirstName,
+          last_name: adminLastName,
+          name: `${adminFirstName} ${adminLastName}`.trim(),
+          email: adminEmail,
+          username: 'superadmin',
+          phone: '+1-555-0199',
+          department: 'System Architecture',
+          password_hash: hash,
+          password_history: [hash],
+          role: 'super_admin',
+          roles: ['super_admin'],
+          is_active: true,
+          is_verified: true,
+          is_locked: false,
+          locked_until: null,
+          failed_login_count: 0,
+          failed_login_attempts: 0,
+          last_login_at: null,
+          created_at: now,
+        });
         hasChanged = true;
-      }
-      if (!existingAdmin.roles || !Array.isArray(existingAdmin.roles) || existingAdmin.roles.length === 0) {
-        existingAdmin.roles = ['super_admin'];
-        hasChanged = true;
-      } else if (!existingAdmin.roles.includes('super_admin')) {
-        existingAdmin.roles.unshift('super_admin');
-        hasChanged = true;
+      } else {
+        // Retain the existing account, identity, and password. Never reset password or overwrite existing records.
+        if (!existingAdmin.first_name || !existingAdmin.last_name) {
+          existingAdmin.first_name = existingAdmin.first_name || adminFirstName;
+          existingAdmin.last_name = existingAdmin.last_name || adminLastName;
+          existingAdmin.name = `${existingAdmin.first_name} ${existingAdmin.last_name}`.trim();
+          hasChanged = true;
+        }
+        if (!existingAdmin.roles || !Array.isArray(existingAdmin.roles) || existingAdmin.roles.length === 0) {
+          existingAdmin.roles = ['super_admin'];
+          hasChanged = true;
+        } else if (!existingAdmin.roles.includes('super_admin')) {
+          existingAdmin.roles.unshift('super_admin');
+          hasChanged = true;
+        }
       }
     }
 
@@ -2104,13 +2235,18 @@ class Store {
   }
 
   public findUserByEmail(email: string): UserEntity | undefined {
-    return this.data.users.find(u => u.email.toLowerCase() === email.toLowerCase());
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return undefined;
+    return this.data.users.find(u => (u.email || '').trim().toLowerCase() === clean);
   }
 
   public findUserByUsernameOrEmail(identifier: string): UserEntity | undefined {
-    const clean = identifier.trim().toLowerCase();
+    const clean = (identifier || '').trim().toLowerCase();
+    if (!clean) return undefined;
     return this.data.users.find(
-      u => u.email.toLowerCase() === clean || (u.username && u.username.toLowerCase() === clean)
+      u =>
+        (u.email || '').trim().toLowerCase() === clean ||
+        (u.username && u.username.trim().toLowerCase() === clean)
     );
   }
 
@@ -2122,12 +2258,140 @@ class Store {
     return this.data.users;
   }
 
-  public createUser(user: Omit<UserEntity, 'id' | 'created_at'>): UserEntity {
-    const id = (this.data.users.length > 0 ? Math.max(...this.data.users.map(u => u.id)) : 0) + 1;
+  public upsertUserFromPostgres(pgRow: any, pgRoles?: string[], persistSnapshot: boolean = true): UserEntity {
+    const pgId = Number(pgRow.id);
+    const cleanEmail = String(pgRow.email || '').trim().toLowerCase();
+    const cleanUsername = pgRow.username ? String(pgRow.username).trim().toLowerCase() : '';
+
+    let firstName = String(pgRow.first_name || '').trim();
+    let lastName = String(pgRow.last_name || '').trim();
+    const rawName = String(pgRow.name || pgRow.full_name || '').trim();
+    if ((!firstName || !lastName) && rawName) {
+      const parts = rawName.split(/\s+/);
+      if (!firstName) firstName = parts[0] || 'User';
+      if (!lastName) lastName = parts.slice(1).join(' ') || '-';
+    }
+    if (!firstName) firstName = 'User';
+    if (!lastName) lastName = '-';
+
+    let passwordHistory: string[] = [];
+    if (Array.isArray(pgRow.password_history)) {
+      passwordHistory = pgRow.password_history.filter((v: any) => typeof v === 'string');
+    } else if (typeof pgRow.password_history === 'string' && pgRow.password_history.trim()) {
+      try {
+        const parsed = JSON.parse(pgRow.password_history);
+        if (Array.isArray(parsed)) {
+          passwordHistory = parsed.filter((v: any) => typeof v === 'string');
+        }
+      } catch {}
+    }
+
+    const primaryRole = String(pgRow.role || (pgRoles && pgRoles[0]) || 'user');
+    const resolvedRoles =
+      pgRoles && pgRoles.length > 0
+        ? pgRoles
+        : Array.isArray(pgRow.roles) && pgRow.roles.length > 0
+        ? pgRow.roles
+        : [primaryRole];
+
+    const existingIdx = this.data.users.findIndex(
+      u =>
+        u.id === pgId ||
+        (cleanEmail && (u.email || '').trim().toLowerCase() === cleanEmail) ||
+        (cleanUsername && u.username && u.username.trim().toLowerCase() === cleanUsername)
+    );
+
+    const existing = existingIdx >= 0 ? this.data.users[existingIdx] : undefined;
+    const oldId = existing ? existing.id : pgId;
+
+    const merged: UserEntity = {
+      id: pgId,
+      first_name: firstName,
+      last_name: lastName,
+      name: `${firstName} ${lastName}`.trim(),
+      email: cleanEmail || existing?.email || '',
+      username: cleanUsername || existing?.username || (cleanEmail ? cleanEmail.split('@')[0] : ''),
+      phone: String(pgRow.phone ?? existing?.phone ?? ''),
+      department: String(pgRow.department ?? existing?.department ?? ''),
+      profile_picture: String(pgRow.profile_picture ?? existing?.profile_picture ?? ''),
+      password_hash: String(pgRow.password_hash || existing?.password_hash || ''),
+      password_history:
+        passwordHistory.length > 0
+          ? passwordHistory
+          : existing?.password_history || (pgRow.password_hash ? [String(pgRow.password_hash)] : []),
+      role: primaryRole,
+      roles: resolvedRoles.length > 0 ? resolvedRoles : existing?.roles || [primaryRole],
+      is_active: pgRow.is_active !== undefined ? Boolean(pgRow.is_active) : existing?.is_active ?? true,
+      is_verified: pgRow.is_verified !== undefined ? Boolean(pgRow.is_verified) : existing?.is_verified ?? true,
+      is_locked: pgRow.is_locked !== undefined ? Boolean(pgRow.is_locked) : existing?.is_locked ?? false,
+      locked_until: pgRow.locked_until ? new Date(pgRow.locked_until).toISOString() : pgRow.locked_until === null ? null : existing?.locked_until ?? null,
+      failed_login_count:
+        pgRow.failed_login_count !== undefined
+          ? Number(pgRow.failed_login_count || 0)
+          : existing?.failed_login_count ?? 0,
+      failed_login_attempts:
+        pgRow.failed_login_attempts !== undefined
+          ? Number(pgRow.failed_login_attempts || 0)
+          : pgRow.failed_login_count !== undefined
+          ? Number(pgRow.failed_login_count || 0)
+          : existing?.failed_login_attempts ?? 0,
+      password_changed_at: pgRow.password_changed_at
+        ? new Date(pgRow.password_changed_at).toISOString()
+        : existing?.password_changed_at ?? null,
+      last_login_at: pgRow.last_login_at
+        ? new Date(pgRow.last_login_at).toISOString()
+        : pgRow.last_login_at === null
+        ? null
+        : existing?.last_login_at ?? null,
+      created_at: pgRow.created_at
+        ? new Date(pgRow.created_at).toISOString()
+        : existing?.created_at || new Date().toISOString(),
+    };
+
+    if (existingIdx >= 0) {
+      // Remove any duplicate entry claiming pgId if ID was realigned
+      if (oldId !== pgId) {
+        this.data.users = this.data.users.filter((u, idx) => idx === existingIdx || u.id !== pgId);
+        // Realign in-memory reset tokens and sessions referencing oldId
+        for (const t of this.data.password_reset_tokens || []) {
+          if (t.user_id === oldId) t.user_id = pgId;
+        }
+        for (const s of this.data.user_sessions || []) {
+          if (s.user_id === oldId) s.user_id = pgId;
+        }
+      }
+      const finalIdx = this.data.users.findIndex(u => u === existing || u.id === oldId);
+      if (finalIdx >= 0) {
+        this.data.users[finalIdx] = merged;
+      } else {
+        this.data.users.push(merged);
+      }
+    } else {
+      this.data.users.push(merged);
+    }
+
+    if (persistSnapshot) {
+      this.save();
+    }
+    return merged;
+  }
+
+  public createUser(user: Omit<UserEntity, 'id' | 'created_at'> & { id?: number }): UserEntity {
+    const { id: preferredId, ...rest } = user;
+    const id =
+      preferredId && !this.data.users.some(u => u.id === preferredId)
+        ? preferredId
+        : (this.data.users.length > 0 ? Math.max(...this.data.users.map(u => u.id)) : 0) + 1;
     const now = new Date().toISOString();
     const entry: UserEntity = {
+      ...rest,
       id,
-      ...user,
+      email: (rest.email || '').trim().toLowerCase(),
+      username: (rest.username || '').trim().toLowerCase(),
+      is_locked: rest.is_locked ?? false,
+      locked_until: rest.locked_until ?? null,
+      failed_login_count: rest.failed_login_count ?? 0,
+      failed_login_attempts: rest.failed_login_attempts ?? 0,
       created_at: now,
     };
     this.data.users.push(entry);
@@ -2158,16 +2422,24 @@ class Store {
       }
     }
 
-    if (fields.roles && fields.roles.length > 0) {
-      if (!fields.role) {
-        fields.role = fields.roles[0];
-      }
-    } else if (fields.role && (!fields.roles || fields.roles.length === 0)) {
-      fields.roles = [fields.role];
+    const normalizedFields: Partial<UserEntity> = { ...fields };
+    if (normalizedFields.email !== undefined) {
+      normalizedFields.email = normalizedFields.email.trim().toLowerCase();
+    }
+    if (normalizedFields.username !== undefined) {
+      normalizedFields.username = normalizedFields.username.trim().toLowerCase();
     }
 
-    Object.assign(user, fields);
-    if (fields.first_name || fields.last_name) {
+    if (normalizedFields.roles && normalizedFields.roles.length > 0) {
+      if (!normalizedFields.role) {
+        normalizedFields.role = normalizedFields.roles[0];
+      }
+    } else if (normalizedFields.role && (!normalizedFields.roles || normalizedFields.roles.length === 0)) {
+      normalizedFields.roles = [normalizedFields.role];
+    }
+
+    Object.assign(user, normalizedFields);
+    if (normalizedFields.first_name || normalizedFields.last_name) {
       user.name = `${user.first_name || ''} ${user.last_name || ''}`.trim();
     }
     this.save();
@@ -3174,12 +3446,7 @@ class Store {
   }
 
   public findPasswordResetToken(tokenHash: string): PasswordResetTokenEntity | undefined {
-    let match = this.data.password_reset_tokens?.find(t => t.token_hash === tokenHash);
-    if (!match) {
-      this.reloadFromDisk();
-      match = this.data.password_reset_tokens?.find(t => t.token_hash === tokenHash);
-    }
-    return match;
+    return this.data.password_reset_tokens?.find(t => t.token_hash === tokenHash);
   }
 
   public consumePasswordResetToken(id: number): boolean {
@@ -3189,6 +3456,28 @@ class Store {
     t.used_at = new Date().toISOString();
     this.save();
     return true;
+  }
+
+  public consumePasswordResetTokenIfUnused(id: number): boolean {
+    if (!this.data.password_reset_tokens) return false;
+    const t = this.data.password_reset_tokens.find(item => item.id === id && !item.used_at);
+    if (!t) return false;
+    t.used_at = new Date().toISOString();
+    this.save();
+    return true;
+  }
+
+  public consumePasswordResetTokensByHashOrUser(tokenHash: string, userId: number): void {
+    if (!this.data.password_reset_tokens) return;
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    for (const t of this.data.password_reset_tokens) {
+      if ((t.token_hash === tokenHash || t.user_id === userId) && !t.used_at) {
+        t.used_at = nowIso;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
   }
 
   public revokeAllUserSessions(userId: number): void {

@@ -32,6 +32,11 @@ export interface PasswordValidationResult {
   message?: string;
 }
 
+export const BCRYPT_ROUNDS = 12;
+export const MAX_PASSWORD_BYTES = 72;
+export const PASSWORD_SPECIAL_CHARS_REGEX = /[@$!%*?&#^+=_\-~`()<>{}[\]|:;,.]/;
+const BCRYPT_HASH_PATTERN = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
 export class AuthService {
   private get jwtSecret(): string {
     const envSecret = (process.env.JWT_ACCESS_SECRET || '').trim();
@@ -117,10 +122,30 @@ export class AuthService {
   }
 
   /**
+   * Checks whether a string matches a canonical bcrypt hash ($2a$, $2b$, or $2y$).
+   */
+  public isBcryptHash(value: string): boolean {
+    return typeof value === 'string' && BCRYPT_HASH_PATTERN.test(value.trim());
+  }
+
+  private assertHashablePassword(password: string): void {
+    if (!password || typeof password !== 'string') {
+      throw new Error('Password is required for hashing.');
+    }
+    if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+      throw new Error(`Password must not exceed ${MAX_PASSWORD_BYTES} bytes.`);
+    }
+    if (this.isBcryptHash(password)) {
+      throw new Error('Refusing to double-hash an already hashed bcrypt value.');
+    }
+  }
+
+  /**
    * Hashes a plaintext password using bcrypt with 12 salt rounds.
    */
   public async hashPassword(password: string): Promise<string> {
-    const salt = await bcrypt.genSalt(12);
+    this.assertHashablePassword(password);
+    const salt = await bcrypt.genSalt(BCRYPT_ROUNDS);
     return bcrypt.hash(password, salt);
   }
 
@@ -128,35 +153,50 @@ export class AuthService {
    * Synchronously hashes a plaintext password (used in seeding).
    */
   public hashPasswordSync(password: string): string {
-    const salt = bcrypt.genSaltSync(12);
+    this.assertHashablePassword(password);
+    const salt = bcrypt.genSaltSync(BCRYPT_ROUNDS);
     return bcrypt.hashSync(password, salt);
   }
 
   /**
    * Compares a plaintext password against a stored bcrypt hash.
+   * Explicitly rejects non-bcrypt hashes and >72-byte passwords (never silently truncates).
    */
   public async verifyPassword(password: string, hash: string): Promise<boolean> {
-    if (!password || !hash) return false;
-    return bcrypt.compare(password, hash);
+    if (!password || !hash || typeof password !== 'string' || typeof hash !== 'string') {
+      return false;
+    }
+    if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+      return false;
+    }
+    if (!this.isBcryptHash(hash)) {
+      return false;
+    }
+    try {
+      return await bcrypt.compare(password, hash.trim());
+    } catch {
+      return false;
+    }
   }
 
   /**
-   * Validates password complexity:
-   * - At least 8 characters
-   * - At least one uppercase letter (A-Z)
-   * - At least one lowercase letter (a-z)
-   * - At least one number (0-9)
-   * - At least one special symbol (@$!%*?&#^+=_-~)
+   * Validates password against enterprise password policy:
+   * - 8+ characters and <= 72 UTF-8 bytes (no silent bcrypt truncation)
+   * - Uppercase letter, lowercase letter, number, and special symbol
    */
-  public validatePasswordComplexity(password: string): PasswordValidationResult {
+  public validatePasswordPolicy(password: string): PasswordValidationResult {
     const errors: string[] = [];
 
     if (!password || typeof password !== 'string') {
-      return { valid: false, errors: ['Password is required.'] };
+      return { valid: false, errors: ['Password is required.'], message: 'Password is required.' };
     }
 
     if (password.length < 8) {
       errors.push('Password must be at least 8 characters long.');
+    }
+
+    if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+      errors.push(`Password must not exceed ${MAX_PASSWORD_BYTES} bytes (UTF-8 characters).`);
     }
 
     if (!/[A-Z]/.test(password)) {
@@ -171,8 +211,8 @@ export class AuthService {
       errors.push('Password must contain at least one number (0-9).');
     }
 
-    if (!/[@$!%*?&#^+=_\-~]/.test(password)) {
-      errors.push('Password must contain at least one special character (@$!%*?&#^+=_-~).');
+    if (!PASSWORD_SPECIAL_CHARS_REGEX.test(password)) {
+      errors.push('Password must contain at least one special character (@$!%*?&#^+=_-~`()<>{}[]|:;,.).');
     }
 
     return {
@@ -180,6 +220,13 @@ export class AuthService {
       errors,
       message: errors.length > 0 ? errors[0] : undefined,
     };
+  }
+
+  /**
+   * Alias for validatePasswordPolicy to preserve backward compatibility.
+   */
+  public validatePasswordComplexity(password: string): PasswordValidationResult {
+    return this.validatePasswordPolicy(password);
   }
 
   /**
@@ -219,3 +266,10 @@ export class AuthService {
 }
 
 export const authService = new AuthService();
+
+export const hashPassword = (password: string): Promise<string> => authService.hashPassword(password);
+export const hashPasswordSync = (password: string): string => authService.hashPasswordSync(password);
+export const verifyPassword = (password: string, hash: string): Promise<boolean> => authService.verifyPassword(password, hash);
+export const validatePasswordPolicy = (password: string): PasswordValidationResult => authService.validatePasswordPolicy(password);
+export const validatePasswordComplexity = (password: string): PasswordValidationResult => authService.validatePasswordComplexity(password);
+

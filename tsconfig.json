@@ -29,6 +29,7 @@
     "src/main.tsx",
     "server.ts",
     "server/authService.ts",
+    "server/authUserRepo.ts",
     "server/performanceRoutes.ts",
     "server/db.ts",
     "server/store.ts",

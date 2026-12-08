@@ -151,11 +151,16 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
 // ============================================================================
 // 2. STRICT CORS ALLOWLIST & CSRF ORIGIN VERIFICATION MIDDLEWARE
 // ============================================================================
+function normalizeHostPort(rawHost: string): string {
+  return rawHost.trim().toLowerCase().replace(/:(80|443)$/, '');
+}
+
 function isSameHostOrigin(req: Request, originHeader: string): boolean {
   try {
-    const originHost = new URL(originHeader).host.toLowerCase();
-    const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
-    return Boolean(originHost && requestHost && originHost === requestHost);
+    const originHost = normalizeHostPort(new URL(originHeader).host);
+    const forwardedHost = normalizeHostPort(String(req.headers['x-forwarded-host'] || '').split(',')[0] || '');
+    const directHost = normalizeHostPort(String(req.headers.host || '').split(',')[0] || '');
+    return Boolean(originHost && ((forwardedHost && originHost === forwardedHost) || (directHost && originHost === directHost)));
   } catch {
     return false;
   }
@@ -165,9 +170,15 @@ export function corsPolicyMiddleware(req: Request, res: Response, next: NextFunc
   const origin = req.headers.origin;
   if (origin) {
     const normalized = origin.replace(/\/+$/, '');
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    const isPreviewOrigin =
+      !securityConfig.isProduction &&
+      /^https:\/\/[a-z0-9.-]+\.run\.app$/i.test(normalized);
     const isAllowed =
       isSameHostOrigin(req, normalized) ||
+      fetchSite === 'same-origin' ||
       securityConfig.corsAllowedOrigins.includes(normalized) ||
+      isPreviewOrigin ||
       (!securityConfig.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized));
 
     if (isAllowed) {

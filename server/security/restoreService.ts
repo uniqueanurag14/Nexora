@@ -20,11 +20,11 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { spawn } from 'child_process';
 import pg from 'pg';
 import { getDb, closeDbPool } from '../db';
 import { store } from '../store';
+import { authService } from '../authService';
 import { runtimeConfig } from '../config/runtimeConfig';
 import { securityConfig } from './config';
 import { securityMonitor } from './securityMonitor';
@@ -535,7 +535,7 @@ class RestoreService {
       err.statusCode = 401;
       throw err;
     }
-    const passwordMatches = await bcrypt.compare(params.password, userRecord.password_hash);
+    const passwordMatches = await authService.verifyPassword(params.password, userRecord.password_hash);
     if (!passwordMatches) {
       const err: any = new Error('Administrator password re-authentication failed.');
       err.statusCode = 401;

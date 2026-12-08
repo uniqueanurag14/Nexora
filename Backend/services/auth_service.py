@@ -260,23 +260,24 @@ class AuthService:
 
         existing = existing_by_email or existing_by_role or existing_by_username
         if existing:
-            # Synchronize email, first_name, last_name, name, role, is_active
-            existing.email = email
-            existing.username = "superadmin"
-            existing.first_name = first_name
-            existing.last_name = last_name
-            existing.name = display_name
-            existing.role = "super_admin"
-            existing.is_active = True
-            existing.is_verified = True
-            if not verify_password(settings.SUPER_ADMIN_PASSWORD, existing.password_hash):
-                existing.password_hash = get_password_hash(settings.SUPER_ADMIN_PASSWORD)
-            db.commit()
+            # Never overwrite an existing Super Admin's password, email, or identity on db:init / restart
+            changed = False
+            if not existing.first_name and first_name:
+                existing.first_name = first_name
+                changed = True
+            if not existing.last_name and last_name:
+                existing.last_name = last_name
+                changed = True
+            if not existing.name and display_name:
+                existing.name = display_name
+                changed = True
+            if changed:
+                db.commit()
             logger.info(
-                "Super Admin account '%s' synchronized with current .env credentials.",
-                email,
+                "Existing Super Admin account '%s' preserved; password was not modified.",
+                existing.email,
             )
-            return True, f"Super Admin account credentials synchronized with .env: {email}"
+            return False, f"Existing Super Admin preserved without modifying password: {existing.email}"
 
         # Create new Super Admin
 

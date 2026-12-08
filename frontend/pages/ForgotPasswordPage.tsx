@@ -69,7 +69,7 @@ export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNaviga
                 If an active account is associated with <strong>{email}</strong>, a secure, single-use password recovery link has been sent.
               </p>
               <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-xl text-xs text-slate-500 dark:text-slate-400 border border-slate-100 dark:border-slate-800">
-                The link expires in 60 minutes. Please check your spam or inbox folders.
+                The single-use link expires after a short security window (15 minutes by default). Please check your spam or inbox folders.
               </div>
               <button
                 onClick={() => onNavigate('login')}

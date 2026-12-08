@@ -27,7 +27,7 @@ export const NEXORA_MIGRATIONS: MigrationDefinition[] = [
     statements: [
       `CREATE TABLE IF NOT EXISTS nexora_app_state (
         state_key VARCHAR(120) PRIMARY KEY,
-        payload JSONB NOT NULL,
+        state_data JSONB NOT NULL DEFAULT '{}'::jsonb,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`,
       `CREATE TABLE IF NOT EXISTS nexora_security_state (
@@ -451,29 +451,31 @@ export const NEXORA_MIGRATIONS: MigrationDefinition[] = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`,
       `CREATE TABLE IF NOT EXISTS user_sessions (
-        session_id VARCHAR(64) PRIMARY KEY,
-        jti VARCHAR(64) UNIQUE NOT NULL,
+        id BIGSERIAL PRIMARY KEY,
+        session_id VARCHAR(128) UNIQUE NOT NULL,
         user_id INT NOT NULL,
-        user_email VARCHAR(255) NOT NULL,
-        user_role VARCHAR(50) NOT NULL,
-        login_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        last_activity_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        logout_time TIMESTAMPTZ,
-        status VARCHAR(30) NOT NULL DEFAULT 'active',
-        ip_address VARCHAR(64),
-        forwarded_for TEXT,
+        username VARCHAR(255),
+        user_email VARCHAR(255),
+        user_role VARCHAR(100),
+        access_jti VARCHAR(128) UNIQUE NOT NULL,
+        refresh_token_hash VARCHAR(128),
+        previous_refresh_hash VARCHAR(128),
+        device_id VARCHAR(128),
+        device_name VARCHAR(255),
+        device_type VARCHAR(64),
+        os_name VARCHAR(100),
+        browser_name VARCHAR(100),
+        ip_address VARCHAR(64) NOT NULL DEFAULT 'unknown',
         user_agent TEXT,
-        browser_name VARCHAR(80),
-        browser_version VARCHAR(40),
-        os_name VARCHAR(80),
-        os_version VARCHAR(40),
-        device_type VARCHAR(30),
-        device_fingerprint VARCHAR(128),
-        geo_location VARCHAR(120),
-        is_suspicious BOOLEAN DEFAULT FALSE,
-        suspicious_reason TEXT,
-        revoked_by VARCHAR(255),
-        revoked_reason TEXT
+        client_source VARCHAR(32) NOT NULL DEFAULT 'browser_reported',
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ,
+        refresh_expires_at TIMESTAMPTZ,
+        revoked_at TIMESTAMPTZ,
+        revoked_by INT,
+        revoke_reason VARCHAR(255)
       )`,
       `CREATE TABLE IF NOT EXISTS user_login_history (
         id BIGSERIAL PRIMARY KEY,
@@ -1852,5 +1854,445 @@ export const NEXORA_MIGRATIONS: MigrationDefinition[] = [
         ON operation_quality_inspections (workflow_status, inspected_at DESC)`,
     ],
   },
+  {
+    version: '010_authentication_and_user_management_hardening',
+    name: 'Authentication, Password Reset, Session & Account Lockout Schema Hardening',
+    description:
+      'Idempotent additive schema hardening: reconciles nexora_app_state (state_data/payload), users lockout/password/profile columns, user_roles, password_reset_tokens, and legacy vs enterprise user_sessions columns (status, access_jti, refresh_token_hash) BEFORE creating indexes, plus users_id_seq synchronization.',
+    statements: [
+      // 1. Reconcile nexora_app_state (`state_data` vs legacy `payload`)
+      `CREATE TABLE IF NOT EXISTS nexora_app_state (
+        state_key VARCHAR(120) PRIMARY KEY,
+        state_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `ALTER TABLE nexora_app_state ADD COLUMN IF NOT EXISTS state_data JSONB DEFAULT '{}'::jsonb`,
+      `ALTER TABLE nexora_app_state ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'nexora_app_state' AND column_name = 'payload'
+        ) THEN
+          EXECUTE 'UPDATE nexora_app_state SET state_data = COALESCE(state_data, payload, ''{}''::jsonb) WHERE state_data IS NULL';
+          BEGIN
+            EXECUTE 'ALTER TABLE nexora_app_state ALTER COLUMN payload DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+          BEGIN
+            EXECUTE 'ALTER TABLE nexora_app_state ALTER COLUMN payload SET DEFAULT ''{}''::jsonb';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+        UPDATE nexora_app_state SET state_data = '{}'::jsonb WHERE state_data IS NULL;
+        BEGIN
+          ALTER TABLE nexora_app_state ALTER COLUMN state_data SET DEFAULT '{}'::jsonb;
+          ALTER TABLE nexora_app_state ALTER COLUMN state_data SET NOT NULL;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+        BEGIN
+          ALTER TABLE nexora_app_state ALTER COLUMN state_key TYPE VARCHAR(120);
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END $$`,
+
+      // 2. Reconcile users table columns & constraints
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name VARCHAR(100)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name VARCHAR(100)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR(255)`,
+      `DO $$
+      BEGIN
+        ALTER TABLE users ALTER COLUMN name DROP NOT NULL;
+      EXCEPTION WHEN OTHERS THEN NULL;
+      END $$`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(100)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(50)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS department VARCHAR(100)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS designation VARCHAR(100)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id VARCHAR(50)`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture TEXT`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_count INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_failed_login_at TIMESTAMPTZ`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_history JSONB NOT NULL DEFAULT '[]'::jsonb`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN DEFAULT FALSE`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_secret_encrypted TEXT`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_recovery_codes JSONB DEFAULT '[]'::jsonb`,
+      `UPDATE users SET email = LOWER(TRIM(email)) WHERE email IS NOT NULL AND email <> LOWER(TRIM(email))`,
+      `UPDATE users SET username = LOWER(TRIM(username)) WHERE username IS NOT NULL AND username <> LOWER(TRIM(username))`,
+      `UPDATE users SET is_active = TRUE WHERE is_active IS NULL`,
+      `UPDATE users SET is_verified = TRUE WHERE is_verified IS NULL`,
+      `UPDATE users SET is_locked = FALSE WHERE is_locked IS NULL`,
+      `UPDATE users SET failed_login_count = COALESCE(failed_login_count, failed_login_attempts, 0), failed_login_attempts = COALESCE(failed_login_attempts, failed_login_count, 0) WHERE failed_login_count IS NULL OR failed_login_attempts IS NULL`,
+
+      // 3. Ensure user_roles & password_reset_tokens
+      `CREATE TABLE IF NOT EXISTS user_roles (
+        id SERIAL PRIMARY KEY,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role_code VARCHAR(80) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, role_code)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_user_roles_user_id ON user_roles(user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_user_roles_role_code ON user_roles(role_code)`,
+      `CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id SERIAL PRIMARY KEY,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash VARCHAR(64) UNIQUE NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_token_hash ON password_reset_tokens(token_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_used ON password_reset_tokens(user_id, used_at)`,
+
+      // 4. Reconcile user_sessions BEFORE creating status/refresh indexes (fixes Alembic 002 & legacy 001 drift)
+      `CREATE TABLE IF NOT EXISTS user_sessions (
+        id BIGSERIAL PRIMARY KEY,
+        session_id VARCHAR(128) UNIQUE,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        username VARCHAR(255),
+        user_email VARCHAR(255),
+        user_role VARCHAR(100),
+        access_jti VARCHAR(128) UNIQUE,
+        refresh_token_hash VARCHAR(128),
+        previous_refresh_hash VARCHAR(128),
+        device_id VARCHAR(128),
+        device_name VARCHAR(255),
+        device_type VARCHAR(64),
+        os_name VARCHAR(100),
+        browser_name VARCHAR(100),
+        ip_address VARCHAR(64) NOT NULL DEFAULT 'unknown',
+        user_agent TEXT,
+        client_source VARCHAR(32) NOT NULL DEFAULT 'browser_reported',
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ,
+        refresh_expires_at TIMESTAMPTZ,
+        revoked_at TIMESTAMPTZ,
+        revoked_by INT,
+        revoke_reason VARCHAR(255)
+      )`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS session_id VARCHAR(128)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS username VARCHAR(255)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS user_email VARCHAR(255)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS user_role VARCHAR(100)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS access_jti VARCHAR(128)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS refresh_token_hash VARCHAR(128)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS previous_refresh_hash VARCHAR(128)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS device_id VARCHAR(128)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS device_name VARCHAR(255)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS device_type VARCHAR(64)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS os_name VARCHAR(100)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS browser_name VARCHAR(100)`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS ip_address VARCHAR(64) DEFAULT 'unknown'`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS user_agent TEXT`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS client_source VARCHAR(32) DEFAULT 'browser_reported'`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'active'`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS refresh_expires_at TIMESTAMPTZ`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS revoked_by INT`,
+      `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS revoke_reason VARCHAR(255)`,
+      `DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'id'
+        ) THEN
+          ALTER TABLE user_sessions ADD COLUMN id BIGSERIAL;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'is_revoked'
+        ) THEN
+          EXECUTE 'UPDATE user_sessions SET status = CASE WHEN is_revoked = TRUE THEN ''revoked'' ELSE COALESCE(NULLIF(status, ''''), ''active'') END';
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'jti'
+        ) THEN
+          EXECUTE 'UPDATE user_sessions SET access_jti = COALESCE(access_jti, jti) WHERE access_jti IS NULL';
+          BEGIN
+            EXECUTE 'ALTER TABLE user_sessions ALTER COLUMN jti DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'token_jti'
+        ) THEN
+          EXECUTE 'UPDATE user_sessions SET access_jti = COALESCE(access_jti, token_jti) WHERE access_jti IS NULL';
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'token_hash'
+        ) THEN
+          EXECUTE 'UPDATE user_sessions SET access_jti = COALESCE(access_jti, token_hash) WHERE access_jti IS NULL';
+          BEGIN
+            EXECUTE 'ALTER TABLE user_sessions ALTER COLUMN token_hash DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'user_email'
+        ) THEN
+          BEGIN
+            EXECUTE 'ALTER TABLE user_sessions ALTER COLUMN user_email DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'user_sessions' AND column_name = 'user_role'
+        ) THEN
+          BEGIN
+            EXECUTE 'ALTER TABLE user_sessions ALTER COLUMN user_role DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+
+        BEGIN
+          ALTER TABLE user_sessions ALTER COLUMN expires_at DROP NOT NULL;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+
+        UPDATE user_sessions SET session_id = 'legacy_' || COALESCE(id::text, md5(random()::text)) WHERE session_id IS NULL;
+        UPDATE user_sessions SET status = 'active' WHERE status IS NULL;
+      END $$`,
+      `CREATE INDEX IF NOT EXISTS idx_user_sessions_user_status ON user_sessions(user_id, status)`,
+      `CREATE INDEX IF NOT EXISTS idx_user_sessions_refresh_hash ON user_sessions(refresh_token_hash) WHERE refresh_token_hash IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS idx_user_sessions_prev_refresh_hash ON user_sessions(previous_refresh_hash) WHERE previous_refresh_hash IS NOT NULL`,
+      `DO $$
+      BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_user_sessions_session_id ON user_sessions(session_id) WHERE session_id IS NOT NULL;
+      EXCEPTION WHEN unique_violation THEN
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_session_id ON user_sessions(session_id);
+      END $$`,
+      `DO $$
+      BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_user_sessions_access_jti ON user_sessions(access_jti) WHERE access_jti IS NOT NULL;
+      EXCEPTION WHEN unique_violation THEN
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_access_jti ON user_sessions(access_jti);
+      END $$`,
+      `DO $$
+      BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower_trim ON users (LOWER(TRIM(email)));
+      EXCEPTION WHEN unique_violation THEN
+        CREATE INDEX IF NOT EXISTS idx_users_email_lower_trim ON users (LOWER(TRIM(email)));
+      END $$`,
+      `DO $$
+      BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username_lower_trim ON users (LOWER(TRIM(username))) WHERE username IS NOT NULL AND TRIM(username) <> '';
+      EXCEPTION WHEN unique_violation THEN
+        CREATE INDEX IF NOT EXISTS idx_users_username_lower_trim ON users (LOWER(TRIM(username))) WHERE username IS NOT NULL AND TRIM(username) <> '';
+      END $$`,
+      `DO $$
+      BEGIN
+        PERFORM setval(pg_get_serial_sequence('users', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM users), 1), 1), TRUE);
+      EXCEPTION WHEN OTHERS THEN NULL;
+      END $$`,
+    ],
+  },
+  {
+    version: '011_schema_reconciliation_and_security_alignment',
+    name: 'Full PostgreSQL Schema Reconciliation for State Store, Auth & Enterprise Security Tables',
+    description:
+      'Idempotently reconciles any schema drift between Alembic (db:init), legacy migration 001, and enterprise security repositories across nexora_app_state, users, user_sessions, user_login_history, user_device_history, user_activity_logs, security_events, security_settings, database_backup_history, and revoked_tokens without altering or deleting existing rows.',
+    statements: [
+      // 1. Ensure nexora_app_state uses canonical `state_data` JSONB while remaining backward-compatible with legacy `payload`
+      `CREATE TABLE IF NOT EXISTS nexora_app_state (
+        state_key VARCHAR(120) PRIMARY KEY,
+        state_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `ALTER TABLE nexora_app_state ADD COLUMN IF NOT EXISTS state_data JSONB DEFAULT '{}'::jsonb`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'nexora_app_state' AND column_name = 'payload'
+        ) THEN
+          EXECUTE 'UPDATE nexora_app_state SET state_data = COALESCE(state_data, payload, ''{}''::jsonb) WHERE state_data IS NULL';
+          BEGIN
+            EXECUTE 'ALTER TABLE nexora_app_state ALTER COLUMN payload DROP NOT NULL';
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END IF;
+        UPDATE nexora_app_state SET state_data = '{}'::jsonb WHERE state_data IS NULL;
+        BEGIN
+          ALTER TABLE nexora_app_state ALTER COLUMN state_data SET DEFAULT '{}'::jsonb;
+          ALTER TABLE nexora_app_state ALTER COLUMN state_data SET NOT NULL;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END $$`,
+
+      // 2. Align enterprise security tables created by legacy 001 vs 20261120_enterprise_security.sql / securityStore.ts
+      `CREATE TABLE IF NOT EXISTS user_device_history (
+        id BIGSERIAL PRIMARY KEY,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        device_id VARCHAR(128) NOT NULL,
+        device_name VARCHAR(255) NOT NULL,
+        device_type VARCHAR(64) NOT NULL DEFAULT 'Desktop',
+        os_name VARCHAR(100),
+        os_version VARCHAR(64),
+        browser_name VARCHAR(100),
+        browser_version VARCHAR(64),
+        user_agent TEXT,
+        client_source VARCHAR(32) NOT NULL DEFAULT 'browser_reported',
+        verified_machine_name VARCHAR(255),
+        first_ip_address VARCHAR(64),
+        last_ip_address VARCHAR(64),
+        first_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        login_count INT NOT NULL DEFAULT 1,
+        trust_status VARCHAR(32) NOT NULL DEFAULT 'trusted',
+        blocked_at TIMESTAMPTZ,
+        blocked_by INT,
+        block_reason VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, device_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_udh_user_id ON user_device_history(user_id)`,
+
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS username VARCHAR(255)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS email VARCHAR(255)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS user_role VARCHAR(100)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS session_id VARCHAR(128)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS event_type VARCHAR(40) NOT NULL DEFAULT 'LOGIN'`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS login_status VARCHAR(32) NOT NULL DEFAULT 'SUCCESS'`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS device_id VARCHAR(128)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS device_name VARCHAR(255)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS os_version VARCHAR(64)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS browser_version VARCHAR(64)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS client_source VARCHAR(32) NOT NULL DEFAULT 'browser_reported'`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS verified_machine_name VARCHAR(255)`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS login_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS logout_at TIMESTAMPTZ`,
+      `ALTER TABLE user_login_history ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'user_login_history' AND column_name = 'email_attempted') THEN
+          EXECUTE 'UPDATE user_login_history SET email = COALESCE(email, email_attempted) WHERE email IS NULL';
+          BEGIN EXECUTE 'ALTER TABLE user_login_history ALTER COLUMN email_attempted DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'user_login_history' AND column_name = 'outcome') THEN
+          EXECUTE 'UPDATE user_login_history SET login_status = COALESCE(NULLIF(login_status, ''''), UPPER(outcome)) WHERE outcome IS NOT NULL';
+          BEGIN EXECUTE 'ALTER TABLE user_login_history ALTER COLUMN outcome DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+        END IF;
+      END $$`,
+
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS username VARCHAR(255)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS module_name VARCHAR(100) DEFAULT 'System'`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS action_type VARCHAR(100) DEFAULT 'ACTION'`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS api_endpoint VARCHAR(500)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS device_id VARCHAR(128)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS device_name VARCHAR(255)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS browser_name VARCHAR(100)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS os_name VARCHAR(100)`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS status VARCHAR(32) DEFAULT 'SUCCESS'`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS response_status_code INT`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS description TEXT`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS before_values JSONB`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS after_values JSONB`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS metadata JSONB`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS prev_hash VARCHAR(128) DEFAULT ''`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS entry_hash VARCHAR(128) DEFAULT ''`,
+      `ALTER TABLE user_activity_logs ADD COLUMN IF NOT EXISTS hmac_signature VARCHAR(128) DEFAULT ''`,
+      `DO $$
+      DECLARE
+        col_name TEXT;
+      BEGIN
+        FOR col_name IN SELECT unnest(ARRAY['event_uid','module','action','previous_hash','event_hash']) LOOP
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'user_activity_logs' AND column_name = col_name) THEN
+            BEGIN
+              EXECUTE format('ALTER TABLE user_activity_logs ALTER COLUMN %I DROP NOT NULL', col_name);
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+          END IF;
+        END LOOP;
+      END $$`,
+
+      `CREATE TABLE IF NOT EXISTS security_events (
+        id BIGSERIAL PRIMARY KEY,
+        event_code VARCHAR(100) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        severity VARCHAR(16) NOT NULL,
+        user_id INT,
+        username VARCHAR(255),
+        user_email VARCHAR(255),
+        ip_address VARCHAR(64) NOT NULL DEFAULT 'unknown',
+        device_id VARCHAR(128),
+        device_name VARCHAR(255),
+        endpoint VARCHAR(500),
+        description TEXT NOT NULL,
+        details JSONB,
+        alert_email_sent BOOLEAN NOT NULL DEFAULT FALSE,
+        alert_sent_at TIMESTAMPTZ,
+        is_resolved BOOLEAN NOT NULL DEFAULT FALSE,
+        resolved_at TIMESTAMPTZ,
+        resolved_by INT,
+        resolution_notes TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS security_settings (
+        setting_key VARCHAR(128) PRIMARY KEY,
+        setting_value JSONB NOT NULL,
+        description TEXT,
+        updated_by INT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS offsite_path TEXT`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(32) DEFAULT 'manual'`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS pg_engine VARCHAR(64)`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS compression_algorithm VARCHAR(32) DEFAULT 'gzip'`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS verified_by INT`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS verification_status VARCHAR(32)`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS retention_until TIMESTAMPTZ`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS initiated_by_email VARCHAR(255)`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS metadata JSONB`,
+      `ALTER TABLE database_backup_history ADD COLUMN IF NOT EXISTS encryption_algorithm VARCHAR(64) DEFAULT 'aes-256-gcm'`,
+      `DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'database_backup_history' AND column_name = 'checksum_sha256') THEN
+          BEGIN EXECUTE 'ALTER TABLE database_backup_history ALTER COLUMN checksum_sha256 DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'database_backup_history' AND column_name = 'initiated_by') THEN
+          BEGIN EXECUTE 'ALTER TABLE database_backup_history ALTER COLUMN initiated_by DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+        END IF;
+      END $$`,
+
+      `CREATE TABLE IF NOT EXISTS revoked_tokens (
+        token_hash VARCHAR(128) PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS token_hash VARCHAR(128)`,
+      `ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+      `ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+    ],
+  },
 ];
+
+
 

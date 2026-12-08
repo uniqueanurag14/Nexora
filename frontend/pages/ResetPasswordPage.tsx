@@ -137,7 +137,7 @@ export const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({
                 {tokenVerificationError}
               </p>
               <div className="p-3 bg-slate-50 dark:bg-slate-950/60 rounded-xl text-xs text-slate-500 dark:text-slate-400 border border-slate-100 dark:border-slate-800 text-left space-y-1">
-                <p>• Password recovery links expire after <strong>60 minutes</strong>.</p>
+                <p>• Password recovery links are time-limited for security (15 minutes by default).</p>
                 <p>• Recovery links can only be used once to maintain account security.</p>
               </div>
               <div className="pt-2 space-y-2">

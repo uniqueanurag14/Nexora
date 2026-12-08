@@ -5,15 +5,31 @@ import express, { Request, Response, NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import { store } from './server/store';
 import { emailService } from './server/emailService';
 import { authService } from './server/authService';
-import { getDb, checkPostgresHealth, closeDbPool } from './server/db';
+import {
+  getActivePgPool,
+  findAuthUserByIdentifier,
+  findAuthUserByEmail,
+  findAuthUserById,
+  isDbAccountLocked,
+  recordDbFailedLogin,
+  clearUserLoginFailures,
+  issuePasswordResetTokenTx,
+  verifyPasswordResetTokenRecord,
+  executePasswordResetTx,
+  executeChangePasswordTx,
+  createUserWithTokenTx,
+  updateUserDetailsTx,
+  setUserStatusAndSessionsTx,
+  setUserLockStateTx,
+  verifyPgRefreshSessionActive,
+} from './server/authUserRepo';
+import { checkPostgresHealth, closeDbPool } from './server/db';
 import performanceRouter, {
   handleSseStream,
   getActiveSseClientCount,
@@ -160,8 +176,21 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
 
   try {
     const decoded = authService.verifyAccessToken(token);
+    const uid = decoded.uid || decoded.id;
     if (decoded.jti && store.isTokenRevoked(decoded.jti)) {
       return res.status(401).json({ success: false, message: 'Session token has been revoked. Please sign in again.' });
+    }
+    const existingAccount = store.findUserById(uid);
+    if (existingAccount) {
+      if (!existingAccount.is_active) {
+        return res.status(401).json({ success: false, message: 'Account has been deactivated. Please sign in again.' });
+      }
+      if (
+        existingAccount.is_locked &&
+        (!existingAccount.locked_until || new Date(existingAccount.locked_until).getTime() > Date.now())
+      ) {
+        return res.status(401).json({ success: false, message: 'Account is locked. Please contact your administrator.' });
+      }
     }
     if (decoded.jti) {
       const sessState = securityStore.isSessionActive(decoded.jti);
@@ -170,7 +199,7 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
       }
       securityStore.touchSessionActivity(decoded.jti);
       req.user = {
-        id: decoded.uid || decoded.id,
+        id: uid,
         email: decoded.sub,
         username: decoded.username,
         role: decoded.role,
@@ -179,7 +208,7 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
       };
     } else {
       req.user = {
-        id: decoded.uid || decoded.id,
+        id: uid,
         email: decoded.sub,
         username: decoded.username,
         role: decoded.role,
@@ -517,30 +546,8 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     });
   }
 
-  // Check PostgreSQL first if available, then fallback to store
-  let user: any = null;
-  if (pgPool) {
-    try {
-      const resDb = await pgPool.query(
-        'SELECT * FROM users WHERE LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1) LIMIT 1',
-        [identifier]
-      );
-      if (resDb.rows.length > 0) {
-        user = resDb.rows[0];
-        if (!user.first_name && user.name) {
-          const parts = user.name.split(' ');
-          user.first_name = parts[0];
-          user.last_name = parts.slice(1).join(' ');
-        }
-      }
-    } catch {
-      user = null;
-    }
-  }
-
-  if (!user) {
-    user = store.findUserByUsernameOrEmail(identifier);
-  }
+  // Authoritative PostgreSQL-first lookup (syncs relational user & ID into store)
+  const { user, db: authDb } = await findAuthUserByIdentifier(identifier);
 
   const genericAuthError = 'Invalid credentials. Please verify your email/username and password.';
 
@@ -599,6 +606,49 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     return res.status(401).json({ success: false, message: genericAuthError });
   }
 
+  if (user) {
+    const dbLock = await isDbAccountLocked(user, authDb);
+    if (dbLock.locked) {
+      await securityStore.recordLoginEvent({
+        user_id: user.id,
+        username: user.username,
+        email: user.email,
+        user_role: user.role,
+        session_id: null,
+        event_type: 'LOGIN_FAILED',
+        login_status: 'LOCKED',
+        failure_reason: dbLock.reason || 'Account locked',
+        ip_address: ip,
+        device_id: devCtx.deviceId,
+        device_name: devCtx.deviceName,
+        device_type: devCtx.deviceType,
+        os_name: devCtx.osName,
+        os_version: devCtx.osVersion,
+        browser_name: devCtx.browserName,
+        browser_version: devCtx.browserVersion,
+        user_agent: devCtx.userAgent,
+        client_source: devCtx.clientSource,
+        verified_machine_name: devCtx.verifiedMachineName,
+        is_new_device: false,
+        is_suspicious: true,
+        login_at: new Date().toISOString(),
+        logout_at: null,
+      });
+      if (!dbLock.permanent && dbLock.retryAfterSeconds > 0) {
+        res.setHeader('Retry-After', String(dbLock.retryAfterSeconds));
+        return res.status(429).json({
+          success: false,
+          message: dbLock.reason || 'Account temporarily locked due to repeated failed login attempts.',
+          retry_after_seconds: dbLock.retryAfterSeconds,
+        });
+      }
+      return res.status(423).json({
+        success: false,
+        message: dbLock.reason || 'Account is locked. Please contact your system administrator.',
+      });
+    }
+  }
+
   if (!user.is_active) {
     await securityStore.recordLoginEvent({
       user_id: user.id,
@@ -642,7 +692,7 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
 
   const validPassword = await authService.verifyPassword(password, user.password_hash);
   if (!validPassword) {
-    await securityMonitor.recordFailedLoginAttempt({
+    const monAttempt = await securityMonitor.recordFailedLoginAttempt({
       identifier,
       userId: user.id,
       username: user.username,
@@ -651,6 +701,9 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
       deviceId: devCtx.deviceId,
       deviceName: devCtx.deviceName,
       reason: 'Incorrect password',
+    });
+    await recordDbFailedLogin(user, authDb, monAttempt.lockedNow).catch((err: any) => {
+      console.error('[Auth Failed Login DB Warning]:', err?.message || err);
     });
     await securityStore.recordLoginEvent({
       user_id: user.id,
@@ -799,11 +852,8 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     }
   }
 
-  // Clear brute-force counter on successful authentication
+  // Clear brute-force counter and DB lockout/failure count on successful authentication
   securityMonitor.clearFailedLoginAttempts(identifier);
-  if (user.email) securityMonitor.clearFailedLoginAttempts(user.email);
-  if (user.username) securityMonitor.clearFailedLoginAttempts(user.username);
-
   const jti = `jti_${crypto.randomBytes(16).toString('hex')}`;
   const refresh = authService.generateRefreshToken();
   const nowMs = Date.now();
@@ -830,13 +880,8 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     ip_address: ip,
   });
 
-  // Update last login in PostgreSQL and store
-  if (pgPool) {
-    try {
-      await pgPool.query('UPDATE users SET last_login_at = $1 WHERE id = $2', [now, user.id]);
-    } catch {}
-  }
-  store.updateUser(user.id, { last_login_at: now });
+  // Reset failed login counts/lockout and update last_login_at in PostgreSQL + store
+  await clearUserLoginFailures(user, authDb, now);
 
   // Create server-side tracked session (in both enterprise securityStore & legacy store)
   const secSession = await securityStore.createSession({
@@ -1046,10 +1091,21 @@ app.post('/api/auth/refresh', authEndpointLimiter, async (req, res) => {
     return res.status(401).json({ success: false, message: rotated.reason });
   }
 
-  const user = store.findUserById(rotated.session.user_id);
+  const pgSessState = await verifyPgRefreshSessionActive(rotated.session.access_jti);
+  if (!pgSessState.active) {
+    await securityStore.revokeSessionById(rotated.session.session_id, null, pgSessState.reason || 'Revoked in database');
+    return res.status(401).json({ success: false, message: 'Session is no longer active. Please sign in again.' });
+  }
+
+  const { user, db: refreshDb } = await findAuthUserById(rotated.session.user_id);
   if (!user || !user.is_active) {
     await securityStore.revokeSessionById(rotated.session.session_id, null, 'User inactive during refresh');
     return res.status(401).json({ success: false, message: 'Account is no longer active.' });
+  }
+  const dbLockState = await isDbAccountLocked(user, refreshDb);
+  if (dbLockState.locked) {
+    await securityStore.revokeSessionById(rotated.session.session_id, null, 'User account locked during refresh');
+    return res.status(401).json({ success: false, message: 'Account is locked. Please sign in again after unlocking.' });
   }
 
   const accessToken = authService.signAccessToken({
@@ -1224,8 +1280,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     });
   }
 
-  // Look up user in regular Nexora login accounts (distinct from performance employees)
-  const user = store.findUserByEmail(cleanEmail);
+  // Authoritative PostgreSQL-first lookup (distinct from performance employees)
+  const { user } = await findAuthUserByEmail(cleanEmail);
 
   // If user does not exist or is inactive, return standard privacy-preserving confirmation
   if (!user || !user.is_active) {
@@ -1250,33 +1306,20 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     const expiryMinutes = parseInt(expirySetting?.value || '15', 10) || 15;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
 
-    // Generate secure single-use token and hash
+    // Generate secure single-use token and SHA-256 hash
     const rawToken = authService.generateSecureToken();
     const tokenHash = authService.hashToken(rawToken);
 
-    // Save in store (invalidates prior unused tokens)
-    store.createPasswordResetToken(user.id, tokenHash, expiresAt);
-
-    // Save in PostgreSQL if DB is available
-    try {
-      const db = await getDb();
-      // Invalidate prior unused tokens
-      await db.query(
-        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
-        [user.id]
-      );
-      await db.query(
-        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at) VALUES ($1, $2, $3, NOW())',
-        [user.id, tokenHash, expiresAt.toISOString()]
-      );
-    } catch (dbErr: any) {
-      console.warn('[DB Notice] Reset token stored in memory store; PostgreSQL write notice:', dbErr.message);
-    }
+    // Atomically persist reset token in PostgreSQL (and mirror to store)
+    const { authoritativeUser } = await issuePasswordResetTokenTx(user, tokenHash, expiresAt);
 
     // Deliver email via SMTP
-    const displayName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username || user.email;
+    const displayName =
+      `${authoritativeUser.first_name || ''} ${authoritativeUser.last_name || ''}`.trim() ||
+      authoritativeUser.username ||
+      authoritativeUser.email;
     const emailResult = await emailService.sendPasswordResetEmail({
-      recipientEmail: user.email,
+      recipientEmail: authoritativeUser.email,
       recipientName: displayName,
       resetToken: rawToken,
       expiresAt: expiresAt,
@@ -1291,8 +1334,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     }
 
     store.logAudit({
-      user_id: user.id,
-      user_email: user.email,
+      user_id: authoritativeUser.id,
+      user_email: authoritativeUser.email,
       action: 'PASSWORD_RESET_REQUESTED',
       module: 'Authentication',
       details: 'Password recovery email dispatched successfully via SMTP.',
@@ -1324,78 +1367,38 @@ app.get('/api/auth/verify-reset-token', async (req, res) => {
     });
   }
 
-  const rawToken = token.trim();
-  const tokenHash = authService.hashToken(rawToken);
+  try {
+    const check = await verifyPasswordResetTokenRecord(token.trim());
+    if (!check.valid || !check.user) {
+      return res.status(check.statusCode || 400).json({
+        success: false,
+        valid: false,
+        message: check.message || 'This password reset link is invalid or has expired.',
+      });
+    }
 
-  // Check store
-  let tokenRecord = store.findPasswordResetToken(tokenHash);
+    // Mask email for user reassurance
+    const [local, domain] = check.user.email.split('@');
+    const maskedLocal = local.length > 2 ? `${local[0]}${'*'.repeat(local.length - 2)}${local.slice(-1)}` : `${local[0]}*`;
+    const maskedEmail = `${maskedLocal}@${domain}`;
 
-  // If not found in store, check PostgreSQL
-  if (!tokenRecord) {
-    try {
-      const db = await getDb();
-      const dbRes = await db.query('SELECT * FROM password_reset_tokens WHERE token_hash = $1', [tokenHash]);
-      if (dbRes.rows && dbRes.rows.length > 0) {
-        const r = dbRes.rows[0];
-        tokenRecord = {
-          id: r.id,
-          user_id: r.user_id,
-          token_hash: r.token_hash,
-          expires_at: new Date(r.expires_at).toISOString(),
-          used_at: r.used_at ? new Date(r.used_at).toISOString() : null,
-          created_at: new Date(r.created_at).toISOString(),
-        };
-      }
-    } catch {}
-  }
-
-  if (!tokenRecord) {
-    return res.status(400).json({
+    return res.json({
+      success: true,
+      valid: true,
+      data: {
+        email: maskedEmail,
+        expires_at: check.expiresAt,
+      },
+      message: 'Reset token is valid.',
+    });
+  } catch (err: any) {
+    console.error('[Auth Error] Error verifying reset token:', err);
+    return res.status(500).json({
       success: false,
       valid: false,
-      message: 'This password reset link is invalid or has expired. Please request a new recovery link.',
+      message: 'Unable to verify password reset token due to a server error.',
     });
   }
-
-  if (tokenRecord.used_at) {
-    return res.status(400).json({
-      success: false,
-      valid: false,
-      message: 'This password reset link has already been used. Please request a new link if needed.',
-    });
-  }
-
-  if (new Date(tokenRecord.expires_at) < new Date()) {
-    return res.status(400).json({
-      success: false,
-      valid: false,
-      message: 'This password reset link has expired. Please request a new recovery link.',
-    });
-  }
-
-  const user = store.findUserById(tokenRecord.user_id);
-  if (!user || !user.is_active) {
-    return res.status(400).json({
-      success: false,
-      valid: false,
-      message: 'The associated user account is inactive or unavailable.',
-    });
-  }
-
-  // Mask email for user reassurance
-  const [local, domain] = user.email.split('@');
-  const maskedLocal = local.length > 2 ? `${local[0]}${'*'.repeat(local.length - 2)}${local.slice(-1)}` : `${local[0]}*`;
-  const maskedEmail = `${maskedLocal}@${domain}`;
-
-  return res.json({
-    success: true,
-    valid: true,
-    data: {
-      email: maskedEmail,
-      expires_at: tokenRecord.expires_at,
-    },
-    message: 'Reset token is valid.',
-  });
 });
 
 // POST /api/auth/reset-password
@@ -1432,7 +1435,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
     });
   }
 
-  const complexity = authService.validatePasswordComplexity(new_password);
+  const complexity = authService.validatePasswordPolicy(new_password);
   if (!complexity.valid) {
     return res.status(400).json({
       success: false,
@@ -1441,138 +1444,65 @@ app.post('/api/auth/reset-password', async (req, res) => {
     });
   }
 
-  const rawToken = token.trim();
-  const tokenHash = authService.hashToken(rawToken);
+  try {
+    const result = await executePasswordResetTx({
+      rawToken: token.trim(),
+      newPassword: new_password,
+    });
 
-  // Check store
-  let tokenRecord = store.findPasswordResetToken(tokenHash);
+    if (!result.success || !result.user) {
+      return res.status(result.statusCode).json({
+        success: false,
+        message: result.message,
+      });
+    }
 
-  // If not found in store, check PostgreSQL
-  if (!tokenRecord) {
+    const user = result.user;
+
+    store.logAudit({
+      user_id: user.id,
+      user_email: user.email,
+      action: 'PASSWORD_RESET_SUCCESS',
+      module: 'Authentication',
+      details: 'User successfully completed password reset/activation. All prior active sessions invalidated.',
+      ip_address: clientIp,
+    });
+    await auditService.log({
+      req,
+      user_id: user.id,
+      user_email: user.email,
+      module_name: 'Authentication',
+      action_type: 'PASSWORD_RESET_SUCCESS',
+      entity_type: 'User',
+      entity_id: user.id,
+      status: 'SUCCESS',
+      description: 'Password reset completed; all prior active sessions forcibly invalidated.',
+    });
+
+    // Dispatch confirmation email
     try {
-      const db = await getDb();
-      const dbRes = await db.query('SELECT * FROM password_reset_tokens WHERE token_hash = $1', [tokenHash]);
-      if (dbRes.rows && dbRes.rows.length > 0) {
-        const r = dbRes.rows[0];
-        tokenRecord = {
-          id: r.id,
-          user_id: r.user_id,
-          token_hash: r.token_hash,
-          expires_at: new Date(r.expires_at).toISOString(),
-          used_at: r.used_at ? new Date(r.used_at).toISOString() : null,
-          created_at: new Date(r.created_at).toISOString(),
-        };
-      }
-    } catch {}
-  }
+      const displayName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username || user.email;
+      await emailService.sendPasswordChangedConfirmationEmail({
+        recipientEmail: user.email,
+        recipientName: displayName,
+        changedAt: new Date(),
+        appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      });
+    } catch (emailErr) {
+      console.warn('[Auth Notice] Password reset confirmation email notice:', emailErr);
+    }
 
-  if (!tokenRecord) {
-    return res.status(400).json({
+    return res.json({
+      success: true,
+      message: result.message,
+    });
+  } catch (err: any) {
+    console.error('[Auth Error] Transactional password reset failed:', err);
+    return res.status(500).json({
       success: false,
-      message: 'This password reset link is invalid or has expired. Please request a new recovery email.',
+      message: 'Password reset failed due to a database transaction error. No changes were applied.',
     });
   }
-
-  if (tokenRecord.used_at) {
-    return res.status(400).json({
-      success: false,
-      message: 'This reset link has already been used. Please request a new recovery link.',
-    });
-  }
-
-  if (new Date(tokenRecord.expires_at) < new Date()) {
-    return res.status(400).json({
-      success: false,
-      message: 'This password reset link has expired. Please request a new recovery link.',
-    });
-  }
-
-  const user = store.findUserById(tokenRecord.user_id);
-  if (!user) {
-    return res.status(400).json({
-      success: false,
-      message: 'The associated user account could not be found.',
-    });
-  }
-
-  // Prevent password reuse across current password and last 5 passwords
-  const existingHistory = Array.isArray(user.password_history) ? user.password_history : [];
-  if (await authService.isPasswordReused(new_password, user.password_hash, existingHistory)) {
-    return res.status(400).json({
-      success: false,
-      message: 'For enterprise security, you cannot reuse your current or previous 5 passwords.',
-    });
-  }
-
-  // Hash new password using centralized bcrypt 12 rounds
-  const newHash = await authService.hashPassword(new_password);
-  const updatedHistory = [newHash, ...existingHistory].slice(0, 5);
-
-  // Update user in store (activates account upon first-time setup or reset)
-  store.updateUser(user.id, {
-    password_hash: newHash,
-    password_history: updatedHistory,
-    is_active: true,
-    is_verified: true,
-  });
-
-  // Update user in PostgreSQL
-  try {
-    const db = await getDb();
-    await db.query(
-      'UPDATE users SET password_hash = $1, password_history = $2, is_active = TRUE, is_verified = TRUE, updated_at = NOW() WHERE id = $3',
-      [newHash, JSON.stringify(updatedHistory), user.id]
-    );
-    await db.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1', [tokenRecord.id]);
-  } catch (dbErr: any) {
-    console.warn('[DB Notice] Reset password DB write notice:', dbErr.message);
-  }
-
-  // Consume token in store
-  store.consumePasswordResetToken(tokenRecord.id);
-
-  // Invalidate all existing sessions for this user across both legacy & enterprise stores
-  store.revokeAllUserSessions(user.id);
-  const revokedJtis = await securityStore.revokeAllUserSessions(user.id, user.id, 'Password reset forced logout');
-  for (const j of revokedJtis) store.revokeToken(j);
-
-  store.logAudit({
-    user_id: user.id,
-    user_email: user.email,
-    action: 'PASSWORD_RESET_SUCCESS',
-    module: 'Authentication',
-    details: 'User successfully completed password reset/activation. All prior active sessions invalidated.',
-    ip_address: clientIp,
-  });
-  await auditService.log({
-    req,
-    user_id: user.id,
-    user_email: user.email,
-    module_name: 'Authentication',
-    action_type: 'PASSWORD_RESET_SUCCESS',
-    entity_type: 'User',
-    entity_id: user.id,
-    status: 'SUCCESS',
-    description: 'Password reset completed; all prior active sessions forcibly invalidated.',
-  });
-
-  // Dispatch confirmation email
-  try {
-    const displayName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username || user.email;
-    await emailService.sendPasswordChangedConfirmationEmail({
-      recipientEmail: user.email,
-      recipientName: displayName,
-      changedAt: new Date(),
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
-    });
-  } catch (emailErr) {
-    console.warn('[Auth Notice] Password reset confirmation email notice:', emailErr);
-  }
-
-  return res.json({
-    success: true,
-    message: 'Your password has been successfully configured. You may now sign in with your new credentials.',
-  });
 });
 
 app.post('/api/auth/change-password', authenticateToken, async (req: AuthenticatedRequest, res) => {
@@ -1586,101 +1516,68 @@ app.post('/api/auth/change-password', authenticateToken, async (req: Authenticat
     });
   }
 
-  const user = store.findUserById(userId);
-  if (!user) {
-    return res.status(404).json({ success: false, message: 'User not found.' });
-  }
-
-  const match = await authService.verifyPassword(current_password, user.password_hash);
-  if (!match) {
-    return res.status(400).json({
-      success: false,
-      message: 'Current password does not match records.',
-      errors: [{ field: 'current_password', message: 'Current password is incorrect.' }],
-    });
-  }
-
-  const complexity = authService.validatePasswordComplexity(new_password);
-  if (!complexity.valid) {
-    return res.status(400).json({
-      success: false,
-      message: complexity.message || 'New password does not meet complexity requirements.',
-      errors: complexity.errors.map(err => ({ field: 'new_password', message: err })),
-    });
-  }
-
-  const existingHistory = Array.isArray(user.password_history) ? user.password_history : [];
-  if (await authService.isPasswordReused(new_password, user.password_hash, existingHistory)) {
-    return res.status(400).json({
-      success: false,
-      message: 'For enterprise security, you cannot reuse your current or recent 5 passwords.',
-      errors: [{ field: 'new_password', message: 'Cannot reuse current or recent 5 passwords.' }],
-    });
-  }
-
-  const newHash = await authService.hashPassword(new_password);
-  const updatedHistory = [newHash, ...existingHistory].slice(0, 5);
-
-  store.updateUser(userId, {
-    password_hash: newHash,
-    password_history: updatedHistory,
-  });
-
-  if (pgPool) {
-    try {
-      await pgPool.query(
-        'UPDATE users SET password_hash = $1, password_history = $2, updated_at = NOW() WHERE id = $3',
-        [newHash, JSON.stringify(updatedHistory), userId]
-      );
-    } catch {}
-  }
-
-  // Invalidate other sessions across both legacy & enterprise stores
-  const sessions = store.getUserSessions(userId);
-  for (const s of sessions) {
-    if (s.jti !== req.user!.jti) {
-      store.revokeSession(s.id);
-    }
-  }
-  const otherJtis = await securityStore.revokeAllUserSessions(userId, userId, 'Password changed forced logout', req.user!.jti);
-  for (const j of otherJtis) store.revokeToken(j);
-
-  store.logAudit({
-    user_id: userId,
-    user_email: user.email,
-    action: 'PASSWORD_CHANGE',
-    module: 'Profile',
-    details: 'User successfully changed account password. Other sessions invalidated.',
-    ip_address: req.ip || '127.0.0.1',
-  });
-  (res.locals as any).__nexoraAudited = true;
-  await auditService.log({
-    req,
-    module_name: 'Profile',
-    action_type: 'PASSWORD_CHANGE',
-    entity_type: 'User',
-    entity_id: userId,
-    status: 'SUCCESS',
-    description: `User changed password; ${otherJtis.length} other session(s) forcibly revoked.`,
-  });
-
-  // Dispatch confirmation email
   try {
-    const displayName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username || user.email;
-    await emailService.sendPasswordChangedConfirmationEmail({
-      recipientEmail: user.email,
-      recipientName: displayName,
-      changedAt: new Date(),
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+    const result = await executeChangePasswordTx({
+      userId,
+      currentPassword: current_password,
+      newPassword: new_password,
+      currentJti: req.user!.jti,
     });
-  } catch (emailErr) {
-    console.warn('[Auth Notice] Password change confirmation email notice:', emailErr);
-  }
 
-  res.json({
-    success: true,
-    message: 'Password updated successfully. Other active sessions have been safely invalidated.',
-  });
+    if (!result.success || !result.user) {
+      return res.status(result.statusCode).json({
+        success: false,
+        message: result.message,
+        errors: result.errors,
+      });
+    }
+
+    const user = result.user;
+    const revokedCount = result.revokedCount || 0;
+
+    store.logAudit({
+      user_id: userId,
+      user_email: user.email,
+      action: 'PASSWORD_CHANGE',
+      module: 'Profile',
+      details: 'User successfully changed account password. Other sessions invalidated.',
+      ip_address: req.ip || '127.0.0.1',
+    });
+    (res.locals as any).__nexoraAudited = true;
+    await auditService.log({
+      req,
+      module_name: 'Profile',
+      action_type: 'PASSWORD_CHANGE',
+      entity_type: 'User',
+      entity_id: userId,
+      status: 'SUCCESS',
+      description: `User changed password; ${revokedCount} other session(s) forcibly revoked.`,
+    });
+
+    // Dispatch confirmation email
+    try {
+      const displayName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username || user.email;
+      await emailService.sendPasswordChangedConfirmationEmail({
+        recipientEmail: user.email,
+        recipientName: displayName,
+        changedAt: new Date(),
+        appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      });
+    } catch (emailErr) {
+      console.warn('[Auth Notice] Password change confirmation email notice:', emailErr);
+    }
+
+    return res.json({
+      success: true,
+      message: result.message,
+    });
+  } catch (err: any) {
+    console.error('[Auth Error] Change password transaction failed:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update password due to a database transaction error. No changes were applied.',
+    });
+  }
 });
 
 // --- Database-Driven Priority Navigation Menu API ---
@@ -2005,7 +1902,7 @@ app.post('/api/profile/email/request-change', authenticateToken, async (req: Aut
 });
 
 // Verify and confirm email change
-app.post('/api/profile/email/verify', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.post('/api/profile/email/verify', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const { code, token } = req.body;
   const tokenOrCode = (code || token || '').trim();
   const userId = req.user!.id;
@@ -2020,9 +1917,24 @@ app.post('/api/profile/email/verify', authenticateToken, (req: AuthenticatedRequ
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
+  const previousEmail = user.email;
   const result = store.verifyEmailChange(tokenOrCode);
   if (!result.success || !result.newEmail) {
     return res.status(400).json({ success: false, message: result.message });
+  }
+
+  try {
+    const db = await getActivePgPool({ requiredInProduction: true });
+    if (db) {
+      await db.query(
+        'UPDATE users SET email = $1, is_verified = TRUE, updated_at = NOW() WHERE id = $2',
+        [result.newEmail, userId]
+      );
+    }
+  } catch (dbErr: any) {
+    // Roll back store email change if PG update failed
+    store.updateUser(userId, { email: previousEmail });
+    return res.status(500).json({ success: false, message: 'Failed to update verified email in database.' });
   }
 
   store.logAudit({
@@ -2032,7 +1944,7 @@ app.post('/api/profile/email/verify', authenticateToken, (req: AuthenticatedRequ
     action: 'EMAIL_CHANGED',
     module: 'Profile',
     details: `Email address successfully updated and verified.`,
-    previous_value: user.email,
+    previous_value: previousEmail,
     updated_value: result.newEmail,
     ip_address: clientIp,
   });
@@ -2235,9 +2147,9 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     }
   }
 
-  // If password provided, validate complexity
+  // If password provided, validate policy
   if (password) {
-    const pwValidation = authService.validatePasswordComplexity(password);
+    const pwValidation = authService.validatePasswordPolicy(password);
     if (!pwValidation.valid) {
       errors.push({ field: 'password', message: pwValidation.message || 'Password does not meet complexity requirements.' });
     }
@@ -2269,47 +2181,37 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     ? await authService.hashPassword(password)
     : await authService.hashPassword(authService.generateSecureToken());
 
-  const newUser = store.createUser({
-    first_name: cleanFirst,
-    last_name: cleanLast,
-    name: `${cleanFirst} ${cleanLast}`.trim(),
-    email: cleanEmail,
-    username: cleanEmail.split('@')[0],
-    phone: cleanPhone,
-    department: deptObj ? deptObj.name : cleanDept,
-    password_hash: initialPasswordHash,
-    role: primaryRole,
-    roles: assignedRoles,
-    is_active: activeStatus,
-    is_verified: password ? true : false,
-    profile_picture: (profile_picture || '').trim(),
-    last_login_at: null,
-  });
-
-  // Save single-use activation/setup token
-  store.createPasswordResetToken(newUser.id, setupTokenHash, expiresAt);
-
-  // Mirror to PostgreSQL if connected
-  if (pgPool) {
-    try {
-      await pgPool.query(
-        `INSERT INTO users (id, first_name, last_name, email, username, phone, department, password_hash, role, is_active, is_verified, profile_picture, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
-         ON CONFLICT (email) DO NOTHING`,
-        [newUser.id, cleanFirst, cleanLast, cleanEmail, newUser.username, cleanPhone, newUser.department, initialPasswordHash, primaryRole, activeStatus, !password ? false : true, newUser.profile_picture || '']
-      );
-      // Insert user_roles
-      for (const rCode of assignedRoles) {
-        await pgPool.query(
-          `INSERT INTO user_roles (user_id, role_code, created_at)
-           VALUES ($1, $2, NOW())
-           ON CONFLICT DO NOTHING`,
-          [newUser.id, rCode]
-        );
-      }
-    } catch (pgErr) {
-      console.warn('[PostgreSQL Sync Note]', pgErr);
+  let newUser;
+  try {
+    newUser = await createUserWithTokenTx({
+      first_name: cleanFirst,
+      last_name: cleanLast,
+      email: cleanEmail,
+      username: cleanEmail.split('@')[0],
+      phone: cleanPhone,
+      department: deptObj ? deptObj.name : cleanDept,
+      password_hash: initialPasswordHash,
+      role: primaryRole,
+      roles: assignedRoles,
+      is_active: activeStatus,
+      is_verified: password ? true : false,
+      profile_picture: (profile_picture || '').trim(),
+      setupTokenHash,
+      expiresAt,
+    });
+  } catch (createErr: any) {
+    if (createErr?.statusCode === 400) {
+      return res.status(400).json({
+        success: false,
+        message: createErr.message,
+        errors: createErr.field ? [{ field: createErr.field, message: createErr.message }] : undefined,
+      });
     }
+    console.error('[User Creation Error]:', createErr);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to create user account due to a database error.',
+    });
   }
 
   // Dispatch activation / password setup email
@@ -2360,7 +2262,7 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
 // 4. Update User Details & Roles
 app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
-  const existingUser = store.findUserById(id);
+  const { user: existingUser } = await findAuthUserById(id);
   if (!existingUser) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
@@ -2439,27 +2341,9 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
       updatePayload.role = newAssignedRoles[0];
     }
 
-    const updated = store.updateUser(id, updatePayload);
+    const updated = await updateUserDetailsTx(id, updatePayload, newAssignedRoles);
     if (!updated) {
       return res.status(404).json({ success: false, message: 'User not found.' });
-    }
-
-    // Mirror updates to PostgreSQL
-    if (pgPool) {
-      try {
-        await pgPool.query(
-          `UPDATE users SET first_name = $1, last_name = $2, email = $3, phone = $4, department = $5, role = $6, is_active = $7, profile_picture = $8, updated_at = NOW() WHERE id = $9`,
-          [updated.first_name, updated.last_name, updated.email, updated.phone, updated.department, updated.role, updated.is_active, updated.profile_picture || '', id]
-        );
-        if (newAssignedRoles && newAssignedRoles.length > 0) {
-          await pgPool.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
-          for (const rCode of newAssignedRoles) {
-            await pgPool.query('INSERT INTO user_roles (user_id, role_code, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING', [id, rCode]);
-          }
-        }
-      } catch (pgErr) {
-        console.warn('[PostgreSQL Sync Note]', pgErr);
-      }
     }
 
     store.logAudit({
@@ -2497,10 +2381,11 @@ app.delete('/api/users/:id', authenticateToken, requirePermission('users.delete'
     return res.status(400).json({ success: false, message: result.message });
   }
 
-  if (pgPool) {
+  const db = await getActivePgPool();
+  if (db) {
     try {
-      await pgPool.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
-      await pgPool.query('DELETE FROM users WHERE id = $1', [id]);
+      await db.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
+      await db.query('DELETE FROM users WHERE id = $1', [id]);
     } catch (pgErr) {
       console.warn('[PostgreSQL Sync Note]', pgErr);
     }
@@ -2531,25 +2416,9 @@ app.put('/api/users/:id/status', authenticateToken, requirePermission('users.dis
   }
 
   try {
-    const updated = store.updateUser(id, { is_active: !!is_active });
+    const updated = await setUserStatusAndSessionsTx(id, !!is_active, req.user!.id);
     if (!updated) {
       return res.status(404).json({ success: false, message: 'User not found.' });
-    }
-
-    if (!is_active) {
-      // Invalidate all active sessions for the disabled user
-      const userSessions = store.getUserSessions(id);
-      for (const s of userSessions) {
-        store.revokeSession(s.id);
-      }
-    }
-
-    if (pgPool) {
-      try {
-        await pgPool.query('UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2', [!!is_active, id]);
-      } catch (pgErr) {
-        console.warn('[PostgreSQL Sync Note]', pgErr);
-      }
     }
 
     store.logAudit({
@@ -2574,10 +2443,61 @@ app.put('/api/users/:id/status', authenticateToken, requirePermission('users.dis
   }
 });
 
+// 6b. Lock or Unlock User Account (Clears DB + brute-force lock state cleanly)
+app.post('/api/users/:id/unlock', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
+  const id = parseInt(req.params.id, 10);
+  try {
+    const updated = await setUserLockStateTx(id, false, req.user!.id, null);
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+    store.logAudit({
+      user_id: req.user!.id,
+      user_email: req.user!.email,
+      action: 'USER_UNLOCKED',
+      module: 'User Management',
+      details: `Unlocked user account: ${updated.name} (${updated.email})`,
+      ip_address: req.ip || '127.0.0.1',
+    });
+    res.json({
+      success: true,
+      message: `User account '${updated.name}' has been unlocked.`,
+      data: updated,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, message: err.message || 'Failed to unlock account.' });
+  }
+});
+
+app.post('/api/users/:id/lock', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
+  const id = parseInt(req.params.id, 10);
+  try {
+    const updated = await setUserLockStateTx(id, true, req.user!.id, null);
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+    store.logAudit({
+      user_id: req.user!.id,
+      user_email: req.user!.email,
+      action: 'USER_LOCKED',
+      module: 'User Management',
+      details: `Locked user account: ${updated.name} (${updated.email})`,
+      ip_address: req.ip || '127.0.0.1',
+    });
+    res.json({
+      success: true,
+      message: `User account '${updated.name}' has been locked.`,
+      data: updated,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, message: err.message || 'Failed to lock account.' });
+  }
+});
+
 // 7. Admin-Initiated Password Reset (Dispatches reset email with configured expiration)
 app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
-  const targetUser = store.findUserById(id);
+  const { user: targetUser } = await findAuthUserById(id);
   if (!targetUser) {
     return res.status(404).json({ success: false, message: 'User account not found.' });
   }
@@ -2589,7 +2509,12 @@ app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('
   const resetToken = authService.generateSecureToken();
   const tokenHash = authService.hashToken(resetToken);
 
-  store.createPasswordResetToken(targetUser.id, tokenHash, expiresAt);
+  try {
+    await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt);
+  } catch (dbErr: any) {
+    console.error('[Admin Reset Token Error]:', dbErr);
+    return res.status(500).json({ success: false, message: 'Failed to persist password reset token in database.' });
+  }
 
   const adminName = req.user?.username || req.user?.email || 'System Administrator';
   const displayName = targetUser.name || `${targetUser.first_name} ${targetUser.last_name}`.trim();
@@ -2625,7 +2550,7 @@ app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('
 // 8. Resend Account Setup / Activation Email
 app.post('/api/users/:id/resend-activation', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
-  const targetUser = store.findUserById(id);
+  const { user: targetUser } = await findAuthUserById(id);
   if (!targetUser) {
     return res.status(404).json({ success: false, message: 'User account not found.' });
   }
@@ -2637,7 +2562,12 @@ app.post('/api/users/:id/resend-activation', authenticateToken, requirePermissio
   const setupToken = authService.generateSecureToken();
   const tokenHash = authService.hashToken(setupToken);
 
-  store.createPasswordResetToken(targetUser.id, tokenHash, expiresAt);
+  try {
+    await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt);
+  } catch (dbErr: any) {
+    console.error('[Resend Activation Token Error]:', dbErr);
+    return res.status(500).json({ success: false, message: 'Failed to persist activation token in database.' });
+  }
 
   const displayName = targetUser.name || `${targetUser.first_name} ${targetUser.last_name}`.trim();
 
@@ -3866,7 +3796,7 @@ app.post(['/api/settings/backups/restore', '/api/settings/database-backups/resto
     });
   }
 
-  const validPassword = await bcrypt.compare(admin_password, adminUser.password_hash);
+  const validPassword = await authService.verifyPassword(admin_password, adminUser.password_hash);
   if (!validPassword) {
     store.logAudit({
       user_id: req.user!.id,

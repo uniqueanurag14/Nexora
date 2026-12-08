@@ -54,6 +54,9 @@ async function main() {
     console.log(`Total migrations registered : ${summary.total}`);
     console.log(`Newly applied               : ${summary.applied.length}`);
     console.log(`Already applied (skipped)   : ${summary.skipped.length}`);
+    if (summary.reconciledColumns && summary.reconciledColumns.length > 0) {
+      console.log(`Schema drift reconciled     : ${summary.reconciledColumns.length} column(s)`);
+    }
     console.log(`Final status                : ${summary.success ? 'SUCCESS' : 'FAILED'}`);
 
     if (!summary.success && summary.failed) {

@@ -41,6 +41,10 @@ export function setTestDbProvider(provider: (() => Promise<DbPoolHandle>) | null
   testDbProvider = provider;
 }
 
+export function hasTestDbProvider(): boolean {
+  return testDbProvider !== null;
+}
+
 export async function getDb(options: { silent?: boolean } = {}): Promise<DbPoolHandle> {
   if (process.env.DISABLE_PG_FOR_TESTS === 'true') {
     if (testDbProvider) {
@@ -192,6 +196,27 @@ export async function initDatabaseSchema(p: pg.Pool): Promise<{ applied: number;
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(50)`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(100)`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture TEXT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_count INT NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_failed_login_at TIMESTAMPTZ`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS designation VARCHAR(100)`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS employee_id VARCHAR(50)`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_history JSONB NOT NULL DEFAULT '[]'::jsonb`,
+    `CREATE TABLE IF NOT EXISTS user_roles (
+      id SERIAL PRIMARY KEY,
+      user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role_code VARCHAR(80) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, role_code)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_user_roles_user_id ON user_roles(user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(TRIM(email)))`,
+    `CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(TRIM(username))) WHERE username IS NOT NULL AND TRIM(username) <> ''`,
     `CREATE TABLE IF NOT EXISTS menu_items (
       id SERIAL PRIMARY KEY,
       code VARCHAR(50) UNIQUE NOT NULL,
@@ -576,6 +601,11 @@ export async function initDatabaseSchema(p: pg.Pool): Promise<{ applied: number;
       revoked_by INT REFERENCES users(id) ON DELETE SET NULL,
       revoke_reason VARCHAR(255)
     )`,
+    `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS session_id VARCHAR(128)`,
+    `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS access_jti VARCHAR(128)`,
+    `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS refresh_token_hash VARCHAR(128)`,
+    `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS previous_refresh_hash VARCHAR(128)`,
+    `ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'active'`,
     `CREATE INDEX IF NOT EXISTS idx_us_user_id ON user_sessions(user_id)`,
     `CREATE INDEX IF NOT EXISTS idx_us_access_jti ON user_sessions(access_jti)`,
     `CREATE TABLE IF NOT EXISTS user_activity_logs (
@@ -677,10 +707,22 @@ export async function initDatabaseSchema(p: pg.Pool): Promise<{ applied: number;
 
     // --- PostgreSQL-Only Core ERP State & Master Tables (replaces file-based JSON storage) ---
     `CREATE TABLE IF NOT EXISTS nexora_app_state (
-      state_key VARCHAR(64) PRIMARY KEY,
-      state_data JSONB NOT NULL,
+      state_key VARCHAR(120) PRIMARY KEY,
+      state_data JSONB NOT NULL DEFAULT '{}'::jsonb,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`,
+    `ALTER TABLE nexora_app_state ADD COLUMN IF NOT EXISTS state_data JSONB DEFAULT '{}'::jsonb`,
+    `DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'nexora_app_state' AND column_name = 'payload'
+      ) THEN
+        EXECUTE 'UPDATE nexora_app_state SET state_data = COALESCE(state_data, payload, ''{}''::jsonb) WHERE state_data IS NULL';
+        BEGIN EXECUTE 'ALTER TABLE nexora_app_state ALTER COLUMN payload DROP NOT NULL'; EXCEPTION WHEN OTHERS THEN NULL; END;
+      END IF;
+      UPDATE nexora_app_state SET state_data = '{}'::jsonb WHERE state_data IS NULL;
+    END $$`,
     `CREATE TABLE IF NOT EXISTS roles (
       id SERIAL PRIMARY KEY,
       name VARCHAR(120) NOT NULL,

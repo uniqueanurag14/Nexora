@@ -153,57 +153,92 @@ async function request<T>(
     credentials: 'include',
   };
 
-  try {
-    const res = await fetch(buildApiUrl(endpoint), config);
-    const data = await res.json();
+  const url = buildApiUrl(endpoint);
 
-    if (!res.ok) {
-      const isPublicAuthRoute =
-        endpoint.includes('/auth/login') ||
-        endpoint.includes('/auth/refresh') ||
-        endpoint.includes('/auth/forgot-password') ||
-        endpoint.includes('/auth/reset-password') ||
-        endpoint.includes('/auth/verify-reset-token');
-
-      // On 401 for an authenticated request, try one silent refresh token rotation before logging out
-      if (res.status === 401 && hadToken && !isPublicAuthRoute && !meta._retriedAfterRefresh) {
-        const refreshedToken = await attemptTokenRefresh();
-        if (refreshedToken) {
-          return request<T>(endpoint, options, { ...meta, _retriedAfterRefresh: true });
-        }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, config);
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = null;
       }
 
-      // Auto-Logout and Notification ONLY when an actually authenticated session expires
-      if (
-        res.status === 401 &&
-        hadToken &&
-        !isPublicAuthRoute &&
-        !meta.skipAuthExpiredEvent
-      ) {
-        setAuthToken(null);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('auth:expired', {
-              detail: { message: data.message || 'Your session has expired. Please log in again.' },
-            })
-          );
-        }
+      // If reverse proxy returned a transient 502/503/504 or HTML warmup page, retry once briefly
+      if (attempt === 0 && (!data || res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
       }
 
+      if (!data) {
+        return {
+          success: false,
+          message:
+            res.status >= 500
+              ? 'Backend server is starting up or temporarily unavailable. Please try again in a moment.'
+              : 'Session proxy returned an unexpected response. Please refresh the page and try again.',
+        };
+      }
+
+      if (!res.ok) {
+        const isPublicAuthRoute =
+          endpoint.includes('/auth/login') ||
+          endpoint.includes('/auth/refresh') ||
+          endpoint.includes('/auth/forgot-password') ||
+          endpoint.includes('/auth/reset-password') ||
+          endpoint.includes('/auth/verify-reset-token');
+
+        // On 401 for an authenticated request, try one silent refresh token rotation before logging out
+        if (res.status === 401 && hadToken && !isPublicAuthRoute && !meta._retriedAfterRefresh) {
+          const refreshedToken = await attemptTokenRefresh();
+          if (refreshedToken) {
+            return request<T>(endpoint, options, { ...meta, _retriedAfterRefresh: true });
+          }
+        }
+
+        // Auto-Logout and Notification ONLY when an actually authenticated session expires
+        if (
+          res.status === 401 &&
+          hadToken &&
+          !isPublicAuthRoute &&
+          !meta.skipAuthExpiredEvent
+        ) {
+          setAuthToken(null);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('auth:expired', {
+                detail: { message: data.message || 'Your session has expired. Please log in again.' },
+              })
+            );
+          }
+        }
+
+        return {
+          success: false,
+          message: data.message || `HTTP ${res.status}: Request failed`,
+          errors: data.errors,
+        };
+      }
+      return data;
+    } catch (err: unknown) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+      const errorMsg = err instanceof Error ? err.message : 'Network error';
       return {
         success: false,
-        message: data.message || `HTTP ${res.status}: Request failed`,
-        errors: data.errors,
+        message: `Connection error: ${errorMsg}. Please verify backend status.`,
       };
     }
-    return data;
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : 'Network error';
-    return {
-      success: false,
-      message: `Connection error: ${errorMsg}. Please verify backend status.`,
-    };
   }
+
+  return {
+    success: false,
+    message: 'Connection error: Unable to reach backend service. Please try again.',
+  };
 }
 
 export const api = {
