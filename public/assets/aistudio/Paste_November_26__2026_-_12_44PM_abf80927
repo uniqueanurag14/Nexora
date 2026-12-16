@@ -1,0 +1,863 @@
+# NEXORA – Implement Operation-Based Employee Performance Evaluation, Productivity Calculation & Reward Engine
+
+## 1. PROJECT OBJECTIVE
+
+Implement a complete, production-ready Employee Performance Evaluation System within the existing NEXORA application.
+
+The system is designed for a toy manufacturing company where employees perform different operations to manufacture products.
+
+For example:
+
+| Employee | Assigned Operation | Standard Time per Unit |
+|---|---|---:|
+| Employee A | Making Head | 2 minutes |
+| Employee B | Making Body | 4 minutes |
+| Employee C | Making Hands | 6 minutes |
+| Employee D | Making Feet | 3 minutes |
+
+The challenge is that employees perform different types of work, with different completion times and quality requirements.
+
+NEXORA must identify the best-performing employee fairly, without comparing employees based on raw quantities or actual minutes alone.
+
+### Main objectives
+
+1. Define every manufacturing operation.
+2. Establish an approved standard completion time for each operation.
+3. Assign employees to operations.
+4. Record completed work using the existing physical button system.
+5. Calculate productivity against operation-specific standards.
+6. Record quality, rejection and rework.
+7. Calculate employee performance scores.
+8. Generate daily, weekly and monthly performance reports.
+9. Identify the best employee.
+10. Manage employee rewards and recognition.
+
+This functionality must integrate with the existing Performance Employee Registration and hardware integration modules.
+
+---
+
+# 2. FIRST STEP – AUDIT THE EXISTING APPLICATION
+
+Before making any changes, inspect the existing implementation.
+
+Audit:
+
+- Frontend architecture.
+- Backend architecture.
+- PostgreSQL database schema.
+- Employee Management.
+- Performance Employee Registration.
+- Employee Type, Department and Role mappings.
+- Manual Hardware ID registration.
+- Employee roster API.
+- Existing hardware gateway integration.
+- Physical button event processing.
+- Role & Menu Permission Management.
+- Permissions Catalog & Directory.
+- Department Management.
+- Existing reports and dashboard.
+
+Identify which functionality already exists and what needs to be extended.
+
+### Strict development rules
+
+- Do not recreate existing modules.
+- Do not create duplicate database tables.
+- Do not create duplicate API endpoints.
+- Do not create duplicate employee records.
+- Do not replace the existing hardware integration.
+- Do not restructure existing project folders unnecessarily.
+- PostgreSQL must remain the only application data store.
+- Do not store business records in local JSON, CSV, XML or text files.
+- Do not create dummy employees or production records.
+- All internal IDs must remain automatically generated.
+- Hardware ID must remain manually entered in Performance Employee Registration.
+- Preserve existing application functionality.
+- Use database migrations for necessary schema modifications.
+
+Prepare a short gap analysis before implementation.
+
+---
+
+# 3. OPERATION MASTER MANAGEMENT
+
+Extend the existing NEXORA application with an Operation Master module.
+
+Management must be able to define the different types of manufacturing work performed by employees.
+
+Examples:
+
+- Head Preparation.
+- Body Preparation.
+- Hand Preparation.
+- Foot Preparation.
+- Nose Stitching.
+- Eye Stitching.
+- Final Assembly.
+- Other manufacturing operations.
+
+### Operation Master fields
+
+| Field | Description |
+|---|---|
+| Operation ID | Automatically generated |
+| Operation Name | Manufacturing operation |
+| Department | Existing department reference |
+| Description | Operation details |
+| Unit of Measurement | Piece, Pair, Set, etc. |
+| Standard Completion Time | Expected time per unit |
+| Time Unit | Minutes or seconds |
+| Quality Requirements | Required quality criteria |
+| Status | Active / Inactive |
+| Created By | Authenticated user |
+| Created At | Server-generated timestamp |
+
+### Standard completion time
+
+Management must be able to define the expected time required to complete each operation.
+
+Example:
+
+- Making one head: 2 minutes.
+- Making one body: 4 minutes.
+- Making one pair of hands: 6 minutes.
+- Making one pair of feet: 3 minutes.
+
+These timings are illustrative.
+
+Actual values must be established after observing real manufacturing activities and consulting the supervisors.
+
+### Standard time management rules
+
+1. Only authorised users can create or modify standard times.
+2. Standard time must be configurable.
+3. Standard time must be associated with the correct operation and, where applicable, the specific product.
+4. Support different standards for different product models or complexity levels.
+5. Maintain standard-time history.
+6. Record who approved each standard.
+7. Changes must have effective dates.
+8. Historical performance must retain the standard applicable when the work was performed.
+9. Do not silently recalculate historical performance when a standard changes.
+
+Do not hard-code any operation names or timings.
+
+---
+
+# 4. EMPLOYEE OPERATION ASSIGNMENT
+
+Reuse the existing Performance Employee Registration module.
+
+The existing manual Hardware ID mapping must remain unchanged.
+
+Implement an Employee Operation Assignment feature.
+
+An authorised supervisor or manager must be able to assign:
+
+- Employee.
+- Department.
+- Product, where applicable.
+- Manufacturing operation.
+- Hardware ID reference.
+- Workstation, where applicable.
+- Production order, where applicable.
+- Shift.
+- Assignment start date.
+- Assignment end date.
+- Standard time version.
+- Daily production target, if required.
+- Assignment status.
+
+### Assignment rules
+
+- One employee may perform different operations during different working periods.
+- One operation may have multiple assigned employees.
+- Multiple employees may contribute to the same production order.
+- Employees may be reassigned when required.
+- Maintain complete assignment history.
+- Prevent invalid overlapping assignments unless the existing workflow explicitly supports concurrent work.
+- Every button event must be linked to the employee's valid assignment at the event timestamp.
+
+If an event does not have an unambiguous employee and operation assignment, send it for supervisor verification rather than guessing.
+
+Do not enforce a fixed manufacturing sequence. Different products and operations may work independently or in parallel.
+
+---
+
+# 5. PHYSICAL BUTTON INTEGRATION
+
+Reuse the existing physical button hardware and Central Python Gateway integration.
+
+### Default button behaviour
+
+One valid physical button press represents one completed unit of the employee's currently assigned operation.
+
+Example:
+
+An employee making heads presses the button after completing one head.
+
+NEXORA records one completed head.
+
+An employee making bodies presses the button after completing one body.
+
+NEXORA records one completed body.
+
+The quantity represented by each press must respect the configured operation unit.
+
+For example, if the operation is measured in pairs, one press may represent one completed pair.
+
+### Every hardware event should record
+
+- Unique event ID.
+- Hardware ID.
+- Employee ID.
+- Department ID.
+- Product ID, where applicable.
+- Operation ID.
+- Production Order ID, where applicable.
+- Workstation ID, where applicable.
+- Event timestamp.
+- Server receipt timestamp.
+- Processing status.
+- Duplicate detection status.
+
+### Hardware validation
+
+Implement:
+
+- Hardware ID validation.
+- Employee assignment validation.
+- Operation assignment validation.
+- Product and order validation where required.
+- Duplicate event prevention.
+- Idempotent processing.
+- Retry handling.
+- Server-side timestamps.
+- Invalid event logging.
+- Supervisor correction workflow.
+- Audit history.
+
+Do not use an excessive duplicate cooldown that prevents legitimate production events.
+
+Use the existing gateway's unique event IDs and configurable hardware debounce behaviour.
+
+### Important time-tracking rule
+
+The existing finish button records production quantity. It does not independently establish the precise time an employee spent making each unit.
+
+Do not calculate task duration by subtracting two consecutive button press timestamps.
+
+For the initial performance calculation, use eligible available productive minutes derived from:
+
+- Assigned shift duration.
+- Valid employee-operation assignment periods.
+- Planned breaks.
+- Approved downtime.
+- Approved interruptions.
+- Other excluded periods according to the approved company policy.
+
+If the existing application does not capture these details, implement an appropriate work-session or supervisor-approved downtime recording method.
+
+Clearly distinguish scheduled available time from actual task-level productive time.
+
+Never label scheduled time as exact productive time when the system cannot verify it.
+
+---
+
+# 6. STANDARD-TIME-BASED PRODUCTIVITY ENGINE
+
+This is the core calculation engine.
+
+The system must compare employees using their operation-specific standard completion times.
+
+### Example
+
+Assume four employees have 480 eligible productive minutes available during a shift.
+
+| Employee | Operation | Standard Time |
+|---|---|---:|
+| Employee A | Head | 2 minutes |
+| Employee B | Body | 4 minutes |
+| Employee C | Hands | 6 minutes |
+| Employee D | Feet | 3 minutes |
+
+### Expected production calculation
+
+Expected Production = Available Productive Minutes / Standard Time Per Unit.
+
+| Employee | Operation | Available Minutes | Expected Output |
+|---|---|---:|---:|
+| Employee A | Head | 480 | 240 |
+| Employee B | Body | 480 | 120 |
+| Employee C | Hands | 480 | 80 |
+| Employee D | Feet | 480 | 160 |
+
+Each employee gets a different target because each operation has a different standard time.
+
+### Standard minutes earned
+
+Standard Minutes Earned = Submitted Valid Quantity × Applicable Standard Minutes Per Unit.
+
+For example:
+
+If an employee completes 100 heads and each head has an approved standard time of 2 minutes:
+
+100 × 2 = 200 standard minutes earned.
+
+If the employee completes 100 bodies with a standard time of 4 minutes:
+
+100 × 4 = 400 standard minutes earned.
+
+This is the foundation for comparing different operations.
+
+### Productivity formula
+
+Productivity Percentage = (Standard Minutes Earned / Eligible Available Productive Minutes) × 100.
+
+For accurate evaluation, use valid completed submissions as the default productivity quantity, while evaluating quality independently.
+
+Also display accepted-output productivity as a separate quality-adjusted indicator.
+
+This distinction is important because productivity and quality are separate evaluation parameters in the proposed reward policy.
+
+Do not double-penalise an employee for the same rejected pieces without an explicitly approved calculation policy.
+
+### Example actual production
+
+| Employee | Expected Output | Submitted Quantity | Productivity |
+|---|---:|---:|---:|
+| Employee A | 240 | 220 | 91.67% |
+| Employee B | 120 | 125 | 104.17% |
+| Employee C | 80 | 75 | 93.75% |
+| Employee D | 160 | 170 | 106.25% |
+
+Result:
+
+Employee D has the highest productivity against the approved standard for their assigned operation.
+
+The system must display both actual output and productivity percentage.
+
+### Multiple operations by one employee
+
+An employee may work on more than one operation during a reporting period.
+
+In that case:
+
+Total Standard Minutes Earned = Sum of standard minutes earned across all assigned operations.
+
+Total Eligible Available Minutes = Sum of eligible available minutes across the corresponding assignment periods.
+
+Overall Employee Productivity = Total Standard Minutes Earned / Total Eligible Available Minutes × 100.
+
+Do not simply average different operation productivity percentages.
+
+Use the aggregated standard-minute calculation.
+
+---
+
+# 7. QUALITY MANAGEMENT
+
+Productivity alone must not determine the best employee.
+
+Implement quality recording and inspection.
+
+Track:
+
+- Submitted quantity.
+- First-pass accepted quantity.
+- Rejected quantity.
+- Rework quantity.
+- Quantity accepted after rework.
+- Pending inspection quantity.
+- Defect reason.
+- Inspector.
+- Inspection timestamp.
+
+Quality inspection must be associated with the relevant employee, operation, product and production order wherever available.
+
+### Quality formula
+
+First-Pass Quality Percentage = (First-Pass Accepted Quantity / Total Inspected Quantity) × 100.
+
+Final Acceptance Percentage = (Quantity Accepted After Inspection and Rework / Total Submitted Quantity) × 100.
+
+Ensure that rejected and reworked quantities are never counted twice.
+
+### Important quality rules
+
+1. Quality criteria should be configurable by operation.
+2. Inspection results must be based on actual records.
+3. Defect reasons should be recorded.
+4. Rework time must remain traceable.
+5. Rework must not create duplicate production credit.
+6. Defects must be attributed to the responsible operation when identifiable.
+7. Employees should not automatically be penalised for defects caused by other operations.
+8. Pending inspection must not automatically be considered a rejection.
+
+Keep gross productivity, accepted-output productivity and quality percentage separately visible.
+
+---
+
+# 8. PERFORMANCE EVALUATION ENGINE
+
+Implement the proposed evaluation model as configurable management rules.
+
+### Initial recommended performance weights
+
+| Evaluation Parameter | Proposed Weight |
+|---|---:|
+| Productivity | 60% |
+| Quality | 30% |
+| Consistency | 10% |
+| Total | 100% |
+
+These are proposed initial values from the client proposal. Do not hard-code them.
+
+Management must be able to configure and approve the weights.
+
+### A. Productivity Score
+
+Use the standard-time-based productivity percentage.
+
+Display actual productivity separately from the normalised performance score.
+
+Use configurable scoring bands and limits.
+
+Do not allow the official final score to exceed its approved scale.
+
+### B. Quality Score
+
+Calculate based on the approved inspection records and the configured quality policy.
+
+### C. Consistency Score
+
+Consistency should measure how regularly employees meet their approved productivity and quality targets.
+
+Proposed calculation:
+
+Consistency Percentage = (Eligible Working Days Meeting Approved Targets / Total Eligible Working Days) × 100.
+
+Days without eligible assignments must not be counted as poor-performance days.
+
+Support management-configurable minimum working days.
+
+### D. Final Performance Score
+
+Final Score = (Productivity Score × Productivity Weight) + (Quality Score × Quality Weight) + (Consistency Score × Consistency Weight).
+
+Use the approved weightages and scoring scale.
+
+If quality inspection data or sufficient working days are unavailable, mark the result as provisional rather than generating an unreliable ranking.
+
+Maintain historical calculation results and the scoring rule version used.
+
+---
+
+# 9. DAILY, WEEKLY AND MONTHLY PERFORMANCE REPORTS
+
+Implement the following reports.
+
+### Daily
+
+- Employee-wise production.
+- Employee-wise productivity.
+- Operation-wise productivity.
+- Submitted versus accepted quantity.
+- Rejection and rework.
+- Expected versus actual output.
+- Daily performance score.
+- Daily top performers.
+
+### Weekly
+
+- Weekly employee performance.
+- Weekly employee ranking.
+- Operation-wise employee comparison.
+- Productivity trends.
+- Quality trends.
+- Consistency trends.
+- Weekly target versus achievement.
+
+### Monthly
+
+- Monthly employee performance.
+- Best Employee of the Month.
+- Best Performer in Each Operation.
+- Monthly performance score.
+- Employee improvement report.
+- Employee productivity trends.
+- Quality performance.
+- Reward eligibility and history.
+
+### Report filters
+
+Support:
+
+- Date range.
+- Department.
+- Employee.
+- Operation.
+- Product.
+- Production Order.
+- Workstation.
+- Shift.
+- Quality status.
+
+Use server-side search, pagination and aggregation for large employee populations.
+
+Support authorised Excel and PDF exports.
+
+---
+
+# 10. BEST EMPLOYEE AND REWARD MANAGEMENT
+
+Implement a configurable employee recognition and reward module.
+
+Support:
+
+- Best Employee of the Day.
+- Best Employee of the Week.
+- Best Employee of the Month.
+- Best Performer in Each Operation.
+- Best Quality Performer.
+- Most Consistent Employee.
+- Annual Employee Recognition.
+
+### Proposed evaluation criteria
+
+Use the approved performance score, not simple button-press counts or production quantities.
+
+Provide management-configurable:
+
+- Productivity weight.
+- Quality weight.
+- Consistency weight.
+- Minimum quality requirement.
+- Minimum productivity requirement.
+- Minimum eligible working days.
+- Reward frequency.
+- Reward type.
+- Reward amount.
+- Approval authority.
+- Reward eligibility status.
+
+### Reward types
+
+- Cash incentive.
+- Performance bonus.
+- Certificate.
+- Gift or voucher.
+- Other management-defined recognition.
+
+### Reward approval
+
+The system must:
+
+1. Calculate employee performance.
+2. Prepare eligible employee rankings.
+3. Display supporting productivity and quality information.
+4. Allow management to review nominations.
+5. Allow authorised management to approve or reject nominations.
+6. Record approved rewards.
+7. Maintain complete reward history.
+
+Never automatically issue or finalise rewards without the required approval.
+
+---
+
+# 11. DASHBOARD INTEGRATION
+
+Integrate the new Performance Engine with the existing NEXORA dashboard.
+
+Preserve the existing NEXORA theme and colours.
+
+Use the existing Performance Employee Registration page as the reference for Light Mode and Dark Mode styling.
+
+Do not introduce a new theme or colour scheme.
+
+Display relevant dashboard elements according to the logged-in user's actual permissions.
+
+Possible elements:
+
+- Average employee productivity.
+- Operation-wise employee comparison.
+- Daily, weekly and monthly performance trends.
+- Best performers.
+- Quality acceptance rate.
+- Employee leaderboard.
+- Target versus actual production.
+- Reward eligibility.
+- Employee performance improvement.
+
+Use meaningful visualisations and real database records.
+
+Do not show hard-coded or unsupported metrics.
+
+---
+
+# 12. PERMISSIONS AND SECURITY
+
+Reuse the existing Role & Menu Permission Management and Permissions Catalog.
+
+Introduce additional permissions only where necessary.
+
+Suggested permissions:
+
+- OperationMaster.View
+- OperationMaster.Manage
+- OperationStandard.Manage
+- EmployeeOperation.Assign
+- Performance.View
+- Performance.ViewDepartment
+- Performance.ViewSelf
+- Performance.Export
+- QualityInspection.View
+- QualityInspection.Create
+- PerformanceScore.Manage
+- Reward.View
+- Reward.Nominate
+- Reward.Approve
+
+The existing permission architecture must determine access.
+
+Backend APIs must independently verify permissions.
+
+Department supervisors must not access unauthorised departments.
+
+Employees must only see their permitted personal information.
+
+Maintain audit history for:
+
+- Standard time changes.
+- Employee assignments.
+- Hardware mapping changes.
+- Production corrections.
+- Quality approvals.
+- Performance adjustments.
+- Scoring changes.
+- Reward approvals.
+
+---
+
+# 13. DATABASE IMPLEMENTATION
+
+Inspect the existing PostgreSQL schema before creating new entities.
+
+Reuse equivalent existing tables.
+
+Extend the schema only where necessary.
+
+Potential logical entities include:
+
+- Operation Master.
+- Operation Standard History.
+- Product Operation Requirements.
+- Employee Operation Assignments.
+- Performance Work Sessions.
+- Hardware Production Events.
+- Production Quantity Transactions.
+- Quality Inspections.
+- Rework Records.
+- Employee Performance Summaries.
+- Performance Rule History.
+- Reward Nominations.
+- Reward Approvals.
+- Performance Audit Logs.
+
+These are logical entities, not mandatory new tables. Avoid duplication.
+
+Use:
+
+- Foreign key relationships.
+- Appropriate database constraints.
+- Unique hardware event identifiers.
+- Effective-dated standards.
+- Database transactions.
+- Appropriate indexes.
+- Server-side calculation logic.
+- Audit history.
+
+When processing concurrent button events, ensure that production quantities cannot be lost, duplicated or incorrectly attributed.
+
+Historical performance must remain reproducible using the applicable standard and scoring rules.
+
+---
+
+# 14. TESTING AND ACCEPTANCE CRITERIA
+
+Before considering the feature complete, run these tests.
+
+### Test 1 – Different operation times
+
+Create the following operation standards:
+
+- Head: 2 minutes.
+- Body: 4 minutes.
+- Hands: 6 minutes.
+- Feet: 3 minutes.
+
+Assign four employees to these operations.
+
+Verify that each employee has a different expected output based on the same available productive time.
+
+### Test 2 – Productivity calculation
+
+Use 480 eligible productive minutes for each employee.
+
+Test the following quantities:
+
+- Head: 220.
+- Body: 125.
+- Hands: 75.
+- Feet: 170.
+
+Verify these expected productivity results:
+
+- Head: 91.67%.
+- Body: 104.17%.
+- Hands: 93.75%.
+- Feet: 106.25%.
+
+Verify that productivity rankings are based on percentages, not raw quantities.
+
+### Test 3 – Quality
+
+Verify:
+
+- First-pass acceptance.
+- Rejection.
+- Rework.
+- Final acceptance.
+- No duplicate quality quantity.
+- Pending inspection handling.
+
+### Test 4 – Hardware
+
+Verify:
+
+- Correct hardware-to-employee mapping.
+- Correct operation assignment.
+- Correct production quantity.
+- Duplicate event prevention.
+- Server timestamps.
+- Retry handling.
+- Invalid event handling.
+
+### Test 5 – Employee operation changes
+
+Assign an employee to different operations during a working day.
+
+Verify that output and eligible time are credited against the correct operation and standard.
+
+### Test 6 – Performance scoring
+
+Test the 60/30/10 proposed scoring configuration.
+
+Verify:
+- Configurable weights.
+- Productivity score.
+- Quality score.
+- Consistency score.
+- Final performance score.
+- Minimum eligibility.
+- Provisional ranking where information is incomplete.
+
+### Test 7 – Historical standards
+
+Change an operation's standard time.
+
+Verify that old performance reports use the old applicable standard and new performance uses the new standard after its effective date.
+
+### Test 8 – Reports
+
+Verify daily, weekly and monthly performance reports, filtering, exports and permissions.
+
+### Test 9 – Security and scale
+
+Verify:
+- Large employee populations.
+- Concurrent hardware events.
+- Department restrictions.
+- Role permissions.
+- No cross-department data leakage.
+- No duplicate production records.
+
+---
+
+# 15. DEVELOPMENT DELIVERABLES
+
+Provide:
+
+1. Existing application audit.
+2. Implementation gap analysis.
+3. Operation Master.
+4. Operation Standard Time Management.
+5. Employee Operation Assignment.
+6. Hardware production event integration.
+7. Product-specific operation standards where applicable.
+8. Standard-time-based productivity engine.
+9. Quality and rework integration.
+10. Performance evaluation engine.
+11. Daily, weekly and monthly performance reports.
+12. Employee ranking engine.
+13. Best Employee and reward management.
+14. Dashboard integration.
+15. Database migrations.
+16. Backend APIs.
+17. Frontend screens.
+18. Permission integration.
+19. Automated tests.
+20. Final implementation and acceptance report.
+
+---
+
+# 16. IMPLEMENTATION ORDER
+
+Follow this development sequence:
+
+**Phase A – Audit and Existing Module Integration**
+Inspect the existing application and identify reusable functionality.
+
+**Phase B – Operation Master and Standard Time**
+Create configurable operation definitions and approved time standards.
+
+**Phase C – Employee Operation Assignment**
+Connect registered employees to their assigned operations and products.
+
+**Phase D – Hardware Production Tracking**
+Link button events to employees, operations and production assignments.
+
+**Phase E – Productivity Calculation Engine**
+Implement standard minutes earned and operation-normalised productivity.
+
+**Phase F – Quality Evaluation**
+Implement acceptance, rejection and rework calculations.
+
+**Phase G – Performance Scoring**
+Implement configurable productivity, quality and consistency weightages.
+
+**Phase H – Reports and Rankings**
+Implement daily, weekly and monthly reporting and employee rankings.
+
+**Phase I – Rewards and Recognition**
+Implement nominations, approval and reward history.
+
+**Phase J – Testing and Deployment**
+Validate all calculations, security, database transactions and existing functionality.
+
+Do not skip the testing of any calculation stage.
+
+# FINAL BUSINESS REQUIREMENT
+
+NEXORA must identify the best employee based on how efficiently that employee performs their assigned operation against its approved standard time, while also considering work quality and consistency.
+
+A person making a toy's head should receive fair recognition against the head-making standard.
+
+A person making the body should receive fair recognition against the body-making standard.
+
+A person making hands or feet should receive fair recognition against their respective operation standards.
+
+All employees must have an equal opportunity to be recognised, regardless of the type of work they perform.
+
+The system must support transparent daily, weekly and monthly performance evaluation and a management-approved reward programme.
+
+**The goal is to reward genuine productivity, good workmanship and consistent contribution – not simply the employee who presses the button the most times.**
