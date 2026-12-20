@@ -34,6 +34,8 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
   const [successAlert, setSuccessAlert] = useState<{
     employeeName: string;
     employeeId: string;
+    hardwareId?: string | null;
+    ledReason?: string;
     timestamp: string;
     id: number;
   } | null>(null);
@@ -47,12 +49,14 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
   const filteredEmployees = employees.filter(emp => {
     const displayName = emp.display_name || emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim();
     const empIdStr = emp.emp_id || emp.employee_id || `EMP-${emp.id}`;
+    const hwIdStr = emp.hardware_id || '';
     const emailStr = emp.email || '';
     const q = searchQuery.toLowerCase();
 
     const matchesSearch =
       displayName.toLowerCase().includes(q) ||
       empIdStr.toLowerCase().includes(q) ||
+      hwIdStr.toLowerCase().includes(q) ||
       emailStr.toLowerCase().includes(q);
     const matchesDept = departmentFilter === 'all' || emp.department === departmentFilter;
     return matchesSearch && matchesDept;
@@ -61,22 +65,26 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
   const handleSimulateEvent = async (emp: PerformanceEmployee) => {
     setSubmittingId(emp.id);
     setErrorMessage(null);
+    setSuccessAlert(null);
 
     // Unique idempotency key to prevent accidental duplicate clicks
-    const idempotencyKey = `sim_${emp.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const idempotencyKey = `test_${emp.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     try {
-      const res = await api.simulatePerformanceEvent({
+      const res: any = await api.simulatePerformanceEvent({
         employee_id: emp.id,
         emp_id: emp.emp_id || emp.employee_id,
         idempotency_key: idempotencyKey,
-        notes: `Simulated event triggered from Test Hardware Modal for ${emp.name}`,
+        test_mode: true,
+        notes: `Isolated hardware test from Test Hardware Modal for ${emp.name}`,
       });
 
       if (res.success && res.data) {
         setSuccessAlert({
           employeeName: emp.name,
           employeeId: emp.employee_id,
+          hardwareId: emp.hardware_id || res.data?.device_id,
+          ledReason: res.led_reason || res.message,
           timestamp: new Date(res.data.event_timestamp).toLocaleTimeString(),
           id: res.data.id,
         });
@@ -85,10 +93,10 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
           onEventSuccess(emp.id);
         }
       } else {
-        setErrorMessage(res.message || 'Failed to record simulated work event.');
+        setErrorMessage(res.led_reason || res.message || 'Hardware test signal failed (RED LED).');
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Communication error during event recording.');
+      setErrorMessage(err.message || 'Communication error during hardware test.');
     } finally {
       setSubmittingId(null);
     }
@@ -111,14 +119,14 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 id="test-modal-title" className="text-base font-bold text-white">
-                  Hardware Test Terminal Simulation
+                  Hardware Button Connection Test
                 </h3>
                 <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  Simulation Only
+                  Isolated Test Mode
                 </span>
               </div>
               <p className="text-xs text-slate-300">
-                Trigger work-completion events for actual database employees to test real-time monitoring and reordering.
+                Verify employee-to-hardware button connectivity &amp; LED feedback without modifying official completed units or active work cycles.
               </p>
             </div>
           </div>
@@ -132,16 +140,26 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
           </button>
         </div>
 
-        {/* Success Alert Banner */}
+        {/* Green LED Alert Banner */}
         {successAlert && (
           <div className="mx-6 mt-4 p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-xl flex items-center justify-between gap-3 text-emerald-900 dark:text-emerald-200 text-xs animate-in slide-in-from-top-2 duration-150">
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20 shrink-0" />
               <div>
-                <span className="font-bold text-emerald-950 dark:text-emerald-200">
-                  Work Completion Recorded:
-                </span>{' '}
-                <span className="font-semibold">{successAlert.employeeName}</span> ({successAlert.employeeId}) at {successAlert.timestamp}. Event saved with status <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">SIMULATED</span> in PostgreSQL.
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    GREEN LED — CONNECTION VERIFIED
+                  </span>
+                  {successAlert.hardwareId && (
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60">
+                      {successAlert.hardwareId}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5">
+                  <span className="font-semibold">{successAlert.employeeName}</span> ({successAlert.employeeId}) at {successAlert.timestamp}.{' '}
+                  {successAlert.ledReason || 'Recorded in isolated TEST_MODE — completed_qty untouched.'}
+                </div>
               </div>
             </div>
             <button
@@ -153,12 +171,17 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
           </div>
         )}
 
-        {/* Error Alert Banner */}
+        {/* Red LED Alert Banner */}
         {errorMessage && (
           <div className="mx-6 mt-4 p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 rounded-xl flex items-center justify-between gap-3 text-rose-900 dark:text-rose-200 text-xs">
             <div className="flex items-center gap-2.5">
-              <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
-              <span>{errorMessage}</span>
+              <span className="w-3 h-3 rounded-full bg-rose-600 ring-4 ring-rose-500/20 shrink-0" />
+              <div>
+                <span className="font-extrabold uppercase tracking-wider text-rose-700 dark:text-rose-300 mr-2">
+                  RED LED — TEST REJECTED:
+                </span>
+                <span>{errorMessage}</span>
+              </div>
             </div>
             <button
               onClick={() => setErrorMessage(null)}
@@ -177,7 +200,7 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search by employee name, employee ID, or email..."
+              placeholder="Search by employee name, employee ID, or Hardware ID..."
               className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
@@ -212,11 +235,11 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800 uppercase tracking-wider text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Employee ID</th>
-                    <th className="py-3 px-4">Name & Department</th>
-                    <th className="py-3 px-4 text-center">Today's Count</th>
+                    <th className="py-3 px-4">Employee &amp; Hardware ID</th>
+                    <th className="py-3 px-4">Name &amp; Department</th>
+                    <th className="py-3 px-4 text-center">Official Qty</th>
                     <th className="py-3 px-4">Last Activity</th>
-                    <th className="py-3 px-4 text-right">Test Trigger</th>
+                    <th className="py-3 px-4 text-right">Hardware Test</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
@@ -229,27 +252,34 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
                         key={emp.id}
                         className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
                       >
-                        <td className="py-3 px-4 font-mono font-bold text-slate-700 dark:text-slate-300">
-                          {emp.employee_id}
+                        <td className="py-3 px-4 font-mono">
+                          <div className="font-bold text-slate-700 dark:text-slate-300">{emp.employee_id}</div>
+                          <div className="text-[11px] text-sky-600 dark:text-sky-400">
+                            {emp.hardware_id ? `HW: ${emp.hardware_id}` : 'No Hardware ID'}
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900 dark:text-slate-100">{emp.name}</div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
                             <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-400" />
                             <span>{emp.department}</span>
-                            <span>•</span>
-                            <span className="text-slate-400">{emp.email}</span>
+                            {emp.assigned_operation_name && (
+                              <>
+                                <span>•</span>
+                                <span className="text-slate-400">{emp.assigned_operation_name}</span>
+                              </>
+                            )}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span
                             className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-xs font-bold ${
-                              emp.today_count > 0
+                              (emp.completed_qty ?? emp.today_count) > 0
                                 ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            {emp.today_count}
+                            {emp.completed_qty ?? emp.today_count}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
@@ -260,7 +290,7 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
                                 {new Date(emp.last_event_timestamp!).toLocaleTimeString()}
                               </span>
                               <span className="text-[9px] uppercase font-bold px-1.5 py-0.2 rounded bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70">
-                                {emp.last_event_source || 'SIMULATED'}
+                                {emp.last_event_source || 'HARDWARE'}
                               </span>
                             </div>
                           ) : (
@@ -276,12 +306,12 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
                                 ? 'bg-indigo-300 text-white cursor-wait'
                                 : 'bg-linear-to-r from-indigo-600 to-indigo-700 text-white hover:from-indigo-500 hover:to-indigo-600 hover:shadow-md cursor-pointer active:scale-95'
                             }`}
-                            title={`Simulate hardware work-completion event for ${emp.name}`}
+                            title={`Verify hardware connection in isolated TEST_MODE for ${emp.name}`}
                           >
                             {isSubmitting ? (
                               <>
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                <span>Recording...</span>
+                                <span>Testing...</span>
                               </>
                             ) : (
                               <>
@@ -305,7 +335,7 @@ export const TestHardwareModal: React.FC<TestHardwareModalProps> = ({
           <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
             <ShieldCheck className="w-4 h-4 text-indigo-500 shrink-0" />
             <span>
-              All simulated events are flagged as <strong className="text-slate-800 dark:text-slate-200">SIMULATED</strong> and excluded from official audit reports by default.
+              Tests run in isolated <strong className="text-slate-800 dark:text-slate-200">TEST_MODE</strong> and never alter completed units, active work cycles, or official reports.
             </span>
           </div>
 

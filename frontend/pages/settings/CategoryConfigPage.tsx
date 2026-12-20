@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   Save,
   RotateCcw,
@@ -33,7 +34,27 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
   onNavigateOverview,
   onReloadMenu,
 }) => {
-  const { notify, user } = useAuth();
+  const { notify, user, hasActiveRole, hasAnyPermission, isSuperAdmin } = useAuth();
+  const { confirm } = useConfirm();
+  const permSlug =
+    categorySlug === 'email-smtp'
+      ? 'email'
+      : categorySlug === 'application-preferences'
+      ? 'preferences'
+      : categorySlug.replace(/-/g, '_');
+  const canEdit = hasActiveRole && (isSuperAdmin || hasAnyPermission(['settings.edit', `settings.${permSlug}.edit`]));
+  const canResetCategory =
+    hasActiveRole &&
+    (isSuperAdmin || hasAnyPermission(['settings.reset.all', 'settings.reset.category', `settings.${permSlug}.reset`]));
+  const canResetItem =
+    hasActiveRole &&
+    (isSuperAdmin ||
+      hasAnyPermission([
+        'settings.reset.all',
+        'settings.reset.item',
+        'settings.reset.setting',
+        `settings.${permSlug}.reset`,
+      ]));
   const [settings, setSettings] = useState<EffectiveSettingItem[]>([]);
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [initialData, setInitialData] = useState<Record<string, any>>({});
@@ -125,7 +146,15 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
   };
 
   const handleResetCategory = async () => {
-    if (!window.confirm(`Are you sure you want to reset all settings in '${categorySummary?.name || categorySlug}' to .env defaults? All database overrides in this category will be deleted.`)) {
+    const confirmed = await confirm({
+      title: 'Reset Category Settings?',
+      message: `Are you sure you want to reset all settings in "${categorySummary?.name || categorySlug}" to default values?`,
+      secondaryMessage: 'All custom overrides saved in this category will be permanently removed.',
+      confirmLabel: 'Yes, Reset',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -133,7 +162,7 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
     try {
       const res = await api.resetCategorySettings(backendCategory);
       if (res.success) {
-        notify('success', `${categorySummary?.name || 'Category'} has been reset to original .env defaults.`);
+        notify('success', `${categorySummary?.name || 'Category'} has been reset to default settings.`);
         await loadSettings();
         window.dispatchEvent(new CustomEvent('branding:updated'));
       } else {
@@ -312,10 +341,11 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => handleChange(setting.key, !currentValue)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#0084CC] ${
+                          disabled={!canEdit}
+                          onClick={() => canEdit && handleChange(setting.key, !currentValue)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#0084CC] disabled:opacity-50 disabled:cursor-not-allowed ${
                             currentValue ? 'bg-[#0084CC]' : 'bg-slate-300'
-                          }`}
+                          } ${canEdit ? 'cursor-pointer' : ''}`}
                           role="switch"
                           aria-checked={Boolean(currentValue)}
                         >
@@ -333,9 +363,10 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
                     ) : setting.type === 'select' ? (
                       <select
                         id={setting.key}
+                        disabled={!canEdit}
                         value={currentValue ?? ''}
                         onChange={e => handleChange(setting.key, e.target.value)}
-                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC]"
+                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC] disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {setting.options?.map(opt => (
                           <option key={opt.value} value={opt.value}>
@@ -347,19 +378,21 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
                       <input
                         id={setting.key}
                         type="number"
+                        disabled={!canEdit}
                         value={currentValue ?? ''}
                         onChange={e => handleChange(setting.key, e.target.value)}
-                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC]"
+                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC] disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     ) : isPassword ? (
                       <div className="relative w-full sm:w-64">
                         <input
                           id={setting.key}
                           type={showPass ? 'text' : 'password'}
+                          disabled={!canEdit}
                           value={currentValue ?? ''}
                           onChange={e => handleChange(setting.key, e.target.value)}
                           placeholder="••••••••••••"
-                          className="w-full pl-3 pr-9 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC]"
+                          className="w-full pl-3 pr-9 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC] disabled:opacity-60 disabled:cursor-not-allowed"
                         />
                         <button
                           type="button"
@@ -379,14 +412,15 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
                       <input
                         id={setting.key}
                         type="text"
+                        disabled={!canEdit}
                         value={currentValue ?? ''}
                         onChange={e => handleChange(setting.key, e.target.value)}
-                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC]"
+                        className="w-full sm:w-64 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0084CC]/20 focus:border-[#0084CC] disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     )}
 
                     {/* Single Setting Reset to Default Button */}
-                    {isOverridden && (
+                    {isOverridden && canResetItem && (
                       <button
                         type="button"
                         onClick={() => handleResetSingleKey(setting.key, setting.label)}
@@ -415,7 +449,7 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
               <span>Back to Overview</span>
             </button>
 
-            {overriddenCount > 0 && (
+            {overriddenCount > 0 && canResetCategory && (
               <button
                 type="button"
                 onClick={handleResetCategory}
@@ -429,28 +463,30 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            {isFormDirty && (
+            {isFormDirty && canEdit && (
               <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 animate-pulse">
                 Unsaved modifications pending
               </span>
             )}
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#0084CC] hover:bg-sky-700 text-white text-xs font-bold transition-all shadow-xs disabled:opacity-50"
-            >
-              {isSaving ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Saving Changes...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save Configuration Changes</span>
-                </>
-              )}
-            </button>
+            {canEdit && (
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#0084CC] hover:bg-sky-700 text-white text-xs font-bold transition-all shadow-xs disabled:opacity-50"
+              >
+                {isSaving ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Saving Changes...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save Configuration Changes</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </form>
@@ -519,6 +555,7 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
           </div>
 
           {/* Test Email Dispatch Form */}
+          {canEdit && (
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
               Send Test Email Dispatch
@@ -579,6 +616,7 @@ export const CategoryConfigPage: React.FC<CategoryConfigPageProps> = ({
               )}
             </form>
           </div>
+          )}
         </div>
       )}
     </div>

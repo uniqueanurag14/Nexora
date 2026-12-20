@@ -3,6 +3,91 @@ dotenv.config();
 import crypto from 'crypto';
 import { getPool } from './db.ts';
 import { authService } from './authService.ts';
+import { buildFlattenedMenuCatalog, getAllMenuCatalogEntries } from '../shared/rbacNavigation.ts';
+
+export type AccountStatus = 'pending_activation' | 'active' | 'disabled' | 'locked';
+
+export type ScopeMode = 'company' | 'department' | 'team' | 'line' | 'employees' | 'self';
+
+export interface UserPermissionOverride {
+  user_id: number;
+  permission_code: string;
+  effect: 'allow' | 'deny';
+  granted_by?: number | null;
+  updated_at?: string;
+}
+
+export interface UserMenuOverride {
+  user_id: number;
+  menu_key: string;
+  effect: 'allow' | 'deny';
+  granted_by?: number | null;
+  updated_at?: string;
+}
+
+export interface UserDataScope {
+  user_id: number;
+  scope_mode: ScopeMode;
+  department_ids: number[];
+  department_names: string[];
+  team_names: string[];
+  line_names: string[];
+  employee_ids: number[];
+  operation_ids: number[];
+  updated_by?: number | null;
+  updated_at?: string;
+}
+
+export interface SupervisorEvaluationWeights {
+  production_target: number;
+  stitching_quality: number;
+  employee_productivity: number;
+  on_time_completion: number;
+  workforce_management: number;
+}
+
+export const DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS: SupervisorEvaluationWeights = {
+  production_target: 30,
+  stitching_quality: 25,
+  employee_productivity: 20,
+  on_time_completion: 15,
+  workforce_management: 10,
+};
+
+export const SUPER_ADMIN_ONLY_PERMISSIONS = new Set<string>([
+  '*',
+  'database.manage',
+  'database.delete',
+  'database.restore',
+  'system.backup.delete',
+  'settings.backups.delete',
+  'settings.backups.restore',
+  'settings.security.reset',
+]);
+
+export function deriveAccountStatus(user: {
+  account_status?: string | null;
+  is_active?: boolean | null;
+  is_verified?: boolean | null;
+  is_locked?: boolean | null;
+  locked_until?: string | null;
+}): AccountStatus {
+  const lockedActive =
+    Boolean(user.is_locked) &&
+    (!user.locked_until || new Date(user.locked_until).getTime() > Date.now());
+  if (lockedActive || user.account_status === 'locked') {
+    return 'locked';
+  }
+  const explicit = String(user.account_status || '').trim().toLowerCase();
+  if (explicit === 'pending_activation' || explicit === 'disabled' || explicit === 'active') {
+    if (explicit === 'active' && user.is_active === false) return 'disabled';
+    if (explicit === 'pending_activation' && user.is_verified === true && user.is_active === true) return 'active';
+    return explicit as AccountStatus;
+  }
+  if (user.is_verified === false) return 'pending_activation';
+  if (user.is_active === false) return 'disabled';
+  return 'active';
+}
 
 export interface UserEntity {
   id: number;
@@ -13,6 +98,8 @@ export interface UserEntity {
   username: string;
   phone: string;
   department: string;
+  role_type?: string;
+  reports_to_user_id?: number | null;
   profile_picture?: string;
   password_hash: string;
   password_history?: string[];
@@ -20,6 +107,9 @@ export interface UserEntity {
   roles?: string[];
   is_active: boolean;
   is_verified: boolean;
+  account_status?: AccountStatus;
+  activated_at?: string | null;
+  activation_email_sent_at?: string | null;
   is_locked?: boolean;
   locked_until?: string | null;
   failed_login_count?: number;
@@ -30,11 +120,17 @@ export interface UserEntity {
   created_at: string;
 }
 
+export function formatDepartmentCode(id: number): string {
+  return `DPT-0${id}`;
+}
+
 export interface DepartmentEntity {
   id: number;
   code: string;
   name: string;
   description: string;
+  email?: string;
+  mobile_no?: string;
   status: 'active' | 'disabled';
   created_at: string;
   updated_at: string;
@@ -45,6 +141,11 @@ export interface RoleEntity {
   name: string;
   code: string;
   description: string;
+  department?: string;
+  role_type?: string;
+  reports_to?: string;
+  reports_to_user_id?: number | null;
+  work_scope?: string;
   is_system: boolean;
   is_active: boolean;
   created_at: string;
@@ -689,6 +790,29 @@ export const SYSTEM_SETTING_DEFINITIONS: SettingDefinition[] = [
     defaultValue: '15',
   },
   {
+    key: 'activation_token_expiry_hours',
+    category: 'security',
+    label: 'Account Activation Link Expiration (Hours)',
+    description: 'Duration before a new-user account activation link expires',
+    type: 'number',
+    envKey: 'ACTIVATION_LINK_EXPIRY_HOURS',
+    defaultValue: '24',
+  },
+  {
+    key: 'supervisor_evaluation_weights',
+    category: 'workforce',
+    label: 'Supervisor Performance Evaluation Weights (%)',
+    description: 'Weighted criteria totaling 100% for supervisor performance evaluation',
+    type: 'text',
+    defaultValue: JSON.stringify({
+      production_target: 30,
+      stitching_quality: 25,
+      employee_productivity: 20,
+      on_time_completion: 15,
+      workforce_management: 10,
+    }),
+  },
+  {
     key: 'auto_backup_schedule',
     category: 'security',
     label: 'Automated Database Snapshot Frequency',
@@ -945,18 +1069,38 @@ export interface PendingEmailChangeEntity {
   created_at: string;
 }
 
+export interface RbacPermissionAuditEntry {
+  id: number;
+  actor_user_id: number | null;
+  actor_email: string;
+  target_type: 'role' | 'user' | 'menu' | 'permission';
+  target_id: number | null;
+  target_code: string;
+  action: string;
+  previous_state: any;
+  new_state: any;
+  ip_address: string;
+  created_at: string;
+}
+
 interface DatabaseSchema {
   users: UserEntity[];
   roles: RoleEntity[];
   navigation_menus: NavigationMenuEntity[];
   permissions: PermissionEntity[];
   role_permissions: { role: string; permission_code: string }[];
+  role_menus: { role: string; menu_key: string }[];
+  user_permissions: UserPermissionOverride[];
+  user_menus: UserMenuOverride[];
+  user_data_scopes: UserDataScope[];
+  rbac_permission_audit_logs: RbacPermissionAuditEntry[];
   audit_trail: AuditTrailEntity[];
   system_settings: Record<string, SystemSettingEntity>;
   user_sessions: UserSessionEntity[];
   revoked_tokens: { jti: string; revoked_at: string }[];
   password_reset_tokens: PasswordResetTokenEntity[];
   departments: DepartmentEntity[];
+  department_id_seq?: number;
   suppliers: SupplierEntity[];
   inventory_categories: InventoryCategoryEntity[];
   units_of_measure: UnitOfMeasureEntity[];
@@ -983,12 +1127,18 @@ class Store {
     navigation_menus: [],
     permissions: [],
     role_permissions: [],
+    role_menus: [],
+    user_permissions: [],
+    user_menus: [],
+    user_data_scopes: [],
+    rbac_permission_audit_logs: [],
     audit_trail: [],
     system_settings: {},
     user_sessions: [],
     revoked_tokens: [],
     password_reset_tokens: [],
     departments: [],
+    department_id_seq: 0,
     suppliers: [],
     inventory_categories: [],
     units_of_measure: [],
@@ -1097,6 +1247,7 @@ class Store {
         this.pgLastSavedBytes = Buffer.byteLength(JSON.stringify(parsed), 'utf-8');
       }
       await this.reconcileUsersFromRelationalPg(pool);
+      await this.reconcileDepartmentsFromRelationalPg(pool);
       this.normalizeData();
       this.initSeed();
       if (!Array.isArray(this.data.rbac_migration_flags)) {
@@ -1154,6 +1305,53 @@ class Store {
       );
       const pgRoleId = Number(roleRes.rows[0]?.id || roleEntity.id);
 
+      try {
+        await client.query('SAVEPOINT sp_role_meta_sync');
+        await client.query(
+          `UPDATE roles
+           SET department = $1,
+               role_type = $2,
+               reports_to = $3,
+               reports_to_user_id = $4,
+               work_scope = $5,
+               updated_at = NOW()
+           WHERE id = $6`,
+          [
+            roleEntity.department || null,
+            roleEntity.role_type || null,
+            roleEntity.reports_to || null,
+            roleEntity.reports_to_user_id ?? null,
+            roleEntity.work_scope || null,
+            pgRoleId,
+          ]
+        );
+        await client.query('RELEASE SAVEPOINT sp_role_meta_sync');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_role_meta_sync').catch(() => {});
+        try {
+          await client.query('SAVEPOINT sp_role_meta_sync_v1');
+          await client.query(
+            `UPDATE roles
+             SET department = $1,
+                 role_type = $2,
+                 reports_to = $3,
+                 work_scope = $4,
+                 updated_at = NOW()
+             WHERE id = $5`,
+            [
+              roleEntity.department || null,
+              roleEntity.role_type || null,
+              roleEntity.reports_to || null,
+              roleEntity.work_scope || null,
+              pgRoleId,
+            ]
+          );
+          await client.query('RELEASE SAVEPOINT sp_role_meta_sync_v1');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT sp_role_meta_sync_v1').catch(() => {});
+        }
+      }
+
       await client.query(
         `DELETE FROM role_permissions
          WHERE role_id = $1 OR LOWER(TRIM(COALESCE(role_code, ''))) = LOWER(TRIM($2))`,
@@ -1200,6 +1398,65 @@ class Store {
     }
   }
 
+  public async syncRoleMenusToPostgres(
+    pool: ReturnType<typeof getPool>,
+    roleInput: RoleEntity | string,
+    menuKeys: string[]
+  ): Promise<boolean> {
+    if (!process.env.DATABASE_URL || process.env.DISABLE_PG_FOR_TESTS === 'true') {
+      return false;
+    }
+    const roleEntity = typeof roleInput === 'string' ? this.getRoleByCode(roleInput) : roleInput;
+    if (!roleEntity) return false;
+
+    const uniqueMenus = Array.from(new Set(menuKeys.map(k => String(k || '').trim()).filter(Boolean)));
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const roleRes = await client.query<{ id: number }>(
+        `INSERT INTO roles (name, code, description, is_system, is_active, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+         ON CONFLICT (code) DO UPDATE
+           SET name = EXCLUDED.name,
+               description = EXCLUDED.description,
+               is_active = EXCLUDED.is_active,
+               updated_at = NOW()
+         RETURNING id`,
+        [
+          roleEntity.name,
+          roleEntity.code,
+          roleEntity.description || '',
+          Boolean(roleEntity.is_system),
+          roleEntity.is_active !== false,
+        ]
+      );
+      const pgRoleId = Number(roleRes.rows[0]?.id || roleEntity.id);
+
+      await client.query(
+        `DELETE FROM role_menus
+         WHERE role_id = $1 OR LOWER(TRIM(COALESCE(role_code, ''))) = LOWER(TRIM($2))`,
+        [pgRoleId, roleEntity.code]
+      );
+
+      for (const menuKey of uniqueMenus) {
+        await client.query(
+          `INSERT INTO role_menus (role_id, role_code, menu_key, created_at)
+           VALUES ($1, $2, $3, NOW())
+           ON CONFLICT (role_code, menu_key) DO UPDATE SET role_id = EXCLUDED.role_id`,
+          [pgRoleId, roleEntity.code, menuKey]
+        );
+      }
+
+      await client.query('COMMIT');
+      return true;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   public async deleteRoleFromPostgres(
     pool: ReturnType<typeof getPool>,
     roleId: number,
@@ -1211,6 +1468,13 @@ class Store {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client
+        .query(
+          `DELETE FROM role_menus
+           WHERE role_id = $1 OR LOWER(TRIM(COALESCE(role_code, ''))) = LOWER(TRIM($2))`,
+          [roleId, roleCode]
+        )
+        .catch(() => {});
       await client.query(
         `DELETE FROM role_permissions
          WHERE role_id = $1 OR LOWER(TRIM(COALESCE(role_code, ''))) = LOWER(TRIM($2))`,
@@ -1237,6 +1501,10 @@ class Store {
           .filter(rp => rp.role === role.code)
           .map(rp => rp.permission_code);
         await this.syncRolePermissionsToPostgres(pool, role, perms);
+        const menus = (this.data.role_menus || [])
+          .filter(rm => rm.role === role.code)
+          .map(rm => rm.menu_key);
+        await this.syncRoleMenusToPostgres(pool, role, menus).catch(() => {});
       }
       return true;
     } catch (err: any) {
@@ -1247,43 +1515,34 @@ class Store {
 
   private async reconcileRbacFromRelationalPg(pool: ReturnType<typeof getPool>): Promise<void> {
     try {
-      const rolesRes = await pool.query<{
-        id: number;
-        code: string;
-        name: string;
-        description: string | null;
-        is_system: boolean;
-        is_active: boolean;
-      }>(`SELECT id, code, name, description, is_system, is_active FROM roles ORDER BY id ASC`);
+      const rolesRes = await pool
+        .query<any>(
+          `SELECT id, code, name, description, department, role_type, reports_to, reports_to_user_id, work_scope, is_system, is_active FROM roles ORDER BY id ASC`
+        )
+        .catch(() =>
+          pool
+            .query<any>(
+              `SELECT id, code, name, description, department, role_type, reports_to, work_scope, is_system, is_active FROM roles ORDER BY id ASC`
+            )
+            .catch(() =>
+              pool.query<any>(`SELECT id, code, name, description, is_system, is_active FROM roles ORDER BY id ASC`)
+            )
+        );
       if (!rolesRes.rows || rolesRes.rows.length === 0) {
         return;
       }
 
-      const rpRes = await pool.query<{ role_code: string | null; permission_code: string | null }>(
-        `SELECT COALESCE(r.code, rp.role_code) AS role_code,
-                COALESCE(p.code, rp.permission_code) AS permission_code
-         FROM role_permissions rp
-         LEFT JOIN roles r ON r.id = rp.role_id
-         LEFT JOIN permissions p ON p.id = rp.permission_id`
-      );
-      if (!rpRes.rows || rpRes.rows.length === 0) {
-        return;
-      }
-
-      const permsByRole = new Map<string, Set<string>>();
-      for (const row of rolesRes.rows) {
-        if (row.code) permsByRole.set(row.code, new Set<string>());
-      }
-      for (const row of rpRes.rows) {
-        if (row.role_code && row.permission_code) {
-          if (!permsByRole.has(row.role_code)) permsByRole.set(row.role_code, new Set<string>());
-          permsByRole.get(row.role_code)!.add(row.permission_code);
-        }
-      }
-
+      const pgRoleCodes = new Set<string>();
       for (const pgRole of rolesRes.rows) {
         if (!pgRole.code) continue;
+        pgRoleCodes.add(pgRole.code);
         const existing = this.data.roles.find(r => r.code === pgRole.code);
+        const parsedReportsToId =
+          pgRole.reports_to_user_id !== undefined && pgRole.reports_to_user_id !== null && pgRole.reports_to_user_id !== ''
+            ? Number(pgRole.reports_to_user_id)
+            : pgRole.reports_to_user_id === null
+            ? null
+            : undefined;
         if (!existing) {
           const now = new Date().toISOString();
           this.data.roles.push({
@@ -1291,6 +1550,11 @@ class Store {
             code: pgRole.code,
             name: pgRole.name || pgRole.code,
             description: pgRole.description || '',
+            department: pgRole.department || undefined,
+            role_type: pgRole.role_type || undefined,
+            reports_to: pgRole.reports_to || undefined,
+            reports_to_user_id: parsedReportsToId !== undefined && Number.isFinite(parsedReportsToId) ? parsedReportsToId : null,
+            work_scope: pgRole.work_scope || undefined,
             is_system: Boolean(pgRole.is_system),
             is_active: pgRole.is_active !== false,
             created_at: now,
@@ -1299,16 +1563,151 @@ class Store {
         } else {
           existing.name = pgRole.name || existing.name;
           existing.description = pgRole.description ?? existing.description;
+          if (pgRole.department !== undefined) existing.department = pgRole.department || undefined;
+          if (pgRole.role_type !== undefined) existing.role_type = pgRole.role_type || undefined;
+          if (pgRole.reports_to !== undefined) existing.reports_to = pgRole.reports_to || undefined;
+          if (parsedReportsToId !== undefined) {
+            existing.reports_to_user_id = Number.isFinite(parsedReportsToId as number) ? parsedReportsToId : null;
+          }
+          if (pgRole.work_scope !== undefined) existing.work_scope = pgRole.work_scope || undefined;
           existing.is_active = pgRole.is_active !== false;
         }
       }
 
-      const pgRoleCodes = new Set(Array.from(permsByRole.keys()));
+      const rpRes = await pool
+        .query<{ role_code: string | null; permission_code: string | null }>(
+          `SELECT COALESCE(r.code, rp.role_code) AS role_code,
+                  COALESCE(p.code, rp.permission_code) AS permission_code
+           FROM role_permissions rp
+           LEFT JOIN roles r ON r.id = rp.role_id
+           LEFT JOIN permissions p ON p.id = rp.permission_id`
+        )
+        .catch(() => ({ rows: [] as Array<{ role_code: string | null; permission_code: string | null }> }));
+
+      const permsByRole = new Map<string, Set<string>>();
+      for (const code of pgRoleCodes) {
+        permsByRole.set(code, new Set<string>());
+      }
+      for (const row of rpRes.rows || []) {
+        if (row.role_code && row.permission_code) {
+          if (!permsByRole.has(row.role_code)) permsByRole.set(row.role_code, new Set<string>());
+          permsByRole.get(row.role_code)!.add(row.permission_code);
+        }
+      }
+
       this.data.role_permissions = this.data.role_permissions.filter(rp => !pgRoleCodes.has(rp.role));
       for (const [roleCode, permSet] of permsByRole.entries()) {
         for (const p of permSet) {
           this.data.role_permissions.push({ role: roleCode, permission_code: p });
         }
+      }
+
+      try {
+        const rmRes = await pool.query<{ role_code: string | null; menu_key: string | null }>(
+          `SELECT COALESCE(r.code, rm.role_code) AS role_code, rm.menu_key
+           FROM role_menus rm
+           LEFT JOIN roles r ON r.id = rm.role_id`
+        );
+        const menusByRole = new Map<string, Set<string>>();
+        for (const code of pgRoleCodes) {
+          menusByRole.set(code, new Set<string>());
+        }
+        for (const row of rmRes.rows || []) {
+          if (row.role_code && row.menu_key) {
+            if (!menusByRole.has(row.role_code)) menusByRole.set(row.role_code, new Set<string>());
+            menusByRole.get(row.role_code)!.add(row.menu_key);
+          }
+        }
+        this.data.role_menus = (this.data.role_menus || []).filter(rm => !pgRoleCodes.has(rm.role));
+        for (const [roleCode, mSet] of menusByRole.entries()) {
+          for (const mk of mSet) {
+            this.data.role_menus.push({ role: roleCode, menu_key: mk });
+          }
+        }
+      } catch {
+        // Non-fatal if role_menus table not yet migrated
+      }
+
+      try {
+        const auditRes = await pool.query<any>(
+          `SELECT id, actor_user_id, actor_email, target_type, target_id, target_code, action, previous_state, new_state, ip_address, created_at
+           FROM rbac_permission_audit_logs
+           ORDER BY created_at DESC, id DESC
+           LIMIT 200`
+        );
+        if (auditRes.rows && auditRes.rows.length > 0) {
+          this.data.rbac_permission_audit_logs = auditRes.rows.map(r => ({
+            id: Number(r.id),
+            actor_user_id: r.actor_user_id != null ? Number(r.actor_user_id) : null,
+            actor_email: String(r.actor_email || ''),
+            target_type: (r.target_type || 'role') as any,
+            target_id: r.target_id != null ? Number(r.target_id) : null,
+            target_code: String(r.target_code || ''),
+            action: String(r.action || ''),
+            previous_state: r.previous_state ?? null,
+            new_state: r.new_state ?? null,
+            ip_address: String(r.ip_address || ''),
+            created_at: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+          }));
+        }
+      } catch {
+        // Non-fatal if rbac_permission_audit_logs table not yet migrated
+      }
+
+      try {
+        const upRes = await pool.query<any>(
+          `SELECT user_id, permission_code, effect, granted_by, updated_at FROM user_permissions`
+        );
+        this.data.user_permissions = (upRes.rows || [])
+          .filter(r => r.user_id && r.permission_code && (r.effect === 'allow' || r.effect === 'deny'))
+          .map(r => ({
+            user_id: Number(r.user_id),
+            permission_code: String(r.permission_code).trim(),
+            effect: r.effect as 'allow' | 'deny',
+            granted_by: r.granted_by != null ? Number(r.granted_by) : null,
+            updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+          }));
+      } catch {
+        // Non-fatal if user_permissions table not yet migrated
+      }
+
+      try {
+        const umRes = await pool.query<any>(
+          `SELECT user_id, menu_key, effect, granted_by, updated_at FROM user_menus`
+        );
+        this.data.user_menus = (umRes.rows || [])
+          .filter(r => r.user_id && r.menu_key && (r.effect === 'allow' || r.effect === 'deny'))
+          .map(r => ({
+            user_id: Number(r.user_id),
+            menu_key: String(r.menu_key).trim(),
+            effect: r.effect as 'allow' | 'deny',
+            granted_by: r.granted_by != null ? Number(r.granted_by) : null,
+            updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+          }));
+      } catch {
+        // Non-fatal if user_menus table not yet migrated
+      }
+
+      try {
+        const usRes = await pool.query<any>(
+          `SELECT user_id, scope_mode, department_ids, department_names, team_names, line_names, employee_ids, operation_ids, updated_by, updated_at FROM user_data_scopes`
+        );
+        this.data.user_data_scopes = (usRes.rows || [])
+          .filter(r => r.user_id)
+          .map(r => ({
+            user_id: Number(r.user_id),
+            scope_mode: (r.scope_mode || 'department') as ScopeMode,
+            department_ids: Array.isArray(r.department_ids) ? r.department_ids.map(Number).filter(Number.isFinite) : [],
+            department_names: Array.isArray(r.department_names) ? r.department_names.map(String).filter(Boolean) : [],
+            team_names: Array.isArray(r.team_names) ? r.team_names.map(String).filter(Boolean) : [],
+            line_names: Array.isArray(r.line_names) ? r.line_names.map(String).filter(Boolean) : [],
+            employee_ids: Array.isArray(r.employee_ids) ? r.employee_ids.map(Number).filter(Number.isFinite) : [],
+            operation_ids: Array.isArray(r.operation_ids) ? r.operation_ids.map(Number).filter(Number.isFinite) : [],
+            updated_by: r.updated_by != null ? Number(r.updated_by) : null,
+            updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+          }));
+      } catch {
+        // Non-fatal if user_data_scopes table not yet migrated
       }
     } catch {
       // Non-fatal if relational role_permissions schema is not yet ready
@@ -1322,10 +1721,12 @@ class Store {
         return;
       }
       const rolesMap = new Map<number, string[]>();
+      let userRolesTableReady = false;
       try {
         const urRes = await pool.query<{ user_id: number; role_code: string }>(
           'SELECT user_id, role_code FROM user_roles ORDER BY id ASC'
         );
+        userRolesTableReady = true;
         for (const row of urRes.rows || []) {
           const list = rolesMap.get(Number(row.user_id)) || [];
           if (row.role_code && !list.includes(row.role_code)) {
@@ -1338,10 +1739,98 @@ class Store {
       }
 
       for (const row of usersRes.rows) {
-        this.upsertUserFromPostgres(row, rolesMap.get(Number(row.id)), false);
+        const uid = Number(row.id);
+        const explicitRoles = userRolesTableReady ? (rolesMap.get(uid) || []) : undefined;
+        this.upsertUserFromPostgres(row, explicitRoles, false);
       }
     } catch {
       // Non-fatal if relational users table not yet provisioned
+    }
+  }
+
+  private async reconcileDepartmentsFromRelationalPg(pool: ReturnType<typeof getPool>): Promise<void> {
+    try {
+      if (!Array.isArray(this.data.departments)) this.data.departments = [];
+      let highWater = Number(this.data.department_id_seq || 0);
+      if (!Number.isFinite(highWater) || highWater < 0) highWater = 0;
+
+      // Capture PostgreSQL sequence high-water mark so deleted IDs/codes are never reused
+      try {
+        const seqNameRes = await pool.query<{ seq_name: string | null }>(
+          `SELECT pg_get_serial_sequence('public.departments', 'id') AS seq_name`
+        );
+        if (seqNameRes.rows[0]?.seq_name) {
+          const seqState = await pool.query<{ last_value: string; is_called: boolean }>(
+            `SELECT last_value, is_called FROM public.departments_id_seq`
+          );
+          if (seqState.rows[0]) {
+            const lastVal = Number(seqState.rows[0].last_value || 0);
+            const called = Boolean(seqState.rows[0].is_called);
+            const effectiveCur = called ? lastVal : Math.max(0, lastVal - 1);
+            if (effectiveCur > highWater) highWater = effectiveCur;
+          }
+        }
+      } catch {
+        // Non-fatal if sequence cannot be inspected
+      }
+
+      const deptRes = await pool.query<any>('SELECT * FROM departments ORDER BY id ASC');
+      const nowIso = new Date().toISOString();
+      for (const row of deptRes.rows || []) {
+        const id = Number(row.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+        if (id > highWater) highWater = id;
+        const name = String(row.name || '').trim();
+        if (!name) continue;
+        const pgCode = String(row.code || '').trim();
+        const pgEmail = String(row.email || '').trim().toLowerCase();
+        const pgMobile = String(row.mobile_no || '').trim();
+        const pgDesc = String(row.description || '').trim();
+        const rawStatus = String(row.status || '').trim().toLowerCase();
+        const pgStatus: 'active' | 'disabled' =
+          rawStatus === 'disabled' || rawStatus === 'inactive' || row.is_active === false
+            ? 'disabled'
+            : 'active';
+
+        const existingById = this.data.departments.find(d => d.id === id);
+        if (existingById) {
+          // Fill missing code or blank contact details from relational PG without overwriting existing non-empty codes
+          if ((!existingById.code || !String(existingById.code).trim()) && pgCode) {
+            existingById.code = pgCode;
+          }
+          if ((!existingById.email || !String(existingById.email).trim()) && pgEmail) {
+            existingById.email = pgEmail;
+          }
+          if ((!existingById.mobile_no || !String(existingById.mobile_no).trim()) && pgMobile) {
+            existingById.mobile_no = pgMobile;
+          }
+          if ((!existingById.description || !String(existingById.description).trim()) && pgDesc) {
+            existingById.description = pgDesc;
+          }
+          continue;
+        }
+
+        const existingByName = this.data.departments.find(
+          d => d.name.trim().toLowerCase() === name.toLowerCase()
+        );
+        if (existingByName) continue;
+
+        this.data.departments.push({
+          id,
+          code: pgCode,
+          name,
+          description: pgDesc,
+          email: pgEmail,
+          mobile_no: pgMobile,
+          status: pgStatus,
+          created_at: row.created_at ? new Date(row.created_at).toISOString() : nowIso,
+          updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : nowIso,
+        });
+      }
+
+      this.data.department_id_seq = highWater;
+    } catch {
+      // Non-fatal if relational departments table not yet provisioned
     }
   }
 
@@ -1432,6 +1921,26 @@ class Store {
 
   private normalizeData() {
     if (!this.data.departments) this.data.departments = [];
+    let maxDeptId = Number(this.data.department_id_seq || 0);
+    if (!Number.isFinite(maxDeptId) || maxDeptId < 0) maxDeptId = 0;
+    for (const d of this.data.departments) {
+      if (Number(d.id) > maxDeptId) maxDeptId = Number(d.id);
+      if (d.email === undefined) d.email = '';
+      if (d.mobile_no === undefined) d.mobile_no = '';
+    }
+    this.data.department_id_seq = maxDeptId;
+    // Safely backfill missing department codes as DPT-0 + id without overwriting existing codes
+    for (const d of this.data.departments) {
+      if (!d.code || !String(d.code).trim()) {
+        const candidate = formatDepartmentCode(d.id);
+        const taken = this.data.departments.some(
+          other => other.id !== d.id && String(other.code || '').trim().toUpperCase() === candidate.toUpperCase()
+        );
+        if (!taken) {
+          d.code = candidate;
+        }
+      }
+    }
     if (!this.data.suppliers) this.data.suppliers = [];
     if (!this.data.inventory_categories) this.data.inventory_categories = [];
     if (!this.data.units_of_measure) this.data.units_of_measure = [];
@@ -1469,6 +1978,11 @@ class Store {
     if (!this.data.pending_email_changes) this.data.pending_email_changes = [];
     if (!this.data.stock_transfers) this.data.stock_transfers = [];
     if (!this.data.stock_verifications) this.data.stock_verifications = [];
+    if (!Array.isArray(this.data.role_menus)) this.data.role_menus = [];
+    if (!Array.isArray(this.data.user_permissions)) this.data.user_permissions = [];
+    if (!Array.isArray(this.data.user_menus)) this.data.user_menus = [];
+    if (!Array.isArray(this.data.user_data_scopes)) this.data.user_data_scopes = [];
+    if (!Array.isArray(this.data.rbac_permission_audit_logs)) this.data.rbac_permission_audit_logs = [];
     if (!Array.isArray(this.data.rbac_migration_flags)) this.data.rbac_migration_flags = [];
   }
 
@@ -1550,130 +2064,23 @@ class Store {
       }
     }
 
-    // 2. Seed System Roles
-    if (!this.data.roles || this.data.roles.length === 0) {
-      this.data.roles = [
-        {
-          id: 1,
-          name: 'Super Administrator',
-          code: 'super_admin',
-          description: 'Full unrestricted administrative privileges and ownership across all modules',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 2,
-          name: 'Administrator',
-          code: 'admin',
-          description: 'Operational administration, user account management, and operational workflows',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 3,
-          name: 'Standard User',
-          code: 'user',
-          description: 'Standard employee/user access to personal profile, assigned workflows, and dashboard',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 4,
-          name: 'Auditor',
-          code: 'auditor',
-          description: 'Security & compliance officer with read-only access to audit trail and reports',
-          is_system: false,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 5,
-          name: 'Performance User',
-          code: 'performance_user',
-          description: 'Dedicated workforce performance monitoring, employee registration, and work event tracking',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 6,
-          name: 'Production Manager',
-          code: 'production_manager',
-          description: 'Company-wide production planning, WIP readiness, forecasting, and fair performance analytics',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 7,
-          name: 'Department Supervisor',
-          code: 'department_supervisor',
-          description: 'Department-scoped workforce supervision, operation assignments, and shift performance tracking',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 8,
-          name: 'Quality Inspector',
-          code: 'quality_inspector',
-          description: 'Operation and finished product quality inspection, defect tracking, and rework approval',
-          is_system: true,
-          is_active: true,
-          created_at: now,
-          updated_at: now,
-        },
-      ];
+    // 2. Essential System Role ONLY (Super Admin bootstrap preservation; zero auto-seeded operational roles)
+    if (!this.data.roles) {
+      this.data.roles = [];
+    }
+    if (!this.data.roles.some(r => r.code === 'super_admin')) {
+      this.data.roles.unshift({
+        id: this.data.roles.length > 0 ? Math.max(...this.data.roles.map(r => r.id)) + 1 : 1,
+        name: 'Super Administrator',
+        code: 'super_admin',
+        description: 'Full unrestricted administrative privileges and ownership across all modules',
+        role_type: 'System Administrator',
+        is_system: true,
+        is_active: true,
+        created_at: now,
+        updated_at: now,
+      });
       hasChanged = true;
-    } else {
-      const requiredAdditionalRoles = [
-        {
-          code: 'performance_user',
-          name: 'Performance User',
-          description: 'Dedicated workforce performance monitoring, employee registration, and work event tracking',
-        },
-        {
-          code: 'production_manager',
-          name: 'Production Manager',
-          description: 'Company-wide production planning, WIP readiness, forecasting, and fair performance analytics',
-        },
-        {
-          code: 'department_supervisor',
-          name: 'Department Supervisor',
-          description: 'Department-scoped workforce supervision, operation assignments, and shift performance tracking',
-        },
-        {
-          code: 'quality_inspector',
-          name: 'Quality Inspector',
-          description: 'Operation and finished product quality inspection, defect tracking, and rework approval',
-        },
-      ];
-      for (const reqRole of requiredAdditionalRoles) {
-        if (!this.data.roles.find(r => r.code === reqRole.code)) {
-          const nextId = this.data.roles.length > 0 ? Math.max(...this.data.roles.map(r => r.id)) + 1 : 5;
-          this.data.roles.push({
-            id: nextId,
-            name: reqRole.name,
-            code: reqRole.code,
-            description: reqRole.description,
-            is_system: true,
-            is_active: true,
-            created_at: now,
-            updated_at: now,
-          });
-          hasChanged = true;
-        }
-      }
     }
 
     // 2b. Initialize Departments collection (zero seed data; departments are created via database CRUD)
@@ -1691,14 +2098,16 @@ class Store {
       { code: 'users.update', name: 'Update User Information (Legacy Alias)', module: 'Users', category: 'action' },
       { code: 'users.delete', name: 'Delete User Accounts', module: 'Users', category: 'action' },
       { code: 'users.disable', name: 'Disable / Deactivate User Accounts', module: 'Users', category: 'action' },
+      { code: 'users.enable', name: 'Enable / Activate User Accounts', module: 'Users', category: 'action' },
 
-      // Roles Module Permissions (View, Create, Edit, Delete, Disable)
+      // Roles Module Permissions (View, Create, Edit, Delete, Disable, Enable)
       { code: 'roles.view', name: 'View System Roles & Permissions', module: 'Roles', category: 'action' },
       { code: 'roles.create', name: 'Create Custom System Roles', module: 'Roles', category: 'action' },
       { code: 'roles.edit', name: 'Edit Roles & Assign Permissions', module: 'Roles', category: 'action' },
       { code: 'roles.update', name: 'Update Roles (Legacy Alias)', module: 'Roles', category: 'action' },
       { code: 'roles.delete', name: 'Delete Custom System Roles', module: 'Roles', category: 'action' },
       { code: 'roles.disable', name: 'Disable / Deactivate Roles', module: 'Roles', category: 'action' },
+      { code: 'roles.enable', name: 'Enable / Activate Roles', module: 'Roles', category: 'action' },
 
       // Permissions Module Permissions (View, Create, Edit, Delete, Disable / Assign)
       { code: 'permissions.view', name: 'View Permission Catalog', module: 'Permissions', category: 'action' },
@@ -1708,12 +2117,14 @@ class Store {
       { code: 'permissions.disable', name: 'Disable Permissions', module: 'Permissions', category: 'action' },
       { code: 'permissions.assign', name: 'Assign Permissions to Roles', module: 'Permissions', category: 'action' },
 
-      // Department Module Permissions (View, Create, Edit, Delete, Disable)
+      // Department Module Permissions (View, Create, Edit, Update, Delete, Enable / Disable)
       { code: 'departments.view', name: 'View Department Directory', module: 'Departments', category: 'action' },
       { code: 'departments.create', name: 'Create Department', module: 'Departments', category: 'action' },
       { code: 'departments.edit', name: 'Edit Department Information', module: 'Departments', category: 'action' },
+      { code: 'departments.update', name: 'Update Department Information', module: 'Departments', category: 'action' },
       { code: 'departments.delete', name: 'Delete Department', module: 'Departments', category: 'action' },
-      { code: 'departments.disable', name: 'Enable / Disable Department', module: 'Departments', category: 'action' },
+      { code: 'departments.disable', name: 'Disable Department', module: 'Departments', category: 'action' },
+      { code: 'departments.enable', name: 'Enable Department', module: 'Departments', category: 'action' },
 
       // Profile Actions
       { code: 'profile.view', name: 'View Own Profile', module: 'Profile', category: 'action' },
@@ -1774,23 +2185,87 @@ class Store {
       { code: 'inventory.import', name: 'Import Inventory Items from Excel', module: 'Inventory', category: 'action' },
       { code: 'inventory.reports.view', name: 'View Inventory Valuation & Movements Reports', module: 'Inventory', category: 'action' },
 
+      // Warehouses Granular Permissions
+      { code: 'warehouses.view', name: 'View Warehouses & Storage Locations', module: 'Warehouses', category: 'action' },
+      { code: 'warehouses.create', name: 'Create and Register Warehouses', module: 'Warehouses', category: 'action' },
+      { code: 'warehouses.edit', name: 'Edit Warehouse Profiles & Settings', module: 'Warehouses', category: 'action' },
+      { code: 'warehouses.delete', name: 'Delete Warehouses', module: 'Warehouses', category: 'action' },
+      { code: 'warehouses.transfer', name: 'Create & Process Warehouse Stock Transfers', module: 'Warehouses', category: 'action' },
+      { code: 'warehouses.verify', name: 'Run Physical Stock Audits & Verification', module: 'Warehouses', category: 'action' },
+
+      // Purchasing, Goods Receipt & Production Granular Permissions
+      { code: 'purchasing.view', name: 'View Purchase Requests & Purchase Orders', module: 'Purchasing', category: 'action' },
+      { code: 'purchasing.create', name: 'Create Purchase Requests & Purchase Orders', module: 'Purchasing', category: 'action' },
+      { code: 'purchasing.edit', name: 'Edit Purchase Requests & Purchase Orders', module: 'Purchasing', category: 'action' },
+      { code: 'purchasing.approve', name: 'Approve or Reject Purchase Orders', module: 'Purchasing', category: 'action' },
+      { code: 'purchasing.delete', name: 'Delete Draft Purchase Orders', module: 'Purchasing', category: 'action' },
+      { code: 'goods_receipt.view', name: 'View Goods Receipt Notes (GRN)', module: 'Goods Receipt', category: 'action' },
+      { code: 'goods_receipt.create', name: 'Create Goods Receipt Notes', module: 'Goods Receipt', category: 'action' },
+      { code: 'goods_receipt.qc', name: 'Perform Goods Receipt Quality Check', module: 'Goods Receipt', category: 'action' },
+      { code: 'goods_receipt.approve', name: 'Approve & Post Goods Receipt to Stock', module: 'Goods Receipt', category: 'action' },
+      { code: 'production.view', name: 'View Work Orders & Production Schedule', module: 'Production', category: 'action' },
+      { code: 'production.manage', name: 'Create, Update & Execute Production Work Orders', module: 'Production', category: 'action' },
+
       // Performance & Operation-Based Manufacturing Engine Permissions
       { code: 'performance.view', name: 'View Live Performance & Work Events', module: 'Performance', category: 'action' },
       { code: 'performance.view_department', name: 'View Department-Scoped Employee Performance Only', module: 'Performance', category: 'action' },
       { code: 'performance.view_self', name: 'View Own Employee Performance & Scores Only', module: 'Performance', category: 'action' },
       { code: 'performance.manage', name: 'Register and Manage Performance Employees', module: 'Performance', category: 'action' },
-      { code: 'performance.simulate', name: 'Simulate Hardware Work Events', module: 'Performance', category: 'action' },
-      { code: 'performance.export', name: 'Export Performance Reports to CSV/Excel/PDF', module: 'Performance', category: 'action' },
-      { code: 'operations.view', name: 'View Operation Master & Product Operation Structures', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.manage', name: 'Create and Edit Manufacturing Operations & Shifts', module: 'Operations Performance', category: 'action' },
+      { code: 'performance.live.view', name: 'View Live Floor Activity Feed', module: 'Performance', category: 'action' },
+      { code: 'performance.reports.view', name: 'View Workforce Performance Reports', module: 'Performance', category: 'action' },
+      { code: 'performance.hardware_test', name: 'Test Hardware Button', module: 'Performance', category: 'action' },
+      { code: 'performance.hardware_config', name: 'Register & Configure Hardware Devices', module: 'Performance', category: 'action' },
+      { code: 'performance.simulate', name: 'Simulate Hardware Work Events (Legacy Alias)', module: 'Performance', category: 'action' },
+      { code: 'performance.export', name: 'Export Performance Reports to Excel or PDF', module: 'Performance', category: 'action' },
+      { code: 'performance.calculations.view', name: 'View Performance Calculation Engine & Cycle Breakdown', module: 'Performance', category: 'action' },
+      { code: 'performance.operations_breakdown.view', name: 'View Operation-Wise Performance Breakdown', module: 'Performance', category: 'action' },
+      { code: 'performance.department_breakdown.view', name: 'View Department & Team Performance Summary', module: 'Performance', category: 'action' },
+      { code: 'performance.flags.view', name: 'View Performance Calculation Flags & Incomplete Records', module: 'Performance', category: 'action' },
+      { code: 'performance.flags.review', name: 'Review & Resolve Performance Calculation Flags and Pauses', module: 'Performance', category: 'action' },
+      { code: 'performance.recalculate', name: 'Trigger & Persist Performance Recalculation Runs', module: 'Performance', category: 'action' },
+      { code: 'performance.thresholds.manage', name: 'Configure Performance Thresholds, Pause Rules & Categories', module: 'Performance', category: 'action' },
+      { code: 'performance.dashboard.view', name: 'View Employee Performance Dashboard', module: 'Performance', category: 'action' },
+      { code: 'performance.employees.view', name: 'View Employee Performance Ranking & Summary', module: 'Performance', category: 'action' },
+      { code: 'performance.employee_details.view', name: 'View Employee Performance Detail Views', module: 'Performance', category: 'action' },
+      { code: 'performance.compare.view', name: 'Compare Between Employees on Performance Dashboard', module: 'Performance', category: 'action' },
+      { code: 'performance.timing_history.view', name: 'View Work Timing, Pause & Flagged History', module: 'Performance', category: 'action' },
+      { code: 'performance.trends.view', name: 'View Performance Trends & Charts', module: 'Performance', category: 'action' },
+      { code: 'performance.incomplete.view', name: 'View Incomplete & Excluded Performance Records', module: 'Performance', category: 'action' },
+      { code: 'performance.categories.view', name: 'View Performance Rating Categories', module: 'Performance', category: 'action' },
+      { code: 'performance.reports.generate', name: 'Generate Employee, Operation, Department & Shift Reports', module: 'Performance', category: 'action' },
+      { code: 'performance.reports.print', name: 'Print Performance Reports', module: 'Performance', category: 'action' },
+      { code: 'performance.calculation_history.view', name: 'View Performance Calculation Run History', module: 'Performance', category: 'action' },
+      { code: 'performance.report_history.view', name: 'View Generated Performance Report History', module: 'Performance', category: 'action' },
+      { code: 'operations.view', name: 'View Operation Master & Product Structures', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.create', name: 'Create Manufacturing Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.edit', name: 'Edit Manufacturing Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.manage', name: 'Create and Edit Manufacturing Operations & Shifts (Legacy Alias)', module: 'Operations Performance', category: 'action' },
       { code: 'operations.shifts.view', name: 'View Manufacturing Shifts & Schedules', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.shifts.manage', name: 'Create, Edit, Activate/Deactivate Shifts & Assign Shift Schedules', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.shifts.manage', name: 'Create, Edit & Assign Manufacturing Shifts', module: 'Operations Performance', category: 'action' },
       { code: 'operations.standard_time.manage', name: 'Manage Operation Standard Times & Version History', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.assignments.manage', name: 'Assign & Transfer Employees Across Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.standard_time.history.view', name: 'View Operation Standard Time History', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.status.manage', name: 'Activate or Deactivate Manufacturing Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.delete', name: 'Delete Unused Manufacturing Operations', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.view', name: 'View Assigned Operations & Roster', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.create', name: 'Create New Operation Assignments', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.edit', name: 'Edit or Reassign Operation Assignments', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.delete', name: 'Cancel or Delete Operation Assignments', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.close', name: 'Close Completed Operation Assignments', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.reopen', name: 'Reopen Closed Operation Assignments', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.assignments.manage', name: 'Full Access to Assign & Transfer Employees Across Operations', module: 'Operations Performance', category: 'action' },
       { code: 'operations.downtime.record', name: 'Start, End, and Record Production Downtime', module: 'Operations Performance', category: 'action' },
       { code: 'operations.downtime.approve', name: 'Approve or Reject Production Downtime Logs', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.view', name: 'View Quality Inspections & Defect History', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.create', name: 'Create New Quality Inspection Records', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.edit', name: 'Edit Open Quality Inspection & Rework Records', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.delete', name: 'Delete Open Quality Inspection Records', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.delete_closed', name: 'Delete Closed Quality Inspection History', module: 'Operations Performance', category: 'action' },
       { code: 'operations.quality.inspect', name: 'Create and Review Quality Inspections & Rework', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.quality.approve', name: 'Record & Approve Operation Quality Inspections & Rework', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.approve', name: 'Approve Quality Inspections & Release Hold Items', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.reject', name: 'Reject Quality Inspections & Place Items on Hold', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.close', name: 'Close Completed Quality Inspections', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.reopen', name: 'Reopen Closed Quality Inspections', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.quality.export', name: 'Export Quality Inspection Reports', module: 'Operations Performance', category: 'action' },
       { code: 'operations.quality.defect_reasons.manage', name: 'Create and Manage Quality Defect Reasons', module: 'Operations Performance', category: 'action' },
       { code: 'operations.quality.final_approve', name: 'Approve Final Assembly Quality Inspection', module: 'Operations Performance', category: 'action' },
       { code: 'operations.production.correct', name: 'Resolve Hardware Exceptions & Correct Production Quantities', module: 'Operations Performance', category: 'action' },
@@ -1798,8 +2273,15 @@ class Store {
       { code: 'operations.overtime.request', name: 'Request, Edit, and Record Employee Overtime', module: 'Operations Performance', category: 'action' },
       { code: 'operations.overtime.approve', name: 'Approve, Reject, or Cancel Employee Overtime', module: 'Operations Performance', category: 'action' },
       { code: 'operations.overtime.manage', name: 'Configure Overtime Policies & Rules', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.readiness.view', name: 'View Group Production & Finished Product Readiness', module: 'Operations Performance', category: 'action' },
-      { code: 'operations.readiness.manage', name: 'Record WIP Transfers, Assembly Consumption & Final QC', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.view', name: 'View Production Readiness & Work-in-Progress', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.create', name: 'Record New Work-in-Progress Transfers', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.edit', name: 'Edit & Adjust Work-in-Progress Quantities', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.delete', name: 'Delete Work-in-Progress Entries', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.approve', name: 'Approve Production Readiness Stages', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.close', name: 'Close Completed Production Readiness Stages', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.reopen', name: 'Reopen Closed Production Readiness Stages', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.export', name: 'Export Production Readiness & WIP Reports', module: 'Operations Performance', category: 'action' },
+      { code: 'operations.readiness.manage', name: 'Full Access to WIP Transfers, Assembly Consumption & Final QC', module: 'Operations Performance', category: 'action' },
       { code: 'operations.forecasts.view', name: 'View Production Forecasting & Bottleneck Reports', module: 'Operations Performance', category: 'action' },
       { code: 'operations.performance.view', name: 'View Fair Performance & Reports Analytics', module: 'Operations Performance', category: 'action' },
       { code: 'operations.rewards.view', name: 'View Best Employee Rankings & Rewards', module: 'Operations Performance', category: 'action' },
@@ -1904,604 +2386,23 @@ class Store {
       }
     }
 
-    // 4. Role Permissions Mapping
-    const existingRolePerms = new Set(this.data.role_permissions.map(rp => `${rp.role}:${rp.permission_code}`));
-
-    const defaultRoleGrants: Record<string, string[]> = {
-      super_admin: permissions.map(p => p.code),
-      admin: [
-        'users.view', 'users.create', 'users.update', 'users.delete',
-        'roles.view', 'roles.create', 'roles.update',
-        'permissions.view', 'permissions.assign',
-        'departments.view', 'departments.create', 'departments.edit', 'departments.delete', 'departments.disable',
-        'profile.view', 'profile.update', 'security.password.change',
-        'dashboard.view', 'menu.dashboard', 'menu.users', 'menu.workforce', 'menu.inventory',
-        'menu.suppliers', 'menu.purchasing', 'menu.goods_receipt', 'menu.reports',
-        'menu.profile', 'menu.change_password', 'action.profile_update',
-        'action.password_change', 'action.users_view',
-        'suppliers.view', 'suppliers.create', 'suppliers.edit', 'suppliers.update', 'suppliers.delete', 'suppliers.disable', 'suppliers.export', 'suppliers.import',
-        'inventory.view', 'inventory.create', 'inventory.edit', 'inventory.update', 'inventory.delete', 'inventory.disable',
-        'inventory.receive', 'inventory.issue', 'inventory.adjust', 'inventory.transfer', 'inventory.reorder',
-        'inventory.export', 'inventory.import', 'inventory.reports.view',
-        'performance.view', 'performance.manage', 'performance.simulate', 'performance.export',
-        'operations.view', 'operations.manage', 'operations.shifts.view', 'operations.shifts.manage',
-        'operations.standard_time.manage', 'operations.assignments.manage',
-        'operations.downtime.record', 'operations.downtime.approve',
-        'operations.quality.inspect', 'operations.quality.approve',
-        'operations.quality.defect_reasons.manage', 'operations.quality.final_approve',
-        'operations.production.correct',
-        'operations.overtime.view', 'operations.overtime.request', 'operations.overtime.approve', 'operations.overtime.manage',
-        'operations.readiness.view', 'operations.readiness.manage', 'operations.forecasts.view',
-        'operations.performance.view', 'operations.rewards.view',
-        'operations.rewards.manage', 'operations.rewards.approve', 'operations.reports.export',
-        'dashboard.employee_summary.view', 'dashboard.production_summary.view', 'dashboard.employee_performance.view',
-        'dashboard.production_forecast.view', 'dashboard.product_readiness.view', 'dashboard.quality_reports.view',
-        'dashboard.rewards.view', 'dashboard.notifications.view', 'dashboard.recent_activity.view',
-        'reports.employee_performance.view', 'reports.production.view', 'reports.quality.view', 'reports.forecast.view',
-        'reports.export.excel', 'reports.export.pdf',
-      ],
-      user: [
-        'profile.view', 'profile.update', 'security.password.change',
-        'dashboard.view', 'menu.dashboard', 'menu.profile', 'menu.change_password',
-        'dashboard.notifications.view',
-        'action.profile_update', 'action.password_change',
-        'suppliers.view', 'suppliers.export',
-        'inventory.view', 'inventory.export', 'inventory.reports.view',
-      ],
-      auditor: [
-        'users.view', 'roles.view', 'permissions.view', 'profile.view',
-        'dashboard.view', 'settings.view', 'menu.dashboard', 'menu.reports',
-        'menu.audit_system', 'menu.settings', 'menu.profile', 'action.users_view',
-        'suppliers.view', 'suppliers.export',
-        'inventory.view', 'inventory.export', 'inventory.reports.view',
-        'performance.view', 'performance.export',
-        'operations.view', 'operations.readiness.view', 'operations.forecasts.view',
-        'operations.performance.view', 'operations.rewards.view', 'operations.reports.export',
-        'dashboard.employee_summary.view', 'dashboard.production_summary.view', 'dashboard.employee_performance.view',
-        'dashboard.production_forecast.view', 'dashboard.product_readiness.view', 'dashboard.quality_reports.view',
-        'dashboard.rewards.view', 'dashboard.notifications.view', 'dashboard.recent_activity.view',
-        'reports.employee_performance.view', 'reports.production.view', 'reports.quality.view', 'reports.forecast.view',
-        'reports.export.excel', 'reports.export.pdf',
-      ],
-      performance_user: [
-        'menu.dashboard',
-        'dashboard.view',
-        'menu.workforce',
-        'performance.view',
-        'performance.manage',
-        'performance.simulate',
-        'performance.export',
-        'operations.view',
-        'operations.assignments.manage',
-        'operations.quality.approve',
-        'operations.readiness.view',
-        'operations.readiness.manage',
-        'operations.forecasts.view',
-        'operations.performance.view',
-        'operations.reports.export',
-        'dashboard.employee_summary.view',
-        'dashboard.production_summary.view',
-        'dashboard.employee_performance.view',
-        'dashboard.product_readiness.view',
-        'dashboard.quality_reports.view',
-        'dashboard.production_forecast.view',
-        'dashboard.notifications.view',
-        'dashboard.recent_activity.view',
-        'reports.employee_performance.view',
-        'reports.production.view',
-        'reports.quality.view',
-        'reports.export.excel',
-        'profile.view',
-        'profile.update',
-        'security.password.change',
-        'menu.profile',
-        'menu.change_password',
-      ],
-    };
-
-    const newOperationalRoleGrants: Record<string, string[]> = {
-      production_manager: [
-        'menu.dashboard', 'dashboard.view', 'menu.workforce',
-        'dashboard.employee_summary.view', 'dashboard.production_summary.view',
-        'dashboard.employee_performance.view', 'dashboard.production_forecast.view',
-        'dashboard.product_readiness.view', 'dashboard.quality_reports.view',
-        'dashboard.rewards.view', 'dashboard.notifications.view', 'dashboard.recent_activity.view',
-        'performance.view', 'performance.export',
-        'operations.view', 'operations.manage', 'operations.shifts.view', 'operations.shifts.manage',
-        'operations.assignments.manage', 'operations.readiness.view', 'operations.readiness.manage',
-        'operations.forecasts.view', 'operations.performance.view', 'operations.rewards.view',
-        'operations.rewards.manage', 'operations.rewards.approve',
-        'operations.reports.export',
-        'reports.employee_performance.view', 'reports.production.view', 'reports.quality.view', 'reports.forecast.view',
-        'reports.export.excel', 'reports.export.pdf',
-        'production.view', 'production.manage',
-        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
-      ],
-      department_supervisor: [
-        'menu.dashboard', 'dashboard.view', 'menu.workforce',
-        'dashboard.employee_summary.view', 'dashboard.production_summary.view',
-        'dashboard.employee_performance.view', 'dashboard.quality_reports.view',
-        'dashboard.notifications.view', 'dashboard.recent_activity.view',
-        'performance.view', 'performance.view_department', 'performance.manage', 'performance.export',
-        'operations.view', 'operations.shifts.view', 'operations.assignments.manage',
-        'operations.downtime.record', 'operations.overtime.view', 'operations.overtime.request',
-        'operations.quality.view', 'operations.performance.view',
-        'reports.employee_performance.view', 'reports.export.excel',
-        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
-      ],
-      quality_inspector: [
-        'menu.dashboard', 'dashboard.view', 'menu.workforce',
-        'dashboard.quality_reports.view', 'dashboard.production_summary.view',
-        'dashboard.notifications.view', 'dashboard.recent_activity.view',
-        'operations.quality.inspect', 'operations.quality.approve', 'operations.quality.view',
-        'operations.quality.defect_reasons.manage', 'operations.quality.final_approve',
-        'operations.readiness.view',
-        'reports.quality.view', 'reports.export.excel',
-        'profile.view', 'profile.update', 'security.password.change', 'menu.profile', 'menu.change_password',
-      ],
-    };
-
+    // 4. Role Permissions Mapping (Super Admin only; zero auto-granted operational roles or menus)
     if (!this.data.role_permissions || !Array.isArray(this.data.role_permissions)) {
       this.data.role_permissions = [];
     }
-    const seededRolesSet = new Set(this.data.role_permissions.map(rp => rp.role));
-    for (const [role, codes] of Object.entries(defaultRoleGrants)) {
-      if (role === 'super_admin' || !seededRolesSet.has(role)) {
-        for (const code of codes) {
-          const key = `${role}:${code}`;
-          if (!existingRolePerms.has(key)) {
-            this.data.role_permissions.push({ role, permission_code: code });
-            existingRolePerms.add(key);
-            hasChanged = true;
-          }
-        }
-      }
-    }
-    for (const [role, codes] of Object.entries(newOperationalRoleGrants)) {
-      if (!seededRolesSet.has(role)) {
-        for (const code of codes) {
-          const key = `${role}:${code}`;
-          if (!existingRolePerms.has(key)) {
-            this.data.role_permissions.push({ role, permission_code: code });
-            existingRolePerms.add(key);
-            hasChanged = true;
-          }
-        }
-      }
-    }
-
-    // One-time idempotent RBAC remediation:
-    // 1. Strip unintended Fair Performance & Best Employee Rewards grants from Standard User ('user')
-    // 2. Grant dedicated operations.performance.view / operations.rewards.view to authorized non-user roles that held legacy access
-    if (!Array.isArray(this.data.rbac_migration_flags)) {
-      this.data.rbac_migration_flags = [];
-    }
-    if (!this.data.rbac_migration_flags.includes('rbac_standard_user_restricted_v1')) {
-      const restrictedForStandardUser = new Set([
-        'dashboard.employee_performance.view',
-        'dashboard.rewards.view',
-        'operations.performance.view',
-        'operations.rewards.view',
-        'operations.rewards.manage',
-        'operations.rewards.approve',
-        'reports.employee_performance.view',
-        'performance.view',
-        'performance.view_department',
-      ]);
-      const beforeCount = this.data.role_permissions.length;
-      this.data.role_permissions = this.data.role_permissions.filter(
-        rp => !(rp.role === 'user' && restrictedForStandardUser.has(rp.permission_code))
-      );
-      if (this.data.role_permissions.length !== beforeCount) {
-        hasChanged = true;
-      }
-
-      const rolePermMap = new Map<string, Set<string>>();
-      for (const rp of this.data.role_permissions) {
-        if (!rolePermMap.has(rp.role)) rolePermMap.set(rp.role, new Set());
-        rolePermMap.get(rp.role)!.add(rp.permission_code);
-      }
-      for (const [roleCode, permSet] of rolePermMap.entries()) {
-        if (roleCode === 'user' || roleCode === 'quality_inspector') continue;
-        if (
-          (permSet.has('dashboard.employee_performance.view') || permSet.has('reports.employee_performance.view')) &&
-          !permSet.has('operations.performance.view')
-        ) {
-          this.data.role_permissions.push({ role: roleCode, permission_code: 'operations.performance.view' });
-          hasChanged = true;
-        }
-        if (
-          (permSet.has('dashboard.rewards.view') ||
-            permSet.has('operations.rewards.manage') ||
-            permSet.has('operations.rewards.approve')) &&
-          !permSet.has('operations.rewards.view')
-        ) {
-          this.data.role_permissions.push({ role: roleCode, permission_code: 'operations.rewards.view' });
-          hasChanged = true;
-        }
-      }
-
-      this.data.rbac_migration_flags.push('rbac_standard_user_restricted_v1');
-      hasChanged = true;
-    }
-
-    // 5. Hierarchical Navigation Menus
-    const menus: NavigationMenuEntity[] = [
-      { id: 1, label: 'Dashboard', icon: 'LayoutDashboard', route: '/dashboard', parent_id: null, display_order: 1, is_active: true, required_permission: 'menu.dashboard', module_tag: 'core', is_implemented: true },
-
-      // Module 3: Administration (Users & Roles)
-      { id: 2, label: 'Administration', icon: 'Shield', route: '/users', parent_id: null, display_order: 2, is_active: true, required_permission: 'users.view', module_tag: 'module3', is_implemented: true },
-      { id: 3, label: 'Users & Employees', icon: 'Users', route: '/users', parent_id: 2, display_order: 1, is_active: true, required_permission: 'users.view', module_tag: 'module3', is_implemented: true },
-      { id: 4, label: 'Roles & Access', icon: 'UserCheck', route: '/roles', parent_id: 2, display_order: 2, is_active: true, required_permission: 'roles.view', module_tag: 'module3', is_implemented: true },
-      { id: 5, label: 'Permissions Catalog', icon: 'Key', route: '/permissions', parent_id: 2, display_order: 3, is_active: true, required_permission: 'permissions.view', module_tag: 'module3', is_implemented: true },
-      { id: 21, label: 'Departments', icon: 'Building', route: '/administration/departments', parent_id: 2, display_order: 4, is_active: true, required_permission: 'departments.view', module_tag: 'module3', is_implemented: true },
-
-      // Planned Modules (Preserved for future extensions)
-      { id: 6, label: 'Workforce & Monitoring', icon: 'Briefcase', route: '/workforce', parent_id: null, display_order: 3, is_active: true, required_permission: 'menu.workforce', module_tag: 'module5', is_implemented: false },
-
-      // Module 6: Inventory Management (Active & Implemented)
-      { id: 7, label: 'Inventory Management', icon: 'Package', route: '/inventory', parent_id: null, display_order: 4, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 71, label: 'Inventory Dashboard', icon: 'LayoutDashboard', route: '/inventory/dashboard', parent_id: 7, display_order: 1, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 72, label: 'Items / Products', icon: 'Package', route: '/inventory/items', parent_id: 7, display_order: 2, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 73, label: 'Categories & Units', icon: 'FolderTree', route: '/inventory/categories', parent_id: 7, display_order: 3, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 74, label: 'Warehouses / Locations', icon: 'Building2', route: '/inventory/warehouses', parent_id: 7, display_order: 4, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 75, label: 'Stock Operations', icon: 'ArrowLeftRight', route: '/inventory/operations', parent_id: 7, display_order: 5, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 76, label: 'Stock Movements', icon: 'TrendingUp', route: '/inventory/movements', parent_id: 7, display_order: 6, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 77, label: 'Low Stock Alerts', icon: 'AlertTriangle', route: '/inventory/alerts', parent_id: 7, display_order: 7, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 80, label: 'Reorders & Negotiations', icon: 'ShoppingCart', route: '/inventory/reorders', parent_id: 7, display_order: 8, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-      { id: 78, label: 'Reports & Valuation', icon: 'PieChart', route: '/inventory/reports', parent_id: 7, display_order: 9, is_active: true, required_permission: 'inventory.reports.view', module_tag: 'module6', is_implemented: true },
-      { id: 79, label: 'Import / Export', icon: 'FileSpreadsheet', route: '/inventory/import-export', parent_id: 7, display_order: 10, is_active: true, required_permission: 'inventory.view', module_tag: 'module6', is_implemented: true },
-
-      // Module 7: Supplier Management (Active & Implemented)
-      { id: 8, label: 'Supplier Management', icon: 'Truck', route: '/suppliers/directory', parent_id: null, display_order: 5, is_active: true, required_permission: 'suppliers.view', module_tag: 'module7', is_implemented: true },
-      { id: 81, label: 'Suppliers Directory', icon: 'Building2', route: '/suppliers/directory', parent_id: 8, display_order: 1, is_active: true, required_permission: 'suppliers.view', module_tag: 'module7', is_implemented: true },
-
-      { id: 9, label: 'Purchase Requests', icon: 'ShoppingCart', route: '/purchasing', parent_id: null, display_order: 6, is_active: true, required_permission: 'menu.purchasing', module_tag: 'module8', is_implemented: false },
-      { id: 10, label: 'Goods Receipt', icon: 'ClipboardCheck', route: '/goods-receipt', parent_id: null, display_order: 7, is_active: true, required_permission: 'menu.goods_receipt', module_tag: 'module9', is_implemented: false },
-      { id: 11, label: 'Reports & Analytics', icon: 'PieChart', route: '/reports', parent_id: null, display_order: 8, is_active: true, required_permission: 'menu.reports', module_tag: 'module10', is_implemented: false },
-
-      // Settings
-      { id: 12, label: 'Settings', icon: 'Settings', route: '/settings', parent_id: null, display_order: 9, is_active: true, required_permission: 'menu.settings', module_tag: 'core', is_implemented: true },
-      { id: 13, label: 'General Settings', icon: 'SlidersHorizontal', route: '/settings/general', parent_id: 12, display_order: 1, is_active: true, required_permission: 'menu.settings', module_tag: 'core', is_implemented: true },
-      { id: 14, label: 'Audit Trail', icon: 'ShieldCheck', route: '/settings/audit-trail', parent_id: 12, display_order: 2, is_active: true, required_permission: 'menu.settings', module_tag: 'core', is_implemented: true },
-      { id: 15, label: 'Active Sessions', icon: 'Smartphone', route: '/settings/sessions', parent_id: 12, display_order: 3, is_active: true, required_permission: 'menu.settings', module_tag: 'core', is_implemented: true },
-      { id: 16, label: 'Database Backups', icon: 'Database', route: '/settings/backups', parent_id: 12, display_order: 4, is_active: true, required_permission: 'menu.settings', module_tag: 'core', is_implemented: true },
-
-      // Profile
-      { id: 17, label: 'My Profile', icon: 'User', route: '/profile', parent_id: null, display_order: 10, is_active: true, required_permission: 'menu.profile', module_tag: 'core', is_implemented: true },
-      { id: 18, label: 'Change Password', icon: 'KeyRound', route: '/change-password', parent_id: null, display_order: 11, is_active: true, required_permission: 'menu.change_password', module_tag: 'core', is_implemented: true },
-    ];
-
-    if (!this.data.navigation_menus || this.data.navigation_menus.length === 0) {
-      this.data.navigation_menus = menus;
-      hasChanged = true;
-    }
-
-    // Ensure Departments submenu is active under Administration
-    const deptMenu = this.data.navigation_menus.find(m => m.id === 21 || m.route === '/administration/departments');
-    if (!deptMenu) {
-      this.data.navigation_menus.push({
-        id: 21,
-        label: 'Departments',
-        icon: 'Building',
-        route: '/administration/departments',
-        parent_id: 2,
-        display_order: 4,
-        is_active: true,
-        required_permission: 'departments.view',
-        module_tag: 'module3',
-        is_implemented: true,
-      });
-      hasChanged = true;
-    } else {
-      deptMenu.id = 21;
-      deptMenu.label = 'Departments';
-      deptMenu.icon = 'Building';
-      deptMenu.route = '/administration/departments';
-      deptMenu.parent_id = 2;
-      deptMenu.display_order = 4;
-      deptMenu.is_active = true;
-      deptMenu.required_permission = 'departments.view';
-      deptMenu.is_implemented = true;
-      hasChanged = true;
-    }
-
-    // Ensure Workforce & Monitoring Performance Management hierarchy is active
-    const wfParent = this.data.navigation_menus.find(m => m.id === 6);
-    if (wfParent) {
-      wfParent.is_implemented = true;
-      wfParent.route = '/workforce/performance/live';
-      hasChanged = true;
-    }
-
-    if (!this.data.navigation_menus.some(m => m.id === 60)) {
-      this.data.navigation_menus.push({
-        id: 60,
-        label: 'Performance Management',
-        icon: 'TrendingUp',
-        route: '/workforce/performance/live',
-        parent_id: 6,
-        display_order: 1,
-        is_active: true,
-        required_permission: 'menu.workforce',
-        module_tag: 'module5',
-        is_implemented: true,
-      });
-      hasChanged = true;
-    }
-
-    // Subitem 1: Employee Registration
-    if (!this.data.navigation_menus.some(m => m.id === 601)) {
-      this.data.navigation_menus.push({
-        id: 601,
-        label: 'Employee Registration',
-        icon: 'UserCheck',
-        route: '/workforce/performance/registration',
-        parent_id: 60,
-        display_order: 1,
-        is_active: true,
-        required_permission: 'menu.workforce',
-        module_tag: 'module5',
-        is_implemented: true,
-      });
-      hasChanged = true;
-    }
-
-    // Subitem 2: Live Performance
-    const liveMenu = this.data.navigation_menus.find(m => m.id === 61);
-    if (!liveMenu) {
-      this.data.navigation_menus.push({
-        id: 61,
-        label: 'Live Performance',
-        icon: 'Monitor',
-        route: '/workforce/performance/live',
-        parent_id: 60,
-        display_order: 2,
-        is_active: true,
-        required_permission: 'menu.workforce',
-        module_tag: 'module5',
-        is_implemented: true,
-      });
-      hasChanged = true;
-    } else {
-      liveMenu.display_order = 2;
-    }
-
-    // Subitem 3: Performance Reports
-    const repMenu = this.data.navigation_menus.find(m => m.id === 62);
-    if (!repMenu) {
-      this.data.navigation_menus.push({
-        id: 62,
-        label: 'Performance Reports',
-        icon: 'BarChart2',
-        route: '/workforce/performance/reports',
-        parent_id: 60,
-        display_order: 3,
-        is_active: true,
-        required_permission: 'menu.workforce',
-        module_tag: 'module5',
-        is_implemented: true,
-      });
-      hasChanged = true;
-    } else {
-      repMenu.display_order = 3;
-    }
-
-    // Subitems 4–10: Phase 1 Operations, Quality, Readiness, Forecasting & Rewards (Sidebar Navigation ONLY)
-    const opsSubmenus: NavigationMenuEntity[] = [
-      { id: 63, label: 'Fair Performance & Reports', icon: 'Activity', route: '/workforce/operations-engine', parent_id: 60, display_order: 4, is_active: true, required_permission: 'operations.performance.view', module_tag: 'module5', is_implemented: true },
-      { id: 631, label: 'Operations & Product BOM', icon: 'Cog', route: '/workforce/operations-engine/operations', parent_id: 60, display_order: 5, is_active: true, required_permission: 'operations.view', module_tag: 'module5', is_implemented: true },
-      { id: 632, label: 'Assign Operations', icon: 'ClipboardCheck', route: '/workforce/operations-engine/assignments', parent_id: 60, display_order: 6, is_active: true, required_permission: 'operations.assignments.manage', module_tag: 'module5', is_implemented: true },
-      { id: 633, label: 'Quality Inspection', icon: 'ShieldCheck', route: '/workforce/operations-engine/quality', parent_id: 60, display_order: 7, is_active: true, required_permission: 'operations.quality.approve', module_tag: 'module5', is_implemented: true },
-      { id: 64, label: 'Production Readiness & WIP', icon: 'PackageCheck', route: '/workforce/operations-engine/readiness', parent_id: 60, display_order: 8, is_active: true, required_permission: 'operations.readiness.view', module_tag: 'module5', is_implemented: true },
-      { id: 65, label: 'Forecasting & Bottlenecks', icon: 'TrendingUp', route: '/workforce/operations-engine/forecasting', parent_id: 60, display_order: 9, is_active: true, required_permission: 'operations.forecasts.view', module_tag: 'module5', is_implemented: true },
-      { id: 66, label: 'Best Employee & Rewards', icon: 'Trophy', route: '/workforce/operations-engine/rewards', parent_id: 60, display_order: 10, is_active: true, required_permission: 'operations.rewards.view', module_tag: 'module5', is_implemented: true },
-    ];
-    for (const sub of opsSubmenus) {
-      const existing = this.data.navigation_menus.find(m => m.id === sub.id || (m.parent_id === 60 && m.route === sub.route));
-      if (existing) {
-        existing.id = sub.id;
-        existing.label = sub.label;
-        existing.icon = sub.icon;
-        existing.route = sub.route;
-        existing.parent_id = 60;
-        existing.display_order = sub.display_order;
-        existing.is_active = true;
-        existing.required_permission = sub.required_permission;
-        existing.module_tag = sub.module_tag;
-        existing.is_implemented = true;
-        hasChanged = true;
-      } else {
-        this.data.navigation_menus.push(sub);
+    const existingRolePerms = new Set(this.data.role_permissions.map(rp => `${rp.role}:${rp.permission_code}`));
+    for (const p of permissions) {
+      const key = `super_admin:${p.code}`;
+      if (!existingRolePerms.has(key)) {
+        this.data.role_permissions.push({ role: 'super_admin', permission_code: p.code });
+        existingRolePerms.add(key);
         hasChanged = true;
       }
     }
 
-    // Ensure Parent Settings route is /settings/general
-    const m12 = this.data.navigation_menus.find(m => m.id === 12);
-    if (m12) {
-      m12.route = '/settings/general';
-      m12.label = 'Settings';
-      m12.icon = 'Settings';
-      m12.required_permission = 'settings.view';
-      hasChanged = true;
-    }
-
-    // Required 12 Settings Categories in Exact Specified Order
-    const requiredSettingsSubmenus: NavigationMenuEntity[] = [
-      { id: 13, label: 'General Settings', icon: 'SlidersHorizontal', route: '/settings/general', parent_id: 12, display_order: 1, is_active: true, required_permission: 'settings.general.view', module_tag: 'core', is_implemented: true },
-      { id: 121, label: 'Regional Settings', icon: 'Globe', route: '/settings/regional', parent_id: 12, display_order: 2, is_active: true, required_permission: 'settings.regional.view', module_tag: 'core', is_implemented: true },
-      { id: 122, label: 'Email & SMTP Settings', icon: 'Mail', route: '/settings/email-smtp', parent_id: 12, display_order: 3, is_active: true, required_permission: 'settings.email.view', module_tag: 'core', is_implemented: true },
-      { id: 124, label: 'Notification Settings', icon: 'Bell', route: '/settings/notifications', parent_id: 12, display_order: 4, is_active: true, required_permission: 'settings.notifications.view', module_tag: 'core', is_implemented: true },
-      { id: 125, label: 'Branding Settings', icon: 'Sparkles', route: '/settings/branding', parent_id: 12, display_order: 5, is_active: true, required_permission: 'settings.branding.view', module_tag: 'core', is_implemented: true },
-      { id: 126, label: 'Application Preferences', icon: 'Sliders', route: '/settings/application-preferences', parent_id: 12, display_order: 6, is_active: true, required_permission: 'settings.preferences.view', module_tag: 'core', is_implemented: true },
-      { id: 127, label: 'Workforce Settings', icon: 'Briefcase', route: '/settings/workforce', parent_id: 12, display_order: 7, is_active: true, required_permission: 'settings.workforce.view', module_tag: 'core', is_implemented: true },
-      { id: 128, label: 'Supplier Settings', icon: 'Truck', route: '/settings/supplier', parent_id: 12, display_order: 8, is_active: true, required_permission: 'settings.supplier.view', module_tag: 'core', is_implemented: true },
-      { id: 123, label: 'Security Settings', icon: 'KeyRound', route: '/settings/security', parent_id: 12, display_order: 9, is_active: true, required_permission: 'settings.security.view', module_tag: 'core', is_implemented: true },
-      { id: 129, label: 'Security Center', icon: 'ShieldAlert', route: '/security-center', parent_id: 12, display_order: 10, is_active: true, required_permission: 'settings.security.view', module_tag: 'core', is_implemented: true },
-      { id: 14, label: 'Audit Trail', icon: 'ShieldCheck', route: '/settings/audit-trail', parent_id: 12, display_order: 11, is_active: true, required_permission: 'settings.audit.view', module_tag: 'core', is_implemented: true },
-      { id: 15, label: 'Active Sessions', icon: 'Smartphone', route: '/settings/active-sessions', parent_id: 12, display_order: 12, is_active: true, required_permission: 'settings.sessions.view', module_tag: 'core', is_implemented: true },
-      { id: 16, label: 'Database Backups', icon: 'Database', route: '/settings/database-backups', parent_id: 12, display_order: 13, is_active: true, required_permission: 'settings.backups.view', module_tag: 'core', is_implemented: true },
-    ];
-
-    for (const sub of requiredSettingsSubmenus) {
-      const existing = this.data.navigation_menus.find(m => m.id === sub.id || (m.parent_id === 12 && m.route === sub.route));
-      if (existing) {
-        existing.id = sub.id;
-        existing.label = sub.label;
-        existing.icon = sub.icon;
-        existing.route = sub.route;
-        existing.parent_id = 12;
-        existing.display_order = sub.display_order;
-        existing.is_active = true;
-        existing.required_permission = sub.required_permission;
-        existing.is_implemented = true;
-        hasChanged = true;
-      } else {
-        this.data.navigation_menus.push(sub);
-        hasChanged = true;
-      }
-    }
-
-    // 6. Ensure Supplier Management submenus (Section 9)
-    const m8 = this.data.navigation_menus.find(m => m.id === 8);
-    if (m8) {
-      m8.label = 'Supplier Management';
-      m8.route = '/suppliers/directory';
-      m8.icon = 'Truck';
-      m8.required_permission = 'suppliers.view';
-      m8.is_implemented = true;
-      hasChanged = true;
-    }
-
-    const supplierSubmenus: NavigationMenuEntity[] = [
-      { id: 81, label: 'Supplier Directory', icon: 'Building2', route: '/suppliers/directory', parent_id: 8, display_order: 1, is_active: true, required_permission: 'suppliers.view', module_tag: 'module7', is_implemented: true },
-      { id: 82, label: 'Purchase Requests', icon: 'ShoppingCart', route: '/suppliers/purchase-requests', parent_id: 8, display_order: 2, is_active: true, required_permission: 'menu.purchasing', module_tag: 'module7', is_implemented: true },
-      { id: 83, label: 'Supplier Approvals', icon: 'CheckSquare', route: '/suppliers/approvals', parent_id: 8, display_order: 3, is_active: true, required_permission: 'suppliers.view', module_tag: 'module7', is_implemented: true },
-      { id: 84, label: 'Email Conversations', icon: 'MessageSquare', route: '/suppliers/conversations', parent_id: 8, display_order: 4, is_active: true, required_permission: 'suppliers.view', module_tag: 'module7', is_implemented: true },
-    ];
-
-    for (const sub of supplierSubmenus) {
-      const existing = this.data.navigation_menus.find(m => m.id === sub.id || (m.parent_id === 8 && m.route === sub.route));
-      if (existing) {
-        existing.id = sub.id;
-        existing.label = sub.label;
-        existing.icon = sub.icon;
-        existing.route = sub.route;
-        existing.parent_id = 8;
-        existing.display_order = sub.display_order;
-        existing.is_active = true;
-        existing.required_permission = sub.required_permission;
-        existing.is_implemented = true;
-        hasChanged = true;
-      } else {
-        this.data.navigation_menus.push(sub);
-        hasChanged = true;
-      }
-    }
-
-    // 7. Ensure Warehouse Management menu & submenus (Section 9)
-    let m90 = this.data.navigation_menus.find(m => m.id === 90);
-    if (!m90) {
-      m90 = {
-        id: 90,
-        label: 'Warehouse Management',
-        icon: 'Building2',
-        route: '/warehouses/dashboard',
-        parent_id: null,
-        display_order: 6,
-        is_active: true,
-        required_permission: 'inventory.view',
-        module_tag: 'module8',
-        is_implemented: true,
-      };
-      this.data.navigation_menus.push(m90);
-      hasChanged = true;
-    } else {
-      m90.label = 'Warehouse Management';
-      m90.route = '/warehouses/dashboard';
-      m90.icon = 'Building2';
-      m90.required_permission = 'inventory.view';
-      m90.is_implemented = true;
-      hasChanged = true;
-    }
-
-    const warehouseSubmenus: NavigationMenuEntity[] = [
-      { id: 91, label: 'Warehouse Dashboard', icon: 'LayoutDashboard', route: '/warehouses/dashboard', parent_id: 90, display_order: 1, is_active: true, required_permission: 'inventory.view', module_tag: 'module8', is_implemented: true },
-      { id: 92, label: 'Warehouse Directory', icon: 'Building2', route: '/warehouses/directory', parent_id: 90, display_order: 2, is_active: true, required_permission: 'inventory.view', module_tag: 'module8', is_implemented: true },
-      { id: 93, label: 'Warehouse Stock', icon: 'Package', route: '/warehouses/stock', parent_id: 90, display_order: 3, is_active: true, required_permission: 'inventory.view', module_tag: 'module8', is_implemented: true },
-      { id: 94, label: 'Transfers', icon: 'ArrowLeftRight', route: '/warehouses/transfers', parent_id: 90, display_order: 4, is_active: true, required_permission: 'inventory.transfer', module_tag: 'module8', is_implemented: true },
-      { id: 95, label: 'Stock Verification', icon: 'ClipboardCheck', route: '/warehouses/stock-verification', parent_id: 90, display_order: 5, is_active: true, required_permission: 'inventory.adjust', module_tag: 'module8', is_implemented: true },
-    ];
-
-    for (const sub of warehouseSubmenus) {
-      const existing = this.data.navigation_menus.find(m => m.id === sub.id || (m.parent_id === 90 && m.route === sub.route));
-      if (existing) {
-        existing.id = sub.id;
-        existing.label = sub.label;
-        existing.icon = sub.icon;
-        existing.route = sub.route;
-        existing.parent_id = 90;
-        existing.display_order = sub.display_order;
-        existing.is_active = true;
-        existing.required_permission = sub.required_permission;
-        existing.is_implemented = true;
-        hasChanged = true;
-      } else {
-        this.data.navigation_menus.push(sub);
-        hasChanged = true;
-      }
-    }
-
-    // 8. Activate Complete NEXORA ERP Modules (Purchase, Goods Receiving, Product/BOM, Production, Readiness, Reporting & Analytics)
-    const m9 = this.data.navigation_menus.find(m => m.id === 9);
-    if (m9) {
-      m9.label = 'Purchase Management';
-      m9.route = '/purchasing';
-      m9.icon = 'ShoppingCart';
-      m9.display_order = 7;
-      m9.is_active = true;
-      m9.is_implemented = true;
-      hasChanged = true;
-    }
-    const m10 = this.data.navigation_menus.find(m => m.id === 10);
-    if (m10) {
-      m10.label = 'Goods Receiving';
-      m10.route = '/goods-receipt';
-      m10.icon = 'ClipboardCheck';
-      m10.display_order = 8;
-      m10.is_active = true;
-      m10.is_implemented = true;
-      hasChanged = true;
-    }
-    const m11 = this.data.navigation_menus.find(m => m.id === 11);
-    if (m11) {
-      m11.label = 'Reporting & Analytics';
-      m11.route = '/reports';
-      m11.icon = 'PieChart';
-      m11.display_order = 11;
-      m11.is_active = true;
-      m11.is_implemented = true;
-      hasChanged = true;
-    }
-
-    const erpExtendedMenus: NavigationMenuEntity[] = [
-      { id: 100, label: 'Product Management', icon: 'Layers', route: '/products', parent_id: null, display_order: 9, is_active: true, required_permission: 'inventory.view', module_tag: 'module_products', is_implemented: true },
-      { id: 105, label: 'Production Management', icon: 'Sliders', route: '/production', parent_id: null, display_order: 10, is_active: true, required_permission: 'inventory.view', module_tag: 'module_production', is_implemented: true },
-      { id: 106, label: 'Work Orders & Progress', icon: 'CheckSquare', route: '/production', parent_id: 105, display_order: 1, is_active: true, required_permission: 'inventory.view', module_tag: 'module_production', is_implemented: true },
-      { id: 107, label: 'Product Readiness', icon: 'TrendingUp', route: '/production/readiness', parent_id: 105, display_order: 2, is_active: true, required_permission: 'inventory.view', module_tag: 'module_readiness', is_implemented: true },
-    ];
-
-    for (const item of erpExtendedMenus) {
-      const existing = this.data.navigation_menus.find(m => m.id === item.id);
-      if (existing) {
-        Object.assign(existing, item);
-        hasChanged = true;
-      } else {
-        this.data.navigation_menus.push(item);
-        hasChanged = true;
-      }
-    }
+    // 5. Canonical Hierarchical Navigation Menus (aligned with shared 3-level RBAC catalog)
+    this.data.navigation_menus = buildFlattenedMenuCatalog();
+    hasChanged = true;
 
     const isDbCliScript = Boolean(
       process.argv[1] &&
@@ -2566,13 +2467,23 @@ class Store {
       } catch {}
     }
 
-    const primaryRole = String(pgRow.role || (pgRoles && pgRoles[0]) || 'user');
-    const resolvedRoles =
-      pgRoles && pgRoles.length > 0
-        ? pgRoles
-        : Array.isArray(pgRow.roles) && pgRow.roles.length > 0
-        ? pgRow.roles
-        : [primaryRole];
+    const explicitPgRoles = Array.isArray(pgRoles)
+      ? Array.from(new Set(pgRoles.map(r => String(r || '').trim()).filter(Boolean)))
+      : undefined;
+    const rowRole = String(pgRow.role || '').trim();
+    const rowRoles: string[] | undefined = Array.isArray(pgRow.roles)
+      ? Array.from(new Set<string>(pgRow.roles.map((r: any) => String(r || '').trim()).filter(Boolean)))
+      : undefined;
+
+    const resolvedRoles: string[] =
+      explicitPgRoles !== undefined
+        ? explicitPgRoles
+        : rowRoles !== undefined
+        ? rowRoles
+        : rowRole
+        ? [rowRole]
+        : [];
+    const primaryRole: string = resolvedRoles[0] || (explicitPgRoles !== undefined ? '' : rowRole) || '';
 
     const existingIdx = this.data.users.findIndex(
       u =>
@@ -2593,6 +2504,18 @@ class Store {
       username: cleanUsername || existing?.username || (cleanEmail ? cleanEmail.split('@')[0] : ''),
       phone: String(pgRow.phone ?? existing?.phone ?? ''),
       department: String(pgRow.department ?? existing?.department ?? ''),
+      role_type:
+        pgRow.role_type !== undefined
+          ? (pgRow.role_type ? String(pgRow.role_type).trim() : undefined)
+          : existing?.role_type,
+      reports_to_user_id:
+        pgRow.reports_to_user_id !== undefined
+          ? pgRow.reports_to_user_id === null || pgRow.reports_to_user_id === ''
+            ? null
+            : Number.isFinite(Number(pgRow.reports_to_user_id))
+            ? Number(pgRow.reports_to_user_id)
+            : null
+          : existing?.reports_to_user_id ?? null,
       profile_picture: String(pgRow.profile_picture ?? existing?.profile_picture ?? ''),
       password_hash: String(pgRow.password_hash || existing?.password_hash || ''),
       password_history:
@@ -2600,9 +2523,26 @@ class Store {
           ? passwordHistory
           : existing?.password_history || (pgRow.password_hash ? [String(pgRow.password_hash)] : []),
       role: primaryRole,
-      roles: resolvedRoles.length > 0 ? resolvedRoles : existing?.roles || [primaryRole],
+      roles: resolvedRoles,
       is_active: pgRow.is_active !== undefined ? Boolean(pgRow.is_active) : existing?.is_active ?? true,
       is_verified: pgRow.is_verified !== undefined ? Boolean(pgRow.is_verified) : existing?.is_verified ?? true,
+      account_status: deriveAccountStatus({
+        account_status: pgRow.account_status ?? existing?.account_status,
+        is_active: pgRow.is_active !== undefined ? Boolean(pgRow.is_active) : existing?.is_active ?? true,
+        is_verified: pgRow.is_verified !== undefined ? Boolean(pgRow.is_verified) : existing?.is_verified ?? true,
+        is_locked: pgRow.is_locked !== undefined ? Boolean(pgRow.is_locked) : existing?.is_locked ?? false,
+        locked_until: pgRow.locked_until ? new Date(pgRow.locked_until).toISOString() : pgRow.locked_until === null ? null : existing?.locked_until ?? null,
+      }),
+      activated_at: pgRow.activated_at
+        ? new Date(pgRow.activated_at).toISOString()
+        : pgRow.activated_at === null
+        ? null
+        : existing?.activated_at ?? null,
+      activation_email_sent_at: pgRow.activation_email_sent_at
+        ? new Date(pgRow.activation_email_sent_at).toISOString()
+        : pgRow.activation_email_sent_at === null
+        ? null
+        : existing?.activation_email_sent_at ?? null,
       is_locked: pgRow.is_locked !== undefined ? Boolean(pgRow.is_locked) : existing?.is_locked ?? false,
       locked_until: pgRow.locked_until ? new Date(pgRow.locked_until).toISOString() : pgRow.locked_until === null ? null : existing?.locked_until ?? null,
       failed_login_count:
@@ -2632,12 +2572,27 @@ class Store {
       // Remove any duplicate entry claiming pgId if ID was realigned
       if (oldId !== pgId) {
         this.data.users = this.data.users.filter((u, idx) => idx === existingIdx || u.id !== pgId);
-        // Realign in-memory reset tokens and sessions referencing oldId
+        // Realign in-memory reset tokens, sessions, and per-user access overrides referencing oldId
         for (const t of this.data.password_reset_tokens || []) {
           if (t.user_id === oldId) t.user_id = pgId;
         }
         for (const s of this.data.user_sessions || []) {
           if (s.user_id === oldId) s.user_id = pgId;
+        }
+        for (const up of this.data.user_permissions || []) {
+          if (up.user_id === oldId) up.user_id = pgId;
+        }
+        for (const um of this.data.user_menus || []) {
+          if (um.user_id === oldId) um.user_id = pgId;
+        }
+        for (const us of this.data.user_data_scopes || []) {
+          if (us.user_id === oldId) us.user_id = pgId;
+        }
+        for (const other of this.data.users || []) {
+          if (other.reports_to_user_id === oldId) other.reports_to_user_id = pgId;
+        }
+        for (const r of this.data.roles || []) {
+          if (r.reports_to_user_id === oldId) r.reports_to_user_id = pgId;
         }
       }
       const finalIdx = this.data.users.findIndex(u => u === existing || u.id === oldId);
@@ -2670,6 +2625,9 @@ class Store {
       username: (rest.username || '').trim().toLowerCase(),
       is_locked: rest.is_locked ?? false,
       locked_until: rest.locked_until ?? null,
+      account_status: rest.account_status ?? deriveAccountStatus(rest),
+      activated_at: rest.activated_at ?? (rest.is_verified && rest.is_active ? now : null),
+      activation_email_sent_at: rest.activation_email_sent_at ?? null,
       failed_login_count: rest.failed_login_count ?? 0,
       failed_login_attempts: rest.failed_login_attempts ?? 0,
       created_at: now,
@@ -2710,17 +2668,32 @@ class Store {
       normalizedFields.username = normalizedFields.username.trim().toLowerCase();
     }
 
-    if (normalizedFields.roles && normalizedFields.roles.length > 0) {
-      if (!normalizedFields.role) {
-        normalizedFields.role = normalizedFields.roles[0];
-      }
-    } else if (normalizedFields.role && (!normalizedFields.roles || normalizedFields.roles.length === 0)) {
-      normalizedFields.roles = [normalizedFields.role];
+    if (normalizedFields.roles !== undefined) {
+      const cleanRoles = Array.from(new Set(normalizedFields.roles.map(r => String(r || '').trim()).filter(Boolean)));
+      normalizedFields.roles = cleanRoles;
+      normalizedFields.role = cleanRoles.length > 0 ? (normalizedFields.role && cleanRoles.includes(normalizedFields.role) ? normalizedFields.role : cleanRoles[0]) : '';
+    } else if (normalizedFields.role !== undefined) {
+      const cleanRole = String(normalizedFields.role || '').trim();
+      normalizedFields.role = cleanRole;
+      normalizedFields.roles = cleanRole ? [cleanRole] : [];
     }
 
     Object.assign(user, normalizedFields);
     if (normalizedFields.first_name || normalizedFields.last_name) {
       user.name = `${user.first_name || ''} ${user.last_name || ''}`.trim();
+    }
+    if (
+      normalizedFields.account_status === undefined &&
+      (normalizedFields.is_active !== undefined ||
+        normalizedFields.is_verified !== undefined ||
+        normalizedFields.is_locked !== undefined)
+    ) {
+      user.account_status = deriveAccountStatus({
+        is_active: user.is_active,
+        is_verified: user.is_verified,
+        is_locked: user.is_locked,
+        locked_until: user.locked_until,
+      });
     }
     this.save();
     return user;
@@ -2742,6 +2715,17 @@ class Store {
 
     this.data.users = this.data.users.filter(u => u.id !== id);
     this.data.user_sessions = this.data.user_sessions.filter(s => s.user_id !== id);
+    this.data.user_permissions = (this.data.user_permissions || []).filter(up => up.user_id !== id);
+    this.data.user_menus = (this.data.user_menus || []).filter(um => um.user_id !== id);
+    this.data.user_data_scopes = (this.data.user_data_scopes || []).filter(us => us.user_id !== id);
+    for (const other of this.data.users) {
+      if (other.reports_to_user_id === id) other.reports_to_user_id = null;
+    }
+    for (const r of this.data.roles || []) {
+      if (r.reports_to_user_id === id) {
+        r.reports_to_user_id = null;
+      }
+    }
     this.save();
     return { success: true, message: 'User deleted successfully.' };
   }
@@ -2753,8 +2737,19 @@ class Store {
   public searchUsers(query?: string, role?: string, status?: string): UserEntity[] {
     return this.data.users.filter(u => {
       if (status && status !== 'all') {
-        const isActive = status === 'active';
-        if (u.is_active !== isActive) return false;
+        const norm = status.trim().toLowerCase();
+        const acctStatus = deriveAccountStatus(u);
+        if (norm === 'pending_activation' || norm === 'pending') {
+          if (acctStatus !== 'pending_activation') return false;
+        } else if (norm === 'locked') {
+          if (acctStatus !== 'locked') return false;
+        } else if (norm === 'disabled') {
+          if (acctStatus !== 'disabled') return false;
+        } else if (norm === 'inactive') {
+          if (acctStatus === 'active') return false;
+        } else if (norm === 'active') {
+          if (acctStatus !== 'active') return false;
+        }
       }
       if (role && role !== 'all') {
         const hasRole = u.role === role || (u.roles && u.roles.includes(role));
@@ -2792,6 +2787,64 @@ class Store {
     return this.data.roles.find(r => r.code === code);
   }
 
+  public getRoleTypeOptions(): string[] {
+    const seen = new Map<string, string>();
+    const addValue = (raw?: string | null) => {
+      const cleaned = typeof raw === 'string' ? raw.trim() : '';
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) seen.set(key, cleaned);
+    };
+
+    for (const r of this.data.roles || []) {
+      addValue(r.role_type);
+    }
+    for (const u of this.data.users || []) {
+      addValue(u.role_type);
+    }
+    for (const r of this.data.roles || []) {
+      if (r.is_active !== false) addValue(r.name);
+    }
+
+    const configured = this.getEffectiveSetting('role_types')?.value;
+    if (configured && configured.trim()) {
+      try {
+        const parsed = JSON.parse(configured);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) addValue(String(item || ''));
+        }
+      } catch {
+        for (const item of configured.split(',')) addValue(item);
+      }
+    }
+
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }
+
+  public isPermissionExplicitlyDenied(userId: number, permissionCode: string): boolean {
+    const target = String(permissionCode || '').trim().toLowerCase();
+    if (!target) return false;
+    return (this.data.user_permissions || []).some(
+      up => up.user_id === userId && up.effect === 'deny' && String(up.permission_code || '').trim().toLowerCase() === target
+    );
+  }
+
+  public resolveUserSummary(
+    userId?: number | null
+  ): { id: number; name: string; email: string; department: string } | null {
+    if (userId === undefined || userId === null) return null;
+    const numericId = Number(userId);
+    if (!Number.isInteger(numericId) || numericId <= 0) return null;
+    const user = this.findUserById(numericId);
+    if (!user) return null;
+    return {
+      id: user.id,
+      name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.name || user.username || user.email,
+      email: user.email || '',
+      department: user.department || '',
+    };
+  }
+
   public createRole(role: Omit<RoleEntity, 'id' | 'created_at' | 'updated_at'>, permissions: string[] = []): RoleEntity {
     const id = (this.data.roles.length > 0 ? Math.max(...this.data.roles.map(r => r.id)) : 0) + 1;
     const now = new Date().toISOString();
@@ -2819,18 +2872,80 @@ class Store {
       if (!pool) return;
       void pool
         .query(
-          `INSERT INTO roles (id, code, name, description, is_system, is_active, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+          `INSERT INTO roles (id, code, name, description, department, role_type, reports_to, reports_to_user_id, work_scope, is_system, is_active, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
            ON CONFLICT (id) DO UPDATE
            SET code = EXCLUDED.code,
                name = EXCLUDED.name,
                description = EXCLUDED.description,
+               department = EXCLUDED.department,
+               role_type = EXCLUDED.role_type,
+               reports_to = EXCLUDED.reports_to,
+               reports_to_user_id = EXCLUDED.reports_to_user_id,
+               work_scope = EXCLUDED.work_scope,
                is_system = EXCLUDED.is_system,
                is_active = EXCLUDED.is_active,
                updated_at = NOW()`,
-          [role.id, role.code, role.name, role.description || '', Boolean(role.is_system), role.is_active !== false]
+          [
+            role.id,
+            role.code,
+            role.name,
+            role.description || '',
+            role.department || null,
+            role.role_type || null,
+            role.reports_to || null,
+            role.reports_to_user_id ?? null,
+            role.work_scope || null,
+            Boolean(role.is_system),
+            role.is_active !== false,
+          ]
         )
-        .catch(() => {});
+        .catch(() =>
+          pool
+            .query(
+              `INSERT INTO roles (id, code, name, description, department, role_type, reports_to, work_scope, is_system, is_active, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+               ON CONFLICT (id) DO UPDATE
+               SET code = EXCLUDED.code,
+                   name = EXCLUDED.name,
+                   description = EXCLUDED.description,
+                   department = EXCLUDED.department,
+                   role_type = EXCLUDED.role_type,
+                   reports_to = EXCLUDED.reports_to,
+                   work_scope = EXCLUDED.work_scope,
+                   is_system = EXCLUDED.is_system,
+                   is_active = EXCLUDED.is_active,
+                   updated_at = NOW()`,
+              [
+                role.id,
+                role.code,
+                role.name,
+                role.description || '',
+                role.department || null,
+                role.role_type || null,
+                role.reports_to || null,
+                role.work_scope || null,
+                Boolean(role.is_system),
+                role.is_active !== false,
+              ]
+            )
+            .catch(() =>
+              pool
+                .query(
+                  `INSERT INTO roles (id, code, name, description, is_system, is_active, created_at, updated_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+                   ON CONFLICT (id) DO UPDATE
+                   SET code = EXCLUDED.code,
+                       name = EXCLUDED.name,
+                       description = EXCLUDED.description,
+                       is_system = EXCLUDED.is_system,
+                       is_active = EXCLUDED.is_active,
+                       updated_at = NOW()`,
+                  [role.id, role.code, role.name, role.description || '', Boolean(role.is_system), role.is_active !== false]
+                )
+                .catch(() => {})
+            )
+        );
     } catch {}
   }
 
@@ -2839,20 +2954,75 @@ class Store {
     try {
       const pool = getPool();
       if (!pool) return;
+      const advanceSequence = () =>
+        pool
+          .query(
+            `SELECT setval(
+               pg_get_serial_sequence('public.departments', 'id')::regclass,
+               GREATEST(
+                 $1::bigint,
+                 COALESCE((SELECT CASE WHEN is_called THEN last_value ELSE GREATEST(last_value - 1, 0) END FROM public.departments_id_seq), 0)
+               ),
+               TRUE
+             )`,
+            [dept.id]
+          )
+          .catch(() => {});
+
       void pool
         .query(
-          `INSERT INTO departments (id, code, name, description, status, is_active, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+          `INSERT INTO departments (id, code, name, description, email, mobile_no, status, is_active, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
            ON CONFLICT (id) DO UPDATE
-           SET code = EXCLUDED.code,
+           SET code = CASE WHEN departments.code IS NULL OR TRIM(departments.code) = '' THEN EXCLUDED.code ELSE departments.code END,
                name = EXCLUDED.name,
                description = EXCLUDED.description,
+               email = EXCLUDED.email,
+               mobile_no = EXCLUDED.mobile_no,
                status = EXCLUDED.status,
                is_active = EXCLUDED.is_active,
                updated_at = NOW()`,
-          [dept.id, dept.code, dept.name, dept.description || '', dept.status || 'active', dept.status !== 'disabled']
+          [
+            dept.id,
+            dept.code,
+            dept.name,
+            dept.description || '',
+            dept.email || '',
+            dept.mobile_no || '',
+            dept.status || 'active',
+            dept.status !== 'disabled',
+          ]
         )
-        .catch(() => {});
+        .then(() => advanceSequence())
+        .catch((err: any) => {
+          // If email/mobile_no columns are not yet added (pre-migration 018), still sync core columns safely
+          if (err?.code === '42703') {
+            console.warn('[Departments Sync] Missing email/mobile_no columns on public.departments; run "npm run db:update" to apply migration 018.');
+            return pool
+              .query(
+                `INSERT INTO departments (id, code, name, description, status, is_active, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+                 ON CONFLICT (id) DO UPDATE
+                 SET code = CASE WHEN departments.code IS NULL OR TRIM(departments.code) = '' THEN EXCLUDED.code ELSE departments.code END,
+                     name = EXCLUDED.name,
+                     description = EXCLUDED.description,
+                     status = EXCLUDED.status,
+                     is_active = EXCLUDED.is_active,
+                     updated_at = NOW()`,
+                [
+                  dept.id,
+                  dept.code,
+                  dept.name,
+                  dept.description || '',
+                  dept.status || 'active',
+                  dept.status !== 'disabled',
+                ]
+              )
+              .then(() => advanceSequence())
+              .catch(() => {});
+          }
+          return undefined;
+        });
     } catch {}
   }
 
@@ -2879,17 +3049,20 @@ class Store {
     const role = this.getRoleById(id);
     if (!role) return { success: false, message: 'Role not found.' };
 
-    if (role.is_system || ['super_admin', 'admin', 'user'].includes(role.code)) {
+    if (role.code === 'super_admin') {
       return { success: false, message: `System-critical role '${role.name}' cannot be deleted.` };
     }
 
-    const assignedUsers = this.data.users.filter(u => u.role === role.code).length;
+    const assignedUsers = this.data.users.filter(
+      u => u.role === role.code || (Array.isArray(u.roles) && u.roles.includes(role.code))
+    ).length;
     if (assignedUsers > 0) {
       return { success: false, message: `Cannot delete role '${role.name}': assigned to ${assignedUsers} user(s).` };
     }
 
     this.data.roles = this.data.roles.filter(r => r.id !== id);
     this.data.role_permissions = this.data.role_permissions.filter(rp => rp.role !== role.code);
+    this.data.role_menus = (this.data.role_menus || []).filter(rm => rm.role !== role.code);
     this.save();
     return { success: true, message: `Role '${role.name}' deleted successfully.` };
   }
@@ -2900,7 +3073,8 @@ class Store {
     let list = [...this.data.departments];
 
     if (options?.status && options.status !== 'all') {
-      list = list.filter(d => d.status === options.status);
+      const normalizedStatus = options.status === 'inactive' ? 'disabled' : options.status;
+      list = list.filter(d => d.status === normalizedStatus);
     }
 
     if (options?.search && options.search.trim()) {
@@ -2908,7 +3082,9 @@ class Store {
       list = list.filter(d =>
         d.name.toLowerCase().includes(q) ||
         d.code.toLowerCase().includes(q) ||
-        (d.description && d.description.toLowerCase().includes(q))
+        (d.description && d.description.toLowerCase().includes(q)) ||
+        (d.email && d.email.toLowerCase().includes(q)) ||
+        (d.mobile_no && d.mobile_no.toLowerCase().includes(q))
       );
     }
 
@@ -2918,18 +3094,29 @@ class Store {
       ).length;
       return {
         ...dept,
+        email: dept.email || '',
+        mobile_no: dept.mobile_no || '',
+        is_active: dept.status !== 'disabled',
         employee_count,
       };
     });
   }
 
-  public getDepartmentById(id: number): DepartmentEntity | undefined {
-    return (this.data.departments || []).find(d => d.id === id);
+  public getDepartmentIdHighWater(): number {
+    const currentMax = (this.data.departments || []).reduce((max, d) => Math.max(max, Number(d.id) || 0), 0);
+    const seq = Number(this.data.department_id_seq || 0);
+    return Math.max(Number.isFinite(seq) && seq > 0 ? seq : 0, currentMax);
+  }
+
+  public getDepartmentById(id: number): (DepartmentEntity & { is_active: boolean }) | undefined {
+    const dept = (this.data.departments || []).find(d => d.id === id);
+    if (!dept) return undefined;
+    return { ...dept, email: dept.email || '', mobile_no: dept.mobile_no || '', is_active: dept.status !== 'disabled' };
   }
 
   public getDepartmentByCode(code: string): DepartmentEntity | undefined {
     const clean = code.trim().toLowerCase();
-    return (this.data.departments || []).find(d => d.code.trim().toLowerCase() === clean);
+    return (this.data.departments || []).find(d => String(d.code || '').trim().toLowerCase() === clean);
   }
 
   public getDepartmentByName(name: string): DepartmentEntity | undefined {
@@ -2939,60 +3126,108 @@ class Store {
 
   public getDepartmentEmployeeCount(deptNameOrCode: string): number {
     const clean = deptNameOrCode.trim().toLowerCase();
-    return (this.data.users || []).filter(u =>
-      u.department && (u.department.trim().toLowerCase() === clean || (this.getDepartmentByCode(clean)?.name.toLowerCase() === u.department.trim().toLowerCase()))
+    if (!clean) return 0;
+    const matched = this.getDepartmentByName(clean) || this.getDepartmentByCode(clean);
+    const targets = new Set<string>([clean]);
+    if (matched) {
+      if (matched.name) targets.add(matched.name.trim().toLowerCase());
+      if (matched.code) targets.add(matched.code.trim().toLowerCase());
+    }
+    return (this.data.users || []).filter(
+      u => u.department && targets.has(u.department.trim().toLowerCase())
     ).length;
   }
 
-  public createDepartment(dept: { code: string; name: string; description?: string; status?: 'active' | 'disabled' }): DepartmentEntity {
+  public createDepartment(
+    dept: {
+      id?: number;
+      code?: string;
+      name: string;
+      description?: string;
+      email?: string;
+      mobile_no?: string;
+      status?: 'active' | 'disabled';
+    },
+    options?: { skipPgSync?: boolean }
+  ): DepartmentEntity {
     if (!this.data.departments) this.data.departments = [];
-    const cleanCode = dept.code.trim().toUpperCase();
     const cleanName = dept.name.trim();
-
-    if (this.getDepartmentByCode(cleanCode)) {
-      throw new Error(`A department with code '${cleanCode}' already exists.`);
+    if (!cleanName) {
+      throw new Error('Department name is required.');
     }
+
     if (this.getDepartmentByName(cleanName)) {
       throw new Error(`A department with name '${cleanName}' already exists.`);
     }
 
-    const nextId = (this.data.departments.length > 0 ? Math.max(...this.data.departments.map(d => d.id)) : 0) + 1;
+    const currentMax = this.data.departments.reduce((max, d) => Math.max(max, Number(d.id) || 0), 0);
+    const highWater = Math.max(Number(this.data.department_id_seq || 0), currentMax);
+
+    let nextId: number;
+    if (typeof dept.id === 'number' && Number.isInteger(dept.id) && dept.id > 0) {
+      if (this.data.departments.some(d => d.id === dept.id)) {
+        throw new Error(`A department with ID '${dept.id}' already exists.`);
+      }
+      nextId = dept.id;
+    } else {
+      nextId = highWater + 1;
+      // Advance monotonic ID if a legacy manual code happened to equal DPT-0 + nextId
+      while (this.getDepartmentByCode(formatDepartmentCode(nextId))) {
+        nextId += 1;
+      }
+    }
+
+    // Always generate the code from the assigned ID using DPT-0 + DepartmentID (ignore manual code input)
+    const generatedCode = formatDepartmentCode(nextId);
+    if (this.getDepartmentByCode(generatedCode)) {
+      throw new Error(`A department with code '${generatedCode}' already exists.`);
+    }
+
+    this.data.department_id_seq = Math.max(highWater, nextId);
     const now = new Date().toISOString();
     const newDept: DepartmentEntity = {
       id: nextId,
-      code: cleanCode,
+      code: generatedCode,
       name: cleanName,
       description: (dept.description || '').trim(),
-      status: dept.status || 'active',
+      email: (dept.email || '').trim().toLowerCase(),
+      mobile_no: (dept.mobile_no || '').trim(),
+      status: dept.status === 'disabled' ? 'disabled' : 'active',
       created_at: now,
       updated_at: now,
     };
 
     this.data.departments.push(newDept);
     this.save();
-    this.syncDepartmentToRelationalPg(newDept);
-    return newDept;
+    if (!options?.skipPgSync) {
+      this.syncDepartmentToRelationalPg(newDept);
+    }
+    return { ...newDept, is_active: newDept.status !== 'disabled' } as DepartmentEntity & { is_active: boolean };
   }
 
   public updateDepartment(id: number, data: Partial<DepartmentEntity>): DepartmentEntity | undefined {
-    const dept = this.getDepartmentById(id);
+    const dept = (this.data.departments || []).find(d => d.id === id);
     if (!dept) return undefined;
 
-    if (data.code && data.code.trim().toUpperCase() !== dept.code) {
-      const existing = this.getDepartmentByCode(data.code);
-      if (existing && existing.id !== id) {
-        throw new Error(`A department with code '${data.code.trim().toUpperCase()}' already exists.`);
+    // Department Code is immutable once assigned; safely backfill only if missing on a legacy record
+    if (!dept.code || !String(dept.code).trim()) {
+      const candidate = formatDepartmentCode(dept.id);
+      if (!this.getDepartmentByCode(candidate)) {
+        dept.code = candidate;
       }
-      dept.code = data.code.trim().toUpperCase();
     }
 
-    if (data.name && data.name.trim() !== dept.name) {
-      const existing = this.getDepartmentByName(data.name);
+    if (data.name !== undefined && data.name.trim() !== dept.name) {
+      const cleanName = data.name.trim();
+      if (!cleanName) {
+        throw new Error('Department name is required.');
+      }
+      const existing = this.getDepartmentByName(cleanName);
       if (existing && existing.id !== id) {
-        throw new Error(`A department with name '${data.name.trim()}' already exists.`);
+        throw new Error(`A department with name '${cleanName}' already exists.`);
       }
       const oldName = dept.name;
-      dept.name = data.name.trim();
+      dept.name = cleanName;
       // Update assigned users department string if name changed
       for (const u of this.data.users) {
         if (u.department === oldName) {
@@ -3005,14 +3240,22 @@ class Store {
       dept.description = data.description.trim();
     }
 
+    if (data.email !== undefined) {
+      dept.email = data.email.trim().toLowerCase();
+    }
+
+    if (data.mobile_no !== undefined) {
+      dept.mobile_no = data.mobile_no.trim();
+    }
+
     if (data.status !== undefined) {
-      dept.status = data.status;
+      dept.status = data.status === 'disabled' ? 'disabled' : 'active';
     }
 
     dept.updated_at = new Date().toISOString();
     this.save();
     this.syncDepartmentToRelationalPg(dept);
-    return dept;
+    return { ...dept, email: dept.email || '', mobile_no: dept.mobile_no || '', is_active: dept.status !== 'disabled' } as DepartmentEntity & { is_active: boolean };
   }
 
   public toggleDepartmentStatus(id: number, status: 'active' | 'disabled'): DepartmentEntity | undefined {
@@ -3020,7 +3263,7 @@ class Store {
   }
 
   public deleteDepartment(id: number): { success: boolean; message: string } {
-    const dept = this.getDepartmentById(id);
+    const dept = (this.data.departments || []).find(d => d.id === id);
     if (!dept) {
       return { success: false, message: 'Department not found.' };
     }
@@ -3036,6 +3279,8 @@ class Store {
       };
     }
 
+    // Preserve monotonic high-water mark so deleted IDs and DPT-0 + id codes are never reused
+    this.data.department_id_seq = Math.max(Number(this.data.department_id_seq || 0), dept.id);
     this.data.departments = this.data.departments.filter(d => d.id !== id);
     this.save();
     return { success: true, message: `Department '${dept.name}' deleted successfully.` };
@@ -3058,36 +3303,368 @@ class Store {
   public setRolePermissions(roleCode: string, permissions: string[]): boolean {
     const role = this.getRoleByCode(roleCode);
     if (!role) return false;
+    const unique = Array.from(new Set(permissions.map(p => String(p || '').trim()).filter(Boolean)));
     this.data.role_permissions = this.data.role_permissions.filter(rp => rp.role !== roleCode);
-    for (const p of permissions) {
+    for (const p of unique) {
       this.data.role_permissions.push({ role: roleCode, permission_code: p });
     }
     this.save();
     return true;
   }
 
-  public getUserEffectivePermissions(user: UserEntity): string[] {
-    if (user.role === 'super_admin' || (user.roles && user.roles.includes('super_admin'))) {
-      return ['*'];
+  public getRoleMenus(roleCode: string): string[] {
+    if (roleCode === 'super_admin') {
+      return getAllMenuCatalogEntries().map(m => m.menu_key);
     }
-    const userRoles = [user.role, ...(user.roles || [])].filter(Boolean);
-    const perms = new Set<string>();
-    for (const rCode of userRoles) {
+    return Array.from(
+      new Set(
+        (this.data.role_menus || [])
+          .filter(rm => rm.role === roleCode)
+          .map(rm => rm.menu_key)
+      )
+    );
+  }
+
+  public setRoleMenus(roleCode: string, menuKeys: string[]): boolean {
+    const role = this.getRoleByCode(roleCode);
+    if (!role) return false;
+    const unique = Array.from(new Set(menuKeys.map(k => String(k || '').trim()).filter(Boolean)));
+    if (!Array.isArray(this.data.role_menus)) this.data.role_menus = [];
+    this.data.role_menus = this.data.role_menus.filter(rm => rm.role !== roleCode);
+    for (const mk of unique) {
+      this.data.role_menus.push({ role: roleCode, menu_key: mk });
+    }
+    this.save();
+    return true;
+  }
+
+  public getUserActiveRoles(user: UserEntity): string[] {
+    const raw = [user.role, ...(user.roles || [])]
+      .map(r => String(r || '').trim())
+      .filter(Boolean);
+    const active: string[] = [];
+    for (const rCode of raw) {
       const roleObj = this.getRoleByCode(rCode);
-      if (roleObj && roleObj.is_active) {
-        const rPerms = this.data.role_permissions.filter(rp => rp.role === rCode);
-        for (const rp of rPerms) {
-          perms.add(rp.permission_code);
-          // If update exists, also allow edit and vice versa
-          if (rp.permission_code.endsWith('.update')) {
-            perms.add(rp.permission_code.replace('.update', '.edit'));
-          } else if (rp.permission_code.endsWith('.edit')) {
-            perms.add(rp.permission_code.replace('.edit', '.update'));
-          }
-        }
+      if (roleObj && roleObj.is_active !== false && !active.includes(rCode)) {
+        active.push(rCode);
       }
     }
+    return active;
+  }
+
+  public getUserPermissionOverrides(userId: number): UserPermissionOverride[] {
+    return (this.data.user_permissions || []).filter(up => up.user_id === userId).map(up => ({ ...up }));
+  }
+
+  public getUserMenuOverrides(userId: number): UserMenuOverride[] {
+    return (this.data.user_menus || []).filter(um => um.user_id === userId).map(um => ({ ...um }));
+  }
+
+  public getUserDataScope(userId: number): UserDataScope | null {
+    const found = (this.data.user_data_scopes || []).find(us => us.user_id === userId);
+    if (!found) return null;
+    return {
+      ...found,
+      department_ids: [...(found.department_ids || [])],
+      department_names: [...(found.department_names || [])],
+      team_names: [...(found.team_names || [])],
+      line_names: [...(found.line_names || [])],
+      employee_ids: [...(found.employee_ids || [])],
+      operation_ids: [...(found.operation_ids || [])],
+    };
+  }
+
+  public hasUserAccessOverrides(userId: number): boolean {
+    return (
+      (this.data.user_permissions || []).some(up => up.user_id === userId) ||
+      (this.data.user_menus || []).some(um => um.user_id === userId) ||
+      (this.data.user_data_scopes || []).some(us => us.user_id === userId)
+    );
+  }
+
+  public setUserAccessOverrides(params: {
+    userId: number;
+    permissionOverrides?: Array<{ permission_code: string; effect: 'allow' | 'deny' }>;
+    menuOverrides?: Array<{ menu_key: string; effect: 'allow' | 'deny' }>;
+    dataScope?: Omit<UserDataScope, 'user_id' | 'updated_at'> | null;
+    actorUserId?: number | null;
+  }): void {
+    const now = new Date().toISOString();
+    if (!Array.isArray(this.data.user_permissions)) this.data.user_permissions = [];
+    if (!Array.isArray(this.data.user_menus)) this.data.user_menus = [];
+    if (!Array.isArray(this.data.user_data_scopes)) this.data.user_data_scopes = [];
+
+    if (params.permissionOverrides !== undefined) {
+      this.data.user_permissions = this.data.user_permissions.filter(up => up.user_id !== params.userId);
+      const seen = new Map<string, 'allow' | 'deny'>();
+      for (const item of params.permissionOverrides) {
+        const code = String(item.permission_code || '').trim();
+        if (!code || (item.effect !== 'allow' && item.effect !== 'deny')) continue;
+        seen.set(code, item.effect);
+      }
+      for (const [permission_code, effect] of seen.entries()) {
+        this.data.user_permissions.push({
+          user_id: params.userId,
+          permission_code,
+          effect,
+          granted_by: params.actorUserId ?? null,
+          updated_at: now,
+        });
+      }
+    }
+
+    if (params.menuOverrides !== undefined) {
+      this.data.user_menus = this.data.user_menus.filter(um => um.user_id !== params.userId);
+      const seen = new Map<string, 'allow' | 'deny'>();
+      for (const item of params.menuOverrides) {
+        const key = String(item.menu_key || '').trim();
+        if (!key || (item.effect !== 'allow' && item.effect !== 'deny')) continue;
+        seen.set(key, item.effect);
+      }
+      for (const [menu_key, effect] of seen.entries()) {
+        this.data.user_menus.push({
+          user_id: params.userId,
+          menu_key,
+          effect,
+          granted_by: params.actorUserId ?? null,
+          updated_at: now,
+        });
+      }
+    }
+
+    if (params.dataScope !== undefined) {
+      this.data.user_data_scopes = this.data.user_data_scopes.filter(us => us.user_id !== params.userId);
+      if (params.dataScope !== null) {
+        const validModes: ScopeMode[] = ['company', 'department', 'team', 'line', 'employees', 'self'];
+        const scope_mode: ScopeMode = validModes.includes(params.dataScope.scope_mode)
+          ? params.dataScope.scope_mode
+          : 'department';
+        this.data.user_data_scopes.push({
+          user_id: params.userId,
+          scope_mode,
+          department_ids: Array.from(new Set((params.dataScope.department_ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0))),
+          department_names: Array.from(new Set((params.dataScope.department_names || []).map(s => String(s || '').trim()).filter(Boolean))),
+          team_names: Array.from(new Set((params.dataScope.team_names || []).map(s => String(s || '').trim()).filter(Boolean))),
+          line_names: Array.from(new Set((params.dataScope.line_names || []).map(s => String(s || '').trim()).filter(Boolean))),
+          employee_ids: Array.from(new Set((params.dataScope.employee_ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0))),
+          operation_ids: Array.from(new Set((params.dataScope.operation_ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0))),
+          updated_by: params.actorUserId ?? null,
+          updated_at: now,
+        });
+      }
+    }
+
+    this.save();
+  }
+
+  public async syncUserAccessToPostgres(pool: ReturnType<typeof getPool>, userId: number): Promise<void> {
+    if (!pool || process.env.DISABLE_PG_FOR_TESTS === 'true') return;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`DELETE FROM user_permissions WHERE user_id = $1`, [userId]);
+      for (const up of this.getUserPermissionOverrides(userId)) {
+        await client.query(
+          `INSERT INTO user_permissions (user_id, permission_code, effect, granted_by, updated_at)
+           VALUES ($1, $2, $3, $4, NOW())
+           ON CONFLICT (user_id, permission_code) DO UPDATE SET effect = EXCLUDED.effect, granted_by = EXCLUDED.granted_by, updated_at = NOW()`,
+          [userId, up.permission_code, up.effect, up.granted_by ?? null]
+        );
+      }
+      await client.query(`DELETE FROM user_menus WHERE user_id = $1`, [userId]);
+      for (const um of this.getUserMenuOverrides(userId)) {
+        await client.query(
+          `INSERT INTO user_menus (user_id, menu_key, effect, granted_by, updated_at)
+           VALUES ($1, $2, $3, $4, NOW())
+           ON CONFLICT (user_id, menu_key) DO UPDATE SET effect = EXCLUDED.effect, granted_by = EXCLUDED.granted_by, updated_at = NOW()`,
+          [userId, um.menu_key, um.effect, um.granted_by ?? null]
+        );
+      }
+      const scope = this.getUserDataScope(userId);
+      if (scope) {
+        await client.query(
+          `INSERT INTO user_data_scopes (user_id, scope_mode, department_ids, department_names, team_names, line_names, employee_ids, operation_ids, updated_by, updated_at)
+           VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             scope_mode = EXCLUDED.scope_mode,
+             department_ids = EXCLUDED.department_ids,
+             department_names = EXCLUDED.department_names,
+             team_names = EXCLUDED.team_names,
+             line_names = EXCLUDED.line_names,
+             employee_ids = EXCLUDED.employee_ids,
+             operation_ids = EXCLUDED.operation_ids,
+             updated_by = EXCLUDED.updated_by,
+             updated_at = NOW()`,
+          [
+            userId,
+            scope.scope_mode,
+            JSON.stringify(scope.department_ids),
+            JSON.stringify(scope.department_names),
+            JSON.stringify(scope.team_names),
+            JSON.stringify(scope.line_names),
+            JSON.stringify(scope.employee_ids),
+            JSON.stringify(scope.operation_ids),
+            scope.updated_by ?? null,
+          ]
+        );
+      } else {
+        await client.query(`DELETE FROM user_data_scopes WHERE user_id = $1`, [userId]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  public getSupervisorEvaluationWeights(): SupervisorEvaluationWeights {
+    try {
+      const setting = this.getEffectiveSetting('supervisor_evaluation_weights');
+      const raw = setting?.value;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const w: SupervisorEvaluationWeights = {
+        production_target: Number(parsed?.production_target ?? DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS.production_target),
+        stitching_quality: Number(parsed?.stitching_quality ?? DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS.stitching_quality),
+        employee_productivity: Number(parsed?.employee_productivity ?? DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS.employee_productivity),
+        on_time_completion: Number(parsed?.on_time_completion ?? DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS.on_time_completion),
+        workforce_management: Number(parsed?.workforce_management ?? DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS.workforce_management),
+      };
+      const total =
+        w.production_target +
+        w.stitching_quality +
+        w.employee_productivity +
+        w.on_time_completion +
+        w.workforce_management;
+      if (Math.abs(total - 100) <= 0.01 && Object.values(w).every(v => Number.isFinite(v) && v >= 0)) {
+        return w;
+      }
+    } catch {}
+    return { ...DEFAULT_SUPERVISOR_EVALUATION_WEIGHTS };
+  }
+
+  public getUserEffectiveMenus(user: UserEntity): string[] {
+    const activeRoles = this.getUserActiveRoles(user);
+    if (activeRoles.length === 0) {
+      return [];
+    }
+    if (activeRoles.includes('super_admin')) {
+      return getAllMenuCatalogEntries().map(m => m.menu_key);
+    }
+    const menus = new Set<string>();
+    for (const rCode of activeRoles) {
+      for (const mk of this.getRoleMenus(rCode)) {
+        menus.add(mk);
+      }
+    }
+    const overrides = (this.data.user_menus || []).filter(um => um.user_id === user.id);
+    for (const ov of overrides) {
+      if (ov.effect === 'allow') menus.add(ov.menu_key);
+    }
+    for (const ov of overrides) {
+      if (ov.effect === 'deny') menus.delete(ov.menu_key);
+    }
+    return Array.from(menus);
+  }
+
+  public getUserEffectivePermissions(user: UserEntity): string[] {
+    const activeRoles = this.getUserActiveRoles(user);
+    if (activeRoles.length === 0) {
+      return [];
+    }
+    if (activeRoles.includes('super_admin')) {
+      return ['*'];
+    }
+    const perms = new Set<string>();
+    const addWithAlias = (code: string) => {
+      if (SUPER_ADMIN_ONLY_PERMISSIONS.has(code)) return;
+      perms.add(code);
+      if (code.endsWith('.update')) {
+        const alias = code.replace('.update', '.edit');
+        if (!SUPER_ADMIN_ONLY_PERMISSIONS.has(alias)) perms.add(alias);
+      } else if (code.endsWith('.edit')) {
+        const alias = code.replace('.edit', '.update');
+        if (!SUPER_ADMIN_ONLY_PERMISSIONS.has(alias)) perms.add(alias);
+      }
+    };
+    const removeWithAlias = (code: string) => {
+      perms.delete(code);
+      if (code.endsWith('.update')) perms.delete(code.replace('.update', '.edit'));
+      else if (code.endsWith('.edit')) perms.delete(code.replace('.edit', '.update'));
+    };
+
+    for (const rCode of activeRoles) {
+      const rPerms = this.data.role_permissions.filter(rp => rp.role === rCode);
+      for (const rp of rPerms) {
+        addWithAlias(rp.permission_code);
+      }
+    }
+    const overrides = (this.data.user_permissions || []).filter(up => up.user_id === user.id);
+    for (const ov of overrides) {
+      if (ov.effect === 'allow') addWithAlias(ov.permission_code);
+    }
+    for (const ov of overrides) {
+      if (ov.effect === 'deny') removeWithAlias(ov.permission_code);
+    }
     return Array.from(perms);
+  }
+
+  public logRbacPermissionAudit(entry: Omit<RbacPermissionAuditEntry, 'id' | 'created_at'>): RbacPermissionAuditEntry {
+    if (!Array.isArray(this.data.rbac_permission_audit_logs)) {
+      this.data.rbac_permission_audit_logs = [];
+    }
+    const nextId =
+      (this.data.rbac_permission_audit_logs.length > 0
+        ? Math.max(...this.data.rbac_permission_audit_logs.map(a => a.id))
+        : 0) + 1;
+    const record: RbacPermissionAuditEntry = {
+      id: nextId,
+      ...entry,
+      created_at: new Date().toISOString(),
+    };
+    this.data.rbac_permission_audit_logs.unshift(record);
+    if (this.data.rbac_permission_audit_logs.length > 300) {
+      this.data.rbac_permission_audit_logs = this.data.rbac_permission_audit_logs.slice(0, 300);
+    }
+    this.save();
+
+    if (process.env.DATABASE_URL && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
+      try {
+        const pool = getPool();
+        void pool
+          .query(
+            `INSERT INTO rbac_permission_audit_logs (
+               actor_user_id, actor_email, target_type, target_id, target_code,
+               action, previous_state, new_state, ip_address, created_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,NOW())`,
+            [
+              record.actor_user_id,
+              record.actor_email,
+              record.target_type,
+              record.target_id,
+              record.target_code,
+              record.action,
+              JSON.stringify(record.previous_state ?? null),
+              JSON.stringify(record.new_state ?? null),
+              record.ip_address || '',
+            ]
+          )
+          .catch(() => {});
+      } catch {}
+    }
+
+    return record;
+  }
+
+  public getRbacPermissionAuditLogs(options?: { target_code?: string; limit?: number }): RbacPermissionAuditEntry[] {
+    let logs = [...(this.data.rbac_permission_audit_logs || [])];
+    if (options?.target_code) {
+      const code = options.target_code.trim().toLowerCase();
+      logs = logs.filter(l => (l.target_code || '').toLowerCase() === code);
+    }
+    const limit = Math.min(Math.max(Number(options?.limit || 100), 1), 300);
+    return logs.slice(0, limit);
   }
 
   // --- Navigation Menus ---
@@ -3699,11 +4276,11 @@ class Store {
   }
 
   // --- Password Reset Tokens (Security & Recovery) ---
-  public createPasswordResetToken(userId: number, tokenHash: string, expiresAt: Date): PasswordResetTokenEntity {
+  public createPasswordResetToken(userId: number, tokenHash: string, expiresAt: Date, createdAt?: Date): PasswordResetTokenEntity {
     if (!this.data.password_reset_tokens) {
       this.data.password_reset_tokens = [];
     }
-    const nowIso = new Date().toISOString();
+    const nowIso = (createdAt instanceof Date ? createdAt : new Date()).toISOString();
     // Invalidate prior unused tokens for this user
     for (const t of this.data.password_reset_tokens) {
       if (t.user_id === userId && !t.used_at) {

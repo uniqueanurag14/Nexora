@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   TrendingUp,
   AlertTriangle,
@@ -39,6 +40,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
   canManageReadiness,
   canApproveQc,
 }) => {
+  const { confirm } = useConfirm();
   const [orders, setOrders] = useState<any[]>([]);
   const [forecasts, setForecasts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -295,6 +297,15 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
   };
 
   const handleDeleteHoliday = async (id: number) => {
+    const confirmed = await confirm({
+      title: 'Delete Holiday?',
+      message: 'Are you sure you want to delete this holiday entry?',
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     const res = await api.operationsEngine.deleteHoliday(id);
     if (!res.success) {
       setError(res.message || 'Failed to delete holiday.');
@@ -341,7 +352,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
       setError(res.message || 'Failed to record forecast snapshot.');
       return;
     }
-    setNotice('Forecast vs. actual accuracy snapshot saved to PostgreSQL.');
+    setNotice('Forecast vs. actual accuracy snapshot saved.');
     if (showForecastHistory) {
       const hRes = await api.operationsEngine.getForecastHistory();
       if (hRes.success && Array.isArray(hRes.data)) setForecastHistory(hRes.data);
@@ -643,7 +654,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
 
         {assembleOrder && canManageReadiness && (
           <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-            <form onSubmit={handleRecordAssembly} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs">
+            <form onSubmit={handleRecordAssembly} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -693,7 +704,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
 
         {transferOrder && canManageReadiness && (
           <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-            <form onSubmit={handleTransferWip} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs">
+            <form onSubmit={handleTransferWip} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -752,7 +763,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
 
         {adjustOrder && canManageReadiness && (
           <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-            <form onSubmit={handleAdjustWip} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs">
+            <form onSubmit={handleAdjustWip} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3.5 shadow-xl text-xs max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -811,7 +822,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
 
         {finalQcTarget && canApproveQc && (
           <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-            <form onSubmit={handleSubmitFinalQc} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-lg p-5 space-y-3.5 shadow-xl text-xs">
+            <form onSubmit={handleSubmitFinalQc} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-lg p-5 space-y-3.5 shadow-xl text-xs max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -882,7 +893,7 @@ export const ReadinessForecastSection: React.FC<ReadinessForecastSectionProps> =
         {filteredOrders.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-12 text-center text-sm text-slate-500 dark:text-slate-400">
             {orders.length === 0
-              ? 'No production work orders found in PostgreSQL. Create a Work Order and configure its Product Operation Structure to track readiness.'
+              ? 'No production work orders found. Create a Work Order and configure its Product Operation Structure to track readiness.'
               : 'No production orders match your current search or status filter.'}
           </div>
         ) : (

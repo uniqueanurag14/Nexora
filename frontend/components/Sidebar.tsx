@@ -3,7 +3,7 @@ import { MenuItem } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { NexoraLogo } from './NexoraLogo';
-import { PRIORITY_SECTIONS_META } from '../../shared/rbacNavigation';
+import { PRIORITY_SECTIONS_META, getMenuDescription } from '../../shared/rbacNavigation';
 import {
   LayoutDashboard,
   Users,
@@ -164,7 +164,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { branding, user } = useAuth();
+  const { branding, user, hasActiveRole, isSuperAdmin, hasAnyPermission, hasMenu } = useAuth();
+  const canOpenDashboard =
+    hasActiveRole && (isSuperAdmin || (hasMenu('dashboard') && hasAnyPermission(['dashboard.view', 'menu.dashboard'])));
   const [menus, setMenus] = useState<MenuItem[]>([]);
   const [rbacTick, setRbacTick] = useState(0);
   const [openAccordions, setOpenAccordions] = useState<Record<number, boolean>>({});
@@ -310,7 +312,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => {
       mounted = false;
     };
-  }, [currentRoute, rbacTick, user?.role, user?.permissions?.join(',')]);
+  }, [
+    currentRoute,
+    rbacTick,
+    user?.id,
+    user?.role,
+    user?.roles?.join(','),
+    user?.active_roles?.join(','),
+    user?.has_active_role,
+    user?.menus?.join(','),
+    user?.permissions?.join(','),
+  ]);
 
   const sections = useMemo(() => {
     const grouped = new Map<
@@ -403,7 +415,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {!showRailOnly && (
             <>
-              <span className="flex-1 truncate">{item.label}</span>
+              <span className="flex-1 min-w-0">
+                <span className="block truncate">{item.label}</span>
+                {!hasChildren && (item.description || getMenuDescription(item.menu_key)) && (
+                  <span className="block truncate text-[10px] font-normal text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                    {item.description || getMenuDescription(item.menu_key)}
+                  </span>
+                )}
+              </span>
 
               {!item.is_implemented && (
                 <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider border border-slate-200 dark:border-slate-700/60">
@@ -481,9 +500,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40'
                               }`}
                             >
-                              <span className="flex items-center gap-2 truncate">
-                                {renderIcon(gc.icon, 'w-3 h-3')}
-                                <span className="truncate">{gc.label}</span>
+                              <span className="flex items-start gap-2 min-w-0 flex-1">
+                                <span className="mt-0.5 shrink-0">{renderIcon(gc.icon, 'w-3 h-3')}</span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate">{gc.label}</span>
+                                  {(gc.description || getMenuDescription(gc.menu_key)) && (
+                                    <span
+                                      className={`block truncate text-[9.5px] font-normal leading-tight mt-0.5 ${
+                                        isGcActive ? 'text-sky-100' : 'text-slate-400 dark:text-slate-500'
+                                      }`}
+                                    >
+                                      {gc.description || getMenuDescription(gc.menu_key)}
+                                    </span>
+                                  )}
+                                </span>
                               </span>
                             </button>
                           );
@@ -509,9 +539,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/40'
                   }`}
                 >
-                  <span className="flex items-center gap-2 truncate">
-                    {renderIcon(child.icon, 'w-3.5 h-3.5')}
-                    <span className="truncate">{child.label}</span>
+                  <span className="flex items-start gap-2 min-w-0 flex-1">
+                    <span className="mt-0.5 shrink-0">{renderIcon(child.icon, 'w-3.5 h-3.5')}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{child.label}</span>
+                      {(child.description || getMenuDescription(child.menu_key)) && (
+                        <span
+                          className={`block truncate text-[9.5px] font-normal leading-tight mt-0.5 ${
+                            isSubActive ? 'text-sky-100' : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {child.description || getMenuDescription(child.menu_key)}
+                        </span>
+                      )}
+                    </span>
                   </span>
 
                   {!child.is_implemented && (
@@ -558,12 +599,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => {
-              onNavigate('/dashboard');
+              onNavigate(canOpenDashboard ? '/dashboard' : '/profile');
               onCloseMobile();
             }}
             className="flex items-center min-w-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
-            title="Nexora Dashboard"
-            aria-label="Go to Nexora Dashboard"
+            title={canOpenDashboard ? 'Nexora Dashboard' : 'My Profile'}
+            aria-label={canOpenDashboard ? 'Go to Nexora Dashboard' : 'Go to My Profile'}
           >
             {showRailOnly ? (
               <NexoraLogo variant="icon" heightClass="h-8 w-8" />
@@ -599,6 +640,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div key={i} className="h-8 rounded-lg bg-slate-100 dark:bg-slate-800/50 animate-pulse" />
               ))}
+            </div>
+          ) : menus.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              {showRailOnly ? '—' : 'No menus assigned'}
             </div>
           ) : showRailOnly ? (
             <div className="space-y-1">
@@ -650,7 +695,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="truncate font-medium" title={branding.companyName || 'NEXORA ERP'}>
               {branding.companyName || 'NEXORA ERP'}
             </span>
-            <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500 shrink-0">RBAC Active</span>
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 shrink-0">Secure Access</span>
           </div>
         )}
       </aside>

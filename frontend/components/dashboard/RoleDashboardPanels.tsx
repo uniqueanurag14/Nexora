@@ -254,7 +254,7 @@ export const AdminSystemAndRolesSection: React.FC<{
             <div className="grid grid-cols-2 gap-3 pt-4">
               <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>PostgreSQL</span>
+                  <span>Primary Database</span>
                   <Database className="w-3.5 h-3.5 text-[#0084CC] dark:text-sky-400" />
                 </div>
                 <div
@@ -354,7 +354,7 @@ export const DepartmentPerformanceTableSection: React.FC<{
 
       {departmentPerformance.length === 0 ? (
         <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-          No department performance records found in PostgreSQL for the selected filters.
+          No department performance records found for the selected filters.
         </div>
       ) : (
         <div className="overflow-x-auto mt-2">
@@ -479,7 +479,7 @@ export const OperationsFloorProgressSection: React.FC<{
 
       {operationsProgress.recent_assignments.length === 0 ? (
         <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-          No operation assignments recorded in PostgreSQL yet.
+          No operation assignments recorded yet.
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -561,10 +561,10 @@ export const QualityInspectorQueueSection: React.FC<{
         </div>
         <button
           type="button"
-          onClick={() => onNavigate('/workforce/operations-engine/quality')}
+          onClick={() => onNavigate('/workforce/operations-engine')}
           className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
         >
-          Open Quality Inspection <ArrowUpRight className="w-3.5 h-3.5" />
+          View Performance Summary <ArrowUpRight className="w-3.5 h-3.5" />
         </button>
       </div>
 

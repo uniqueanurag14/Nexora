@@ -1,19 +1,35 @@
 import React from 'react';
-import { ArrowLeft, LayoutDashboard, ShieldAlert, User } from 'lucide-react';
+import { ArrowLeft, LayoutDashboard, LogOut, ShieldAlert, User } from 'lucide-react';
+import { resolveMenuLabelByRoute } from '../../shared/rbacNavigation';
 
 interface AccessDeniedViewProps {
   attemptedRoute: string;
   userRole?: string;
-  onReturnDashboard: () => void;
+  activeRoles?: string[];
+  hasActiveRole?: boolean;
+  canReturnDashboard?: boolean;
+  onReturnDashboard?: () => void;
   onOpenProfile?: () => void;
+  onSignOut?: () => void;
 }
 
 export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
   attemptedRoute,
   userRole,
+  activeRoles,
+  hasActiveRole = true,
+  canReturnDashboard = true,
   onReturnDashboard,
   onOpenProfile,
+  onSignOut,
 }) => {
+  const roleLabel =
+    hasActiveRole && activeRoles && activeRoles.length > 0
+      ? activeRoles.map((r) => r.replace(/_/g, ' ')).join(', ')
+      : hasActiveRole && userRole
+      ? userRole.replace(/_/g, ' ')
+      : 'No Role Assigned';
+
   return (
     <div
       className="min-h-[68vh] flex items-center justify-center px-4 py-10"
@@ -25,50 +41,73 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
         </div>
 
         <p className="text-xs font-semibold uppercase tracking-widest text-rose-600 dark:text-rose-400">
-          403 · Access Denied
+          {hasActiveRole ? 'Access Denied' : 'Access Pending'}
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          You do not have permission to view this page
+          {hasActiveRole
+            ? 'You do not have permission to view this page'
+            : 'No role is assigned to your account'}
         </h1>
         <p className="mt-2.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Your current role permissions do not authorize access to this module or its underlying operational data.
-          Contact your system administrator if you require access.
+          {hasActiveRole
+            ? 'Your account does not currently include access to this section or its records. Please contact your administrator if you need access.'
+            : 'New or unassigned accounts can view My Profile and Change Password until an administrator assigns your role and workspace access.'}
         </p>
 
         <div className="mt-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-4 py-3 text-left text-xs space-y-1.5">
           <div className="flex items-center justify-between gap-3">
-            <span className="font-medium text-slate-500 dark:text-slate-400">Requested Path</span>
-            <code className="font-mono text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
-              {attemptedRoute || '/'}
-            </code>
+            <span className="font-medium text-slate-500 dark:text-slate-400">Requested Page</span>
+            <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
+              {resolveMenuLabelByRoute(attemptedRoute || '/')}
+            </span>
           </div>
-          {userRole && (
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-medium text-slate-500 dark:text-slate-400">Assigned Role</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">
-                {userRole.replace(/_/g, ' ')}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium text-slate-500 dark:text-slate-400">Assigned Role</span>
+            <span
+              className={`font-semibold capitalize ${
+                hasActiveRole
+                  ? 'text-slate-800 dark:text-slate-200'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              {roleLabel}
+            </span>
+          </div>
         </div>
 
         <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={onReturnDashboard}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-[#0084CC] hover:bg-[#0073B3] text-white text-sm font-semibold px-5 py-2.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            Return to Dashboard
-          </button>
+          {canReturnDashboard && onReturnDashboard && (
+            <button
+              type="button"
+              onClick={onReturnDashboard}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-[#0084CC] hover:bg-[#0073B3] text-white text-sm font-semibold px-5 py-2.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC]"
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              Return to Dashboard
+            </button>
+          )}
           {onOpenProfile && (
             <button
               type="button"
               onClick={onOpenProfile}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-700 dark:text-slate-200 text-sm font-semibold px-5 py-2.5 transition-colors"
+              className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold px-5 py-2.5 transition-colors ${
+                canReturnDashboard
+                  ? 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-700 dark:text-slate-200'
+                  : 'bg-[#0084CC] hover:bg-[#0073B3] text-white'
+              }`}
             >
               <User className="w-4 h-4" />
               My Profile
+            </button>
+          )}
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-sm font-semibold px-5 py-2.5 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
             </button>
           )}
         </div>

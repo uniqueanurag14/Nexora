@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   UserCheck,
   ArrowRightLeft,
@@ -49,10 +50,30 @@ const EXCEPTION_STATUSES = new Set([
   'invalid_hardware',
   'inactive_hardware',
   'rejected_inactive',
+  'rejected_device_disabled',
+  'rejected_unregistered_device',
+  'rejected_ambiguous_mapping',
+  'rejected_no_active_cycle',
+  'rejected_paused_cycle',
+  'rejected_cancelled_cycle',
+  'rejected_assignment_completed',
+  'rejected_invalid_duration',
+  'rejected_invalid_timestamp',
   'invalid_operation',
   'invalid_timestamp',
   'missing_production_ref',
 ]);
+
+const formatCycleSecs = (secs?: number | null) => {
+  if (secs === undefined || secs === null || !Number.isFinite(Number(secs))) return '—';
+  const total = Math.max(0, Math.round(Number(secs)));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+};
 
 interface AssignmentsQualitySectionProps {
   options: {
@@ -84,7 +105,9 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
   initialSubView = 'assignments',
   onSubViewChange,
 }) => {
-  const { user } = useAuth();
+  const { user, hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
+  const canHardwareTest = hasAnyPermission(['performance.hardware_test', 'performance.simulate']);
   const inspectorDisplayName =
     user?.name ||
     [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim() ||
@@ -137,6 +160,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
   const [hwMapForm, setHwMapForm] = useState({
     hardware_id: '',
     device_label: '',
+    device_type: 'IoT Button',
     employee_id: '',
     operation_id: '',
     product_id: '',
@@ -150,8 +174,16 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     quantity: '1',
     event_timestamp: '',
     production_order_id: '',
+    sequence_number: '',
+    test_mode: true,
+    enforce_work_cycle: true,
     notes: '',
   });
+  const [simLedResult, setSimLedResult] = useState<{
+    led_indicator: 'green' | 'red';
+    led_reason: string;
+    db_committed?: boolean;
+  } | null>(null);
   const [excHistoryTarget, setExcHistoryTarget] = useState<any | null>(null);
   const [excHistoryRows, setExcHistoryRows] = useState<any[]>([]);
 
@@ -565,6 +597,17 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
   };
 
   const handleToggleDefectReason = async (dr: any) => {
+    if (dr.is_active) {
+      const confirmed = await confirm({
+        title: 'Disable Defect Reason?',
+        message: `Are you sure you want to disable defect reason "${dr.reason_name || dr.reason_code}"?`,
+        secondaryMessage: 'Disabled defect reasons will be hidden from new inspections while preserving past records.',
+        confirmLabel: 'Yes, Disable',
+        cancelLabel: 'Cancel',
+        variant: 'warning',
+      });
+      if (!confirmed) return;
+    }
     const res = await api.operationsEngine.updateDefectReason(dr.id, { is_active: !dr.is_active });
     if (!res.success) {
       setError(res.message || 'Failed to update defect reason.');
@@ -749,6 +792,54 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     }
   };
 
+  const handleStartAssignmentWork = async (a: any) => {
+    setError(null);
+    setNotice(null);
+    const res = await api.operationsEngine.startAssignmentWork(a.id);
+    if (!res.success) {
+      setError(res.message || 'Failed to start work cycle.');
+      return;
+    }
+    setNotice(res.message || `Work cycle started for ${a.assignment_code}.`);
+    await loadAll();
+  };
+
+  const handlePauseAssignmentWork = async (a: any) => {
+    setError(null);
+    setNotice(null);
+    const res = await api.operationsEngine.pauseAssignmentWork(a.id, { pause_reason: 'Supervisor / Operator Pause' });
+    if (!res.success) {
+      setError(res.message || 'Failed to pause work cycle.');
+      return;
+    }
+    setNotice(res.message || `Work cycle paused for ${a.assignment_code}.`);
+    await loadAll();
+  };
+
+  const handleResumeAssignmentWork = async (a: any) => {
+    setError(null);
+    setNotice(null);
+    const res = await api.operationsEngine.resumeAssignmentWork(a.id);
+    if (!res.success) {
+      setError(res.message || 'Failed to resume work cycle.');
+      return;
+    }
+    setNotice(res.message || `Work cycle resumed for ${a.assignment_code}.`);
+    await loadAll();
+  };
+
+  const handleCancelAssignmentWork = async (a: any) => {
+    setError(null);
+    setNotice(null);
+    const res = await api.operationsEngine.cancelAssignmentWork(a.id, { reason: 'Work cycle cancelled' });
+    if (!res.success) {
+      setError(res.message || 'Failed to cancel work cycle.');
+      return;
+    }
+    setNotice(res.message || `Active work cycle cancelled for ${a.assignment_code}.`);
+    await loadAll();
+  };
+
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -770,6 +861,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
       shift_id: assignForm.shift_id ? Number(assignForm.shift_id) : null,
       workstation: assignForm.workstation.trim() || undefined,
       daily_target: assignForm.daily_target ? Number(assignForm.daily_target) : null,
+      assigned_qty: assignForm.daily_target ? Number(assignForm.daily_target) : null,
       priority: assignForm.priority || 'medium',
       assignment_date: assignForm.assignment_date || undefined,
       notes: assignForm.notes.trim() || undefined,
@@ -1028,6 +1120,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     const res = await api.operationsEngine.createHardwareMapping({
       hardware_id: hwMapForm.hardware_id.trim(),
       device_label: hwMapForm.device_label.trim() || undefined,
+      device_type: hwMapForm.device_type.trim() || undefined,
       employee_id: hwMapForm.employee_id ? Number(hwMapForm.employee_id) : null,
       operation_id: hwMapForm.operation_id ? Number(hwMapForm.operation_id) : null,
       product_id: hwMapForm.product_id ? Number(hwMapForm.product_id) : null,
@@ -1043,6 +1136,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     setHwMapForm({
       hardware_id: '',
       device_label: '',
+      device_type: 'IoT Button',
       employee_id: '',
       operation_id: '',
       product_id: '',
@@ -1054,6 +1148,17 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
   };
 
   const handleToggleHwMapping = async (m: any) => {
+    if (m.is_active) {
+      const confirmed = await confirm({
+        title: 'Disable Hardware Device?',
+        message: `Are you sure you want to disable hardware device "${m.hardware_id}"?`,
+        secondaryMessage: 'Incoming events from this device mapping will be ignored until it is enabled again.',
+        confirmLabel: 'Yes, Disable',
+        cancelLabel: 'Cancel',
+        variant: 'warning',
+      });
+      if (!confirmed) return;
+    }
     setError(null);
     const res = await api.operationsEngine.updateHardwareMapping(m.id, { is_active: !m.is_active });
     if (!res.success) {
@@ -1068,19 +1173,29 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     e.preventDefault();
     setError(null);
     setNotice(null);
-    const res = await api.operationsEngine.simulateHardwareEvent({
+    setSimLedResult(null);
+    const res: any = await api.operationsEngine.simulateHardwareEvent({
       hardware_id: simForm.hardware_id.trim(),
-      quantity: Number(simForm.quantity || 1),
+      quantity: simForm.enforce_work_cycle ? 1 : Number(simForm.quantity || 1),
       event_timestamp: simForm.event_timestamp ? new Date(simForm.event_timestamp).toISOString() : undefined,
       production_order_id: simForm.production_order_id ? Number(simForm.production_order_id) : null,
+      sequence_number: simForm.sequence_number ? Number(simForm.sequence_number) : undefined,
+      test_mode: simForm.test_mode,
+      enforce_work_cycle: simForm.enforce_work_cycle,
       notes: simForm.notes.trim() || undefined,
     });
+    const led: 'green' | 'red' = res.led_indicator === 'green' || (res.success && res.db_committed) ? 'green' : 'red';
+    setSimLedResult({
+      led_indicator: led,
+      led_reason: res.led_reason || res.message || (led === 'green' ? 'Event committed' : 'Event rejected'),
+      db_committed: res.db_committed,
+    });
     if (!res.success && !res.data) {
-      setError(res.message || 'Hardware simulation failed.');
+      setError(res.led_reason || res.message || 'Hardware signal rejected (RED LED).');
+      await loadAll();
       return;
     }
     setNotice(res.message || 'Simulated hardware event processed.');
-    setShowSimulator(false);
     await loadAll();
   };
 
@@ -1197,14 +1312,11 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div className="flex flex-wrap items-center gap-6">
-          {(initialSubView === 'quality'
-            ? [{ id: 'quality', label: 'Quality Inspections & Rework' }]
-            : [
-                { id: 'assignments', label: 'Employee Assignments & Transfers' },
-                { id: 'exceptions', label: `Hardware Feed & Exceptions (${pendingExceptions.length})` },
-                { id: 'downtime_tasks', label: 'Downtime & Task Timers' },
-              ]
-          ).map((tab) => (
+          {[
+            { id: 'assignments', label: 'Employee Assignments & Transfers' },
+            { id: 'exceptions', label: `Hardware Feed & Exceptions (${pendingExceptions.length})` },
+            { id: 'downtime_tasks', label: 'Downtime & Task Timers' },
+          ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => {
@@ -1836,26 +1948,16 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">
                         <th className="py-2.5 px-3">Code</th>
-                        <th className="py-2.5 px-3">Employee</th>
-                        <th className="py-2.5 px-3">Department</th>
+                        <th className="py-2.5 px-3">Employee &amp; HW ID</th>
                         <th className="py-2.5 px-3">Operation</th>
-                        <th className="py-2.5 px-3">Target / Shift</th>
-                        <th className="py-2.5 px-3">Priority</th>
+                        <th className="py-2.5 px-3">Progress (Comp / Target)</th>
+                        <th className="py-2.5 px-3">Work Cycle Status</th>
                         <th className="py-2.5 px-3">Status</th>
-                        <th className="py-2.5 px-3 text-right">Actions</th>
+                        <th className="py-2.5 px-3 text-right">Actions &amp; Cycle Control</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {assignments.map((a) => {
-                        const priorityVal = String(a.priority || 'medium').toLowerCase();
-                        const priorityColor =
-                          priorityVal === 'urgent'
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : priorityVal === 'high'
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : priorityVal === 'low'
-                            ? 'text-slate-500 dark:text-slate-400'
-                            : 'text-[#0084CC] dark:text-sky-400';
                         const statusColor =
                           a.status === 'active'
                             ? 'text-emerald-700 dark:text-emerald-400'
@@ -1864,6 +1966,20 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                             : a.status === 'completed'
                             ? 'text-[#0084CC] dark:text-sky-400'
                             : 'text-slate-500 dark:text-slate-400';
+                        const workStatus = String(a.work_status || (a.status === 'completed' ? 'completed' : 'not_started')).toLowerCase();
+                        const workBadgeClass =
+                          workStatus === 'running'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                            : workStatus === 'paused'
+                            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                            : workStatus === 'completed'
+                            ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border-sky-300 dark:border-sky-800'
+                            : workStatus === 'cancelled'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+                        const assignedQty = a.assigned_qty ?? a.daily_target_qty ?? a.daily_target ?? null;
+                        const completedQty = Number(a.completed_qty || 0);
+                        const remainingQty = a.remaining_qty !== undefined && a.remaining_qty !== null ? Number(a.remaining_qty) : assignedQty !== null ? Math.max(0, Number(assignedQty) - completedQty) : null;
                         return (
                           <tr key={a.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
                             <td className="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
@@ -1879,29 +1995,39 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                                 {a.first_name} {a.last_name}
                               </div>
                               <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                                {a.emp_id} · HW {a.hardware_id}
+                                {a.emp_id} · HW {a.hardware_id || '—'}
                               </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300">
-                              {a.department_name || '—'}
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-medium text-slate-900 dark:text-slate-100">{a.operation_name}</div>
                               <div className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                                 {a.operation_code} · {Number(a.standard_time_minutes || 0).toFixed(2)}m
+                                {a.department_name ? ` · ${a.department_name}` : ''}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                              <div className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200">
-                                Target: {a.daily_target_qty || a.daily_target || 'Auto'}
+                              <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                                {completedQty} / {assignedQty ?? 'Open'}
+                                {remainingQty !== null ? (
+                                  <span className="ml-1.5 text-[11px] font-normal text-slate-500">(Rem: {remainingQty})</span>
+                                ) : null}
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 {a.workstation_code || a.workstation || 'General Station'}
-                                {a.product_name ? ` · ${a.product_name}` : ''}
+                                {a.latest_cycle_duration_seconds !== undefined && a.latest_cycle_duration_seconds !== null
+                                  ? ` · Last Cycle: ${formatCycleSecs(a.latest_cycle_duration_seconds)}`
+                                  : ''}
                               </div>
                             </td>
-                            <td className={`py-2.5 px-3 text-xs font-bold uppercase whitespace-nowrap ${priorityColor}`}>
-                              {priorityVal}
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-bold uppercase rounded-full border ${workBadgeClass}`}>
+                                {workStatus.replace(/_/g, ' ')}
+                              </span>
+                              {a.active_cycle_number && (
+                                <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                                  Cycle #{a.active_cycle_number}
+                                </div>
+                              )}
                             </td>
                             <td className={`py-2.5 px-3 text-xs font-semibold uppercase whitespace-nowrap ${statusColor}`}>
                               {a.status}
@@ -1909,6 +2035,47 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
                               {canAssign && a.status === 'active' && (
                                 <>
+                                  {workStatus !== 'running' && workStatus !== 'paused' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartAssignmentWork(a)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                                      title="Start work cycle so hardware presses can record units"
+                                    >
+                                      <PlayCircle className="w-3 h-3" />
+                                      Start Work
+                                    </button>
+                                  )}
+                                  {workStatus === 'running' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePauseAssignmentWork(a)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                                    >
+                                      <PauseCircle className="w-3 h-3" />
+                                      Pause
+                                    </button>
+                                  )}
+                                  {workStatus === 'paused' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleResumeAssignmentWork(a)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                                    >
+                                      <PlayCircle className="w-3 h-3" />
+                                      Resume
+                                    </button>
+                                  )}
+                                  {(workStatus === 'running' || workStatus === 'paused') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCancelAssignmentWork(a)}
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:underline"
+                                    >
+                                      <StopCircle className="w-3.5 h-3.5" />
+                                      Cancel Cycle
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleOpenEditAssignment(a)}
@@ -2472,7 +2639,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                 </form>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-40 overflow-y-auto text-xs">
                   {defectReasons.length === 0 ? (
-                    <p className="py-3 text-center text-slate-500">No defect reasons configured in PostgreSQL yet.</p>
+                    <p className="py-3 text-center text-slate-500">No defect reasons configured yet.</p>
                   ) : (
                     defectReasons.map((dr) => (
                       <div key={dr.id} className="py-1.5 flex items-center justify-between gap-2">
@@ -3028,7 +3195,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                 <Cpu className="w-3.5 h-3.5" />
                 Hardware Mappings ({hwMappings.length})
               </button>
-              {(canCorrectProduction || canAssign) && (
+              {canHardwareTest && (
                 <button
                   type="button"
                   onClick={() => setShowSimulator(true)}
@@ -3052,7 +3219,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
               </div>
               {(canCorrectProduction || canAssign) && (
                 <form onSubmit={handleCreateHwMapping} className="space-y-2">
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
                     <input
                       type="text"
                       required
@@ -3061,6 +3228,16 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                       onChange={(e) => setHwMapForm({ ...hwMapForm, hardware_id: e.target.value })}
                       className="px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
                     />
+                    <select
+                      value={hwMapForm.device_type}
+                      onChange={(e) => setHwMapForm({ ...hwMapForm, device_type: e.target.value })}
+                      className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="IoT Button">IoT Button (HTTP)</option>
+                      <option value="PLC Pulse">PLC Pulse Gateway</option>
+                      <option value="Barcode Scanner">Barcode Trigger</option>
+                      <option value="SIP Button">SIP Gateway Bridge</option>
+                    </select>
                     <input
                       type="text"
                       placeholder="Device Label"
@@ -3131,6 +3308,11 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                     <div key={m.id} className="py-2 flex items-center justify-between gap-2">
                       <div>
                         <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{m.hardware_id}</span>
+                        {m.device_type && (
+                          <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            {m.device_type}
+                          </span>
+                        )}
                         {m.device_label && <span className="text-slate-500"> · {m.device_label}</span>}
                         <span className="text-slate-600 dark:text-slate-300">
                           {' '}— {m.first_name ? `${m.first_name} ${m.last_name} (${m.emp_id})` : 'Unmapped'}
@@ -3138,6 +3320,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                           {m.product_name ? ` · ${m.product_name}` : ''}
                           {m.production_order_number ? ` · ${m.production_order_number}` : ''}
                           {m.workstation ? ` · ${m.workstation}` : ''}
+                          {m.last_seen_at ? ` · Seen ${new Date(m.last_seen_at).toLocaleTimeString()}` : ''}
                         </span>
                       </div>
                       {(canCorrectProduction || canAssign) && (
@@ -3177,6 +3360,7 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                       <th className="py-2.5 px-3">Timestamp</th>
                       <th className="py-2.5 px-3">Hardware / Employee</th>
                       <th className="py-2.5 px-3">Operation / Reason</th>
+                      <th className="py-2.5 px-3 text-center">LED / Cycle</th>
                       <th className="py-2.5 px-3 text-right">Qty</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3 text-right">Action</th>
@@ -3185,10 +3369,16 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {displayedHwEvents.map((ev) => {
                       const isExc = EXCEPTION_STATUSES.has(String(ev.processing_status || ''));
+                      const ledColor = ev.led_indicator || (ev.processing_status === 'accepted' || ev.processing_status === 'resolved_accepted' || ev.processing_status === 'test_event' ? 'green' : 'red');
                       return (
                         <tr key={ev.id} className={isExc ? 'bg-amber-50/40 dark:bg-amber-950/30' : ''}>
                           <td className="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-300">
-                            {new Date(ev.event_timestamp).toLocaleString()}
+                            <div>{new Date(ev.event_timestamp).toLocaleString()}</div>
+                            {ev.is_test_event && (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.2 text-[10px] font-bold uppercase rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                TEST MODE
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3">
                             <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">{ev.hardware_id}</div>
@@ -3200,9 +3390,26 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                             <div>{ev.operation_name || <span className="text-amber-700 dark:text-amber-300 font-semibold">Pending Review</span>}</div>
                             {ev.exception_reason && <div className="text-[11px] text-slate-500 truncate max-w-xs">{ev.exception_reason}</div>}
                           </td>
+                          <td className="py-2.5 px-3 text-center text-xs whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                ledColor === 'green'
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                              }`}
+                            >
+                              <span className={`w-2 h-2 rounded-full ${ledColor === 'green' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                              {ledColor} LED
+                            </span>
+                            {ev.actual_duration_seconds !== undefined && ev.actual_duration_seconds !== null && (
+                              <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                                {formatCycleSecs(ev.actual_duration_seconds)}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">{ev.quantity}</td>
                           <td className="py-2.5 px-3 text-xs font-semibold uppercase text-slate-700 dark:text-slate-300">
-                            {ev.processing_status}
+                            {String(ev.processing_status || '').replace(/_/g, ' ')}
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
                             {isExc && canCorrectProduction && (
@@ -3584,27 +3791,53 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
       {/* Software Hardware Event Simulator Modal */}
       {showSimulator && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-          <form onSubmit={handleSimulateHwEvent} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3 shadow-xl text-xs">
+          <form onSubmit={handleSimulateHwEvent} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-md p-5 space-y-3 shadow-xl text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Software Hardware Event Simulator</h3>
-                <p className="text-slate-500">Tests real hardware ingestion &amp; exception queues while physical installation is postponed.</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Hardware Button Test &amp; Simulator</h3>
+                <p className="text-slate-500">Test hardware signal ingestion &amp; LED feedback safely.</p>
               </div>
-              <button type="button" onClick={() => setShowSimulator(false)} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setShowSimulator(false); setSimLedResult(null); }} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
             </div>
+            {simLedResult && (
+              <div
+                className={`p-3 rounded-lg border flex items-start gap-2.5 ${
+                  simLedResult.led_indicator === 'green'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                    : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                }`}
+              >
+                <span className={`w-3 h-3 rounded-full mt-0.5 shrink-0 ${simLedResult.led_indicator === 'green' ? 'bg-emerald-500' : 'bg-rose-600'}`} />
+                <div>
+                  <div className="font-bold uppercase">{simLedResult.led_indicator} LED</div>
+                  <div>{simLedResult.led_reason}</div>
+                </div>
+              </div>
+            )}
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Hardware ID *</label>
               <input type="text" required placeholder="e.g. HW-BTN-01" value={simForm.hardware_id} onChange={(e) => setSimForm({ ...simForm, hardware_id: e.target.value })} className="w-full px-2.5 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100" />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Quantity</label>
-                <input type="number" min={1} value={simForm.quantity} onChange={(e) => setSimForm({ ...simForm, quantity: e.target.value })} className="w-full px-2.5 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100" />
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Quantity (Locked to 1 in Button Mode)</label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={simForm.enforce_work_cycle}
+                  value={simForm.enforce_work_cycle ? '1' : simForm.quantity}
+                  onChange={(e) => setSimForm({ ...simForm, quantity: e.target.value })}
+                  className="w-full px-2.5 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 disabled:opacity-60 text-slate-900 dark:text-slate-100"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Event Timestamp (Opt)</label>
-                <input type="datetime-local" value={simForm.event_timestamp} onChange={(e) => setSimForm({ ...simForm, event_timestamp: e.target.value })} className="w-full px-2 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100" />
+                <input type="datetime-local" value={simForm.event_timestamp} onChange={(e) => setSimForm({ ...simForm, event_timestamp: e.target.value })} className="w-full px-2.5 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100" />
               </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Sequence # (Optional Replay Guard)</label>
+              <input type="number" min={1} placeholder="e.g. 101" value={simForm.sequence_number} onChange={(e) => setSimForm({ ...simForm, sequence_number: e.target.value })} className="w-full px-2.5 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100" />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Work Order (Optional)</label>
@@ -3615,9 +3848,35 @@ export const AssignmentsQualitySection: React.FC<AssignmentsQualitySectionProps>
                 ))}
               </select>
             </div>
+            <div className="space-y-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+              <label className="flex items-start gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={simForm.test_mode}
+                  onChange={(e) => setSimForm({ ...simForm, test_mode: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>Isolated Test Mode</strong> — verify button connectivity &amp; LED without incrementing <code className="font-mono">completed_qty</code> or closing active work cycles
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={simForm.enforce_work_cycle}
+                  onChange={(e) => setSimForm({ ...simForm, enforce_work_cycle: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>Enforce Phase 3 Hardware Mode</strong> — 1 unit per press, 30s bounce protection &amp; strict running work cycle check
+                </span>
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowSimulator(false)} className="px-3 py-1.5 font-semibold border border-slate-300 dark:border-slate-700 rounded text-slate-700 dark:text-slate-300">Cancel</button>
-              <button type="submit" className="px-4 py-1.5 font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded">Send Simulated Trigger</button>
+              <button type="button" onClick={() => { setShowSimulator(false); setSimLedResult(null); }} className="px-3 py-1.5 font-semibold border border-slate-300 dark:border-slate-700 rounded text-slate-700 dark:text-slate-300">Close</button>
+              <button type="submit" className="px-4 py-1.5 font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded">
+                {simForm.test_mode ? 'Run Hardware Test' : 'Send Work Completion'}
+              </button>
             </div>
           </form>
         </div>

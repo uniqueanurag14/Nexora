@@ -9,7 +9,7 @@
 
 import { getDb, hasTestDbProvider, isDbReady, DatabaseUnavailableError, type DbPoolHandle, type DbClientLike } from './db';
 import { authService } from './authService';
-import { store, type UserEntity, type PasswordResetTokenEntity } from './store';
+import { store, deriveAccountStatus, type UserEntity, type PasswordResetTokenEntity, type AccountStatus } from './store';
 import { securityConfig } from './security/config';
 import { securityStore } from './security/securityStore';
 import { securityMonitor } from './security/securityMonitor';
@@ -144,11 +144,12 @@ async function fetchUserRoles(queryable: Pick<DbPoolHandle, 'query'>, userId: nu
       [userId]
     );
     const roles = (res.rows || []).map(r => r.role_code).filter(Boolean);
-    if (roles.length > 0) return roles;
+    return roles;
   } catch {
     // Ignore if user_roles table not present yet
   }
-  return fallbackRole ? [fallbackRole] : ['user'];
+  const cleanFallback = String(fallbackRole || '').trim();
+  return cleanFallback ? [cleanFallback] : [];
 }
 
 /**
@@ -172,7 +173,12 @@ async function ensurePgUserExists(db: DbPoolHandle, storeUser: UserEntity): Prom
 
   return runTx(db, async (client) => {
     const history = parsePasswordHistory(storeUser.password_history, storeUser.password_hash);
-    const roles = storeUser.roles && storeUser.roles.length > 0 ? storeUser.roles : [storeUser.role];
+    const roles =
+      storeUser.roles && storeUser.roles.length > 0
+        ? storeUser.roles
+        : storeUser.role
+        ? [storeUser.role]
+        : [];
     const ins = await client.query<any>(
       `INSERT INTO users (
          first_name, last_name, name, email, username, phone, department,
@@ -192,7 +198,7 @@ async function ensurePgUserExists(db: DbPoolHandle, storeUser: UserEntity): Prom
         storeUser.department || '',
         storeUser.password_hash,
         JSON.stringify(history),
-        storeUser.role || 'user',
+        storeUser.role || '',
         storeUser.is_active !== false,
         storeUser.is_verified !== false,
         Boolean(storeUser.is_locked),
@@ -470,10 +476,17 @@ export async function clearUserLoginFailures(user: UserEntity, db: DbPoolHandle 
 export async function issuePasswordResetTokenTx(
   user: UserEntity,
   tokenHash: string,
-  expiresAt: Date
+  expiresAt: Date,
+  ttlSeconds?: number
 ): Promise<{ tokenRecord: PasswordResetTokenEntity; authoritativeUser: UserEntity }> {
   const db = await getActivePgPool({ requiredInProduction: true });
   let authoritativeUser = user;
+  let effectiveCreatedAt = new Date();
+  let effectiveExpiresAt = expiresAt;
+  const computedTtlSeconds =
+    typeof ttlSeconds === 'number' && Number.isFinite(ttlSeconds) && ttlSeconds > 0
+      ? Math.round(ttlSeconds)
+      : Math.max(60, Math.round((expiresAt.getTime() - Date.now()) / 1000));
 
   if (db) {
     // Make sure user exists in PG first (fixes ID mismatch / unseeded PG user)
@@ -484,15 +497,25 @@ export async function issuePasswordResetTokenTx(
         `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
         [authoritativeUser.id]
       );
-      await client.query(
+      const inserted = await client.query<{ created_at: any; expires_at: any }>(
         `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
-         VALUES ($1, $2, $3, NOW())`,
-        [authoritativeUser.id, tokenHash, expiresAt.toISOString()]
+         VALUES ($1, $2, NOW() + ($3::double precision * INTERVAL '1 second'), NOW())
+         RETURNING created_at, expires_at`,
+        [authoritativeUser.id, tokenHash, computedTtlSeconds]
       );
+      if (inserted.rows?.[0]) {
+        effectiveCreatedAt = new Date(inserted.rows[0].created_at);
+        effectiveExpiresAt = new Date(inserted.rows[0].expires_at);
+      }
     });
   }
 
-  const tokenRecord = store.createPasswordResetToken(authoritativeUser.id, tokenHash, expiresAt);
+  const tokenRecord = store.createPasswordResetToken(
+    authoritativeUser.id,
+    tokenHash,
+    effectiveExpiresAt,
+    effectiveCreatedAt
+  );
   return { tokenRecord, authoritativeUser };
 }
 
@@ -501,7 +524,9 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
   statusCode?: number;
   message?: string;
   user?: UserEntity;
+  createdAt?: string;
   expiresAt?: string;
+  isActivation?: boolean;
 }> {
   const cleanToken = (rawToken || '').trim();
   if (!cleanToken) {
@@ -515,6 +540,7 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
     const resDb = await db.query<any>(
       `SELECT prt.id AS prt_id, prt.user_id AS prt_user_id, prt.token_hash AS prt_token_hash,
               prt.expires_at AS prt_expires_at, prt.used_at AS prt_used_at, prt.created_at AS prt_created_at,
+              (prt.expires_at <= NOW()) AS prt_is_expired,
               u.*
        FROM password_reset_tokens prt
        JOIN users u ON u.id = prt.user_id
@@ -532,7 +558,11 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
           message: 'This password reset link is invalid or has already been used.',
         };
       }
-      if (new Date(row.prt_expires_at) < new Date()) {
+      const isExpired =
+        typeof row.prt_is_expired === 'boolean'
+          ? row.prt_is_expired
+          : new Date(row.prt_expires_at).getTime() <= Date.now();
+      if (isExpired) {
         return {
           valid: false,
           statusCode: 400,
@@ -541,17 +571,21 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
       }
       const roles = await fetchUserRoles(db, Number(row.prt_user_id), row.role);
       const user = store.upsertUserFromPostgres({ ...row, id: row.prt_user_id }, roles);
-      if (!user.is_active) {
+      const acctStatus = deriveAccountStatus(user);
+      const isActivation = acctStatus === 'pending_activation';
+      if (!user.is_active && !isActivation) {
         return {
           valid: false,
           statusCode: 400,
-          message: 'The associated user account is inactive or unavailable.',
+          message: 'The associated user account is disabled or unavailable.',
         };
       }
       return {
         valid: true,
         user,
+        createdAt: row.prt_created_at ? new Date(row.prt_created_at).toISOString() : undefined,
         expiresAt: new Date(row.prt_expires_at).toISOString(),
+        isActivation,
       };
     }
 
@@ -579,7 +613,7 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
       message: 'This password reset link is invalid or has already been used.',
     };
   }
-  if (new Date(tokenRecord.expires_at) < new Date()) {
+  if (new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
     return {
       valid: false,
       statusCode: 400,
@@ -587,17 +621,28 @@ export async function verifyPasswordResetTokenRecord(rawToken: string): Promise<
     };
   }
   const user = store.findUserById(tokenRecord.user_id);
-  if (!user || !user.is_active) {
+  if (!user) {
     return {
       valid: false,
       statusCode: 400,
       message: 'The associated user account is inactive or unavailable.',
     };
   }
+  const acctStatus = deriveAccountStatus(user);
+  const isActivation = acctStatus === 'pending_activation';
+  if (!user.is_active && !isActivation) {
+    return {
+      valid: false,
+      statusCode: 400,
+      message: 'The associated user account is disabled or unavailable.',
+    };
+  }
   return {
     valid: true,
     user,
+    createdAt: tokenRecord.created_at,
     expiresAt: tokenRecord.expires_at,
+    isActivation,
   };
 }
 
@@ -609,6 +654,7 @@ export async function executePasswordResetTx(params: {
   statusCode: number;
   message: string;
   user?: UserEntity;
+  isActivation?: boolean;
 }> {
   const cleanToken = (params.rawToken || '').trim();
   const tokenHash = authService.hashToken(cleanToken);
@@ -619,7 +665,10 @@ export async function executePasswordResetTx(params: {
     if (db) {
       const txResult = await runTx(db, async (client) => {
         const tokRes = await client.query<any>(
-          `SELECT * FROM password_reset_tokens WHERE token_hash = $1 FOR UPDATE`,
+          `SELECT *, (expires_at <= NOW()) AS is_expired
+           FROM password_reset_tokens
+           WHERE token_hash = $1
+           FOR UPDATE`,
           [tokenHash]
         );
         if (!tokRes.rows || tokRes.rows.length === 0) {
@@ -638,7 +687,11 @@ export async function executePasswordResetTx(params: {
             message: 'This password reset link is invalid or has already been used.',
           };
         }
-        if (new Date(tokRow.expires_at) < new Date()) {
+        const isExpired =
+          typeof tokRow.is_expired === 'boolean'
+            ? tokRow.is_expired
+            : new Date(tokRow.expires_at).getTime() <= Date.now();
+        if (isExpired) {
           return {
             ok: false as const,
             statusCode: 400,
@@ -659,7 +712,9 @@ export async function executePasswordResetTx(params: {
         }
 
         const pgUser = userRes.rows[0];
-        if (!pgUser.is_active) {
+        const pgAcctStatus = deriveAccountStatus(pgUser);
+        const isActivation = pgAcctStatus === 'pending_activation';
+        if (!pgUser.is_active && !isActivation) {
           return {
             ok: false as const,
             statusCode: 400,
@@ -667,7 +722,9 @@ export async function executePasswordResetTx(params: {
           };
         }
 
-        const existingHistory = parsePasswordHistory(pgUser.password_history, pgUser.password_hash);
+        const existingHistory = isActivation
+          ? []
+          : parsePasswordHistory(pgUser.password_history, pgUser.password_hash);
         if (await authService.isPasswordReused(params.newPassword, pgUser.password_hash, existingHistory)) {
           return {
             ok: false as const,
@@ -680,11 +737,11 @@ export async function executePasswordResetTx(params: {
         const newHash = await authService.hashPassword(params.newPassword);
         const updatedHistory = [newHash, ...existingHistory].slice(0, 5);
 
-        // Atomic single-use token consumption
+        // Atomic single-use token consumption (guards both used_at and expires_at on DB clock)
         const consumedRes = await client.query<{ id: number }>(
           `UPDATE password_reset_tokens
            SET used_at = NOW()
-           WHERE id = $1 AND used_at IS NULL
+           WHERE id = $1 AND used_at IS NULL AND expires_at > NOW()
            RETURNING id`,
           [tokRow.id]
         );
@@ -692,7 +749,7 @@ export async function executePasswordResetTx(params: {
           return {
             ok: false as const,
             statusCode: 400,
-            message: 'This password reset link is invalid or has already been used.',
+            message: 'This password reset link is invalid, expired, or has already been used.',
           };
         }
 
@@ -705,22 +762,52 @@ export async function executePasswordResetTx(params: {
         );
 
         const updatedUserRes = await client.query<any>(
-          `UPDATE users
-           SET password_hash = $1,
-               password_history = $2::jsonb,
-               is_verified = TRUE,
-               is_locked = FALSE,
-               locked_until = NULL,
-               failed_login_count = 0,
-               failed_login_attempts = 0,
-               password_changed_at = NOW(),
-               updated_at = NOW()
-           WHERE id = $3
-           RETURNING *`,
+          isActivation
+            ? `UPDATE users
+               SET password_hash = $1,
+                   password_history = $2::jsonb,
+                   is_active = TRUE,
+                   is_verified = TRUE,
+                   is_locked = FALSE,
+                   locked_until = NULL,
+                   failed_login_count = 0,
+                   failed_login_attempts = 0,
+                   password_changed_at = NOW(),
+                   updated_at = NOW()
+               WHERE id = $3
+               RETURNING *`
+            : `UPDATE users
+               SET password_hash = $1,
+                   password_history = $2::jsonb,
+                   is_locked = FALSE,
+                   locked_until = NULL,
+                   failed_login_count = 0,
+                   failed_login_attempts = 0,
+                   password_changed_at = NOW(),
+                   updated_at = NOW()
+               WHERE id = $3
+               RETURNING *`,
           [newHash, JSON.stringify(updatedHistory), pgUser.id]
         );
         if (!updatedUserRes.rows || updatedUserRes.rows.length === 0) {
           throw new Error('Failed to update user password record in PostgreSQL.');
+        }
+
+        // Only transition account_status -> active for initial account activation (never on password reset)
+        if (isActivation) {
+          await runSafeTxSubstep(
+            client,
+            'sp_reset_account_status',
+            () =>
+              client.query(
+                `UPDATE users
+                 SET account_status = 'active',
+                     activated_at = COALESCE(activated_at, NOW())
+                 WHERE id = $1`,
+                [pgUser.id]
+              ),
+            null as any
+          );
         }
 
         // Revoke all active refresh/access sessions in PostgreSQL inside a safe SAVEPOINT
@@ -743,7 +830,7 @@ export async function executePasswordResetTx(params: {
           []
         );
 
-        const fallbackRole = updatedUserRes.rows[0].role ? [updatedUserRes.rows[0].role] : ['user'];
+        const fallbackRole = updatedUserRes.rows[0].role ? [updatedUserRes.rows[0].role] : [];
         const roles = await runSafeTxSubstep<string[]>(
           client,
           'sp_reset_fetch_roles',
@@ -753,9 +840,24 @@ export async function executePasswordResetTx(params: {
 
         return {
           ok: true as const,
-          pgUser: updatedUserRes.rows[0],
+          pgUser: isActivation
+            ? {
+                ...updatedUserRes.rows[0],
+                is_active: true,
+                is_verified: true,
+                account_status: 'active',
+                activated_at: updatedUserRes.rows[0].activated_at || new Date().toISOString(),
+              }
+            : {
+                ...updatedUserRes.rows[0],
+                is_active: pgUser.is_active,
+                is_verified: pgUser.is_verified,
+                account_status: pgAcctStatus,
+                activated_at: pgUser.activated_at || updatedUserRes.rows[0].activated_at || null,
+              },
           roles,
           pgRevokedJtis,
+          isActivation,
         };
       });
 
@@ -792,8 +894,11 @@ export async function executePasswordResetTx(params: {
       return {
         success: true,
         statusCode: 200,
-        message: 'Your password has been updated successfully. You can now log in.',
+        message: txResult.isActivation
+          ? 'Your account has been activated successfully. You can now log in.'
+          : 'Your password has been changed successfully.',
         user: syncedUser,
+        isActivation: txResult.isActivation,
       };
     }
 
@@ -813,7 +918,7 @@ export async function executePasswordResetTx(params: {
         message: 'This password reset link is invalid or has already been used.',
       };
     }
-    if (new Date(tokenRecord.expires_at) < new Date()) {
+    if (new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
       return {
         success: false,
         statusCode: 400,
@@ -829,7 +934,9 @@ export async function executePasswordResetTx(params: {
         message: 'The associated user account could not be found.',
       };
     }
-    if (!user.is_active) {
+    const acctStatus = deriveAccountStatus(user);
+    const isActivation = acctStatus === 'pending_activation';
+    if (!user.is_active && !isActivation) {
       return {
         success: false,
         statusCode: 400,
@@ -837,7 +944,9 @@ export async function executePasswordResetTx(params: {
       };
     }
 
-    const existingHistory = parsePasswordHistory(user.password_history, user.password_hash);
+    const existingHistory = isActivation
+      ? []
+      : parsePasswordHistory(user.password_history, user.password_hash);
     if (await authService.isPasswordReused(params.newPassword, user.password_hash, existingHistory)) {
       return {
         success: false,
@@ -857,15 +966,28 @@ export async function executePasswordResetTx(params: {
 
     const newHash = await authService.hashPassword(params.newPassword);
     const updatedHistory = [newHash, ...existingHistory].slice(0, 5);
+    const nowIso = new Date().toISOString();
     const updatedUser = store.updateUser(user.id, {
       password_hash: newHash,
       password_history: updatedHistory,
-      is_verified: true,
+      ...(isActivation
+        ? {
+            is_active: true,
+            is_verified: true,
+            account_status: 'active' as const,
+            activated_at: user.activated_at || nowIso,
+          }
+        : {
+            is_active: user.is_active,
+            is_verified: user.is_verified,
+            account_status: acctStatus,
+            activated_at: user.activated_at,
+          }),
       is_locked: false,
       locked_until: null,
       failed_login_count: 0,
       failed_login_attempts: 0,
-      password_changed_at: new Date().toISOString(),
+      password_changed_at: nowIso,
     })!;
 
     store.consumePasswordResetTokensByHashOrUser(tokenHash, user.id);
@@ -878,8 +1000,11 @@ export async function executePasswordResetTx(params: {
     return {
       success: true,
       statusCode: 200,
-      message: 'Your password has been updated successfully. You can now log in.',
+      message: isActivation
+        ? 'Your account has been activated successfully. You can now log in.'
+        : 'Your password has been changed successfully.',
       user: updatedUser,
+      isActivation,
     };
   });
 }
@@ -973,7 +1098,7 @@ export async function executeChangePasswordTx(params: {
         []
       );
 
-      const fallbackRole = updRes.rows[0].role ? [updRes.rows[0].role] : ['user'];
+      const fallbackRole = updRes.rows[0].role ? [updRes.rows[0].role] : [];
       const roles = await runSafeTxSubstep<string[]>(
         client,
         'sp_change_fetch_roles',
@@ -1080,14 +1205,18 @@ export async function createUserWithTokenTx(params: {
   username: string;
   phone: string;
   department: string;
+  role_type?: string;
+  reports_to_user_id?: number | null;
   password_hash: string;
   role: string;
   roles: string[];
   is_active: boolean;
   is_verified: boolean;
+  account_status?: AccountStatus;
   profile_picture: string;
   setupTokenHash: string;
   expiresAt: Date;
+  setupTokenTtlSeconds?: number;
 }): Promise<UserEntity> {
   const cleanEmail = params.email.trim().toLowerCase();
   const cleanUsername = params.username.trim().toLowerCase();
@@ -1148,6 +1277,32 @@ export async function createUserWithTokenTx(params: {
         ]
       );
       const pgUser = ins.rows[0];
+      const desiredStatus: AccountStatus = params.account_status ?? (params.is_verified ? 'active' : 'pending_activation');
+      await runSafeTxSubstep(
+        client,
+        'sp_create_user_account_status',
+        () =>
+          client.query(
+            `UPDATE users SET account_status = $1, activated_at = $2 WHERE id = $3`,
+            [desiredStatus, desiredStatus === 'active' ? new Date().toISOString() : null, pgUser.id]
+          ),
+        null as any
+      );
+      pgUser.account_status = desiredStatus;
+      if (desiredStatus !== 'active') pgUser.activated_at = null;
+
+      await runSafeTxSubstep(
+        client,
+        'sp_create_user_org_fields',
+        () =>
+          client.query(
+            `UPDATE users SET role_type = $1, reports_to_user_id = $2 WHERE id = $3`,
+            [params.role_type?.trim() || null, params.reports_to_user_id ?? null, pgUser.id]
+          ),
+        null as any
+      );
+      if (params.role_type !== undefined) pgUser.role_type = params.role_type.trim() || null;
+      if (params.reports_to_user_id !== undefined) pgUser.reports_to_user_id = params.reports_to_user_id ?? null;
 
       for (const rCode of params.roles) {
         await client.query(
@@ -1158,20 +1313,34 @@ export async function createUserWithTokenTx(params: {
         );
       }
 
-      await client.query(
+      const computedTtlSeconds =
+        typeof params.setupTokenTtlSeconds === 'number' &&
+        Number.isFinite(params.setupTokenTtlSeconds) &&
+        params.setupTokenTtlSeconds > 0
+          ? Math.round(params.setupTokenTtlSeconds)
+          : Math.max(60, Math.round((params.expiresAt.getTime() - Date.now()) / 1000));
+      const tokInserted = await client.query<{ created_at: any; expires_at: any }>(
         `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
-         VALUES ($1, $2, $3, NOW())`,
-        [pgUser.id, params.setupTokenHash, params.expiresAt.toISOString()]
+         VALUES ($1, $2, NOW() + ($3::double precision * INTERVAL '1 second'), NOW())
+         RETURNING created_at, expires_at`,
+        [pgUser.id, params.setupTokenHash, computedTtlSeconds]
       );
+      if (tokInserted.rows?.[0]) {
+        pgUser.__token_created_at = new Date(tokInserted.rows[0].created_at);
+        pgUser.__token_expires_at = new Date(tokInserted.rows[0].expires_at);
+      }
 
       return pgUser;
     });
 
     const synced = store.upsertUserFromPostgres(pgResult, params.roles);
-    store.createPasswordResetToken(synced.id, params.setupTokenHash, params.expiresAt);
+    const syncedCreatedAt = pgResult.__token_created_at instanceof Date ? pgResult.__token_created_at : new Date();
+    const syncedExpiresAt = pgResult.__token_expires_at instanceof Date ? pgResult.__token_expires_at : params.expiresAt;
+    store.createPasswordResetToken(synced.id, params.setupTokenHash, syncedExpiresAt, syncedCreatedAt);
     return synced;
   }
 
+  const desiredStatus: AccountStatus = params.account_status ?? (params.is_verified ? 'active' : 'pending_activation');
   const created = store.createUser({
     first_name: params.first_name,
     last_name: params.last_name,
@@ -1180,12 +1349,16 @@ export async function createUserWithTokenTx(params: {
     username: cleanUsername || cleanEmail.split('@')[0],
     phone: params.phone,
     department: params.department,
+    role_type: params.role_type?.trim() || undefined,
+    reports_to_user_id: params.reports_to_user_id ?? null,
     password_hash: params.password_hash,
     password_history: history,
     role: params.role,
     roles: params.roles,
     is_active: params.is_active,
     is_verified: params.is_verified,
+    account_status: desiredStatus,
+    activated_at: desiredStatus === 'active' ? new Date().toISOString() : null,
     profile_picture: params.profile_picture,
     last_login_at: null,
   });
@@ -1224,15 +1397,28 @@ export async function updateUserDetailsTx(
           updated.email,
           updated.phone || '',
           updated.department || '',
-          updated.role,
+          updated.role || '',
           updated.is_active,
           updated.profile_picture || '',
           id,
         ]
       );
-      if (newAssignedRoles && newAssignedRoles.length > 0) {
+      if (updatePayload.role_type !== undefined || updatePayload.reports_to_user_id !== undefined) {
+        await runSafeTxSubstep(
+          client,
+          'sp_update_user_org_fields',
+          () =>
+            client.query(
+              `UPDATE users SET role_type = $1, reports_to_user_id = $2 WHERE id = $3`,
+              [updated.role_type?.trim() || null, updated.reports_to_user_id ?? null, id]
+            ),
+          null as any
+        );
+      }
+      if (newAssignedRoles !== undefined) {
         await client.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
         for (const rCode of newAssignedRoles) {
+          if (!rCode) continue;
           await client.query(
             'INSERT INTO user_roles (user_id, role_code, created_at) VALUES ($1, $2, NOW()) ON CONFLICT (user_id, role_code) DO NOTHING',
             [id, rCode]
@@ -1264,13 +1450,25 @@ export async function setUserStatusAndSessionsTx(
   isActive: boolean,
   actorUserId: number | null
 ): Promise<UserEntity | undefined> {
-  const updated = store.updateUser(id, { is_active: isActive });
+  const existing = store.findUserById(id);
+  const nextStatus: AccountStatus = isActive
+    ? existing && !existing.is_verified
+      ? 'pending_activation'
+      : 'active'
+    : 'disabled';
+  const updated = store.updateUser(id, { is_active: isActive, account_status: nextStatus });
   if (!updated) return undefined;
 
   const db = await getActivePgPool({ requiredInProduction: true });
   if (db) {
     await runTx(db, async (client) => {
       await client.query('UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2', [isActive, id]);
+      await runSafeTxSubstep(
+        client,
+        'sp_status_account_status',
+        () => client.query('UPDATE users SET account_status = $1 WHERE id = $2', [nextStatus, id]),
+        null as any
+      );
       if (!isActive) {
         await runSafeTxSubstep(
           client,
@@ -1330,6 +1528,12 @@ export async function setUserLockStateTx(
         );
         await runSafeTxSubstep(
           client,
+          'sp_lock_account_status',
+          () => client.query(`UPDATE users SET account_status = 'locked' WHERE id = $1`, [id]),
+          null as any
+        );
+        await runSafeTxSubstep(
+          client,
           'sp_lock_revoke_sessions',
           () =>
             client.query(
@@ -1346,6 +1550,18 @@ export async function setUserLockStateTx(
            SET is_locked = FALSE, locked_until = NULL, failed_login_count = 0, failed_login_attempts = 0, updated_at = NOW()
            WHERE id = $1`,
           [id]
+        );
+        await runSafeTxSubstep(
+          client,
+          'sp_unlock_account_status',
+          () =>
+            client.query(
+              `UPDATE users
+               SET account_status = CASE WHEN is_active THEN 'active' WHEN COALESCE(is_verified, FALSE) = FALSE THEN 'pending_activation' ELSE 'disabled' END
+               WHERE id = $1`,
+              [id]
+            ),
+          null as any
         );
       }
     });

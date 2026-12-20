@@ -2,6 +2,76 @@
  * Nexora Frontend Shared Type Definitions
  */
 
+export type AccountStatus = 'pending_activation' | 'active' | 'disabled' | 'locked';
+
+export type ScopeMode = 'company' | 'department' | 'team' | 'line' | 'employees' | 'self';
+
+export interface UserPermissionOverride {
+  permission_code: string;
+  effect: 'allow' | 'deny';
+}
+
+export interface UserMenuOverride {
+  menu_key: string;
+  effect: 'allow' | 'deny';
+}
+
+export interface UserDataScope {
+  user_id?: number;
+  scope_mode: ScopeMode;
+  department_ids: number[];
+  department_names: string[];
+  team_names: string[];
+  line_names: string[];
+  employee_ids: number[];
+  operation_ids: number[];
+  updated_by?: number | null;
+  updated_at?: string;
+}
+
+export interface UserAccessDetails {
+  user: {
+    id: number;
+    first_name: string;
+    last_name: string;
+    name: string;
+    email: string;
+    department: string;
+    roles: string[];
+    active_roles: string[];
+    is_active: boolean;
+    is_verified: boolean;
+    is_locked: boolean;
+    account_status: AccountStatus;
+    activated_at: string | null;
+    is_super_admin: boolean;
+  };
+  role_permissions: string[];
+  role_menus: string[];
+  permission_overrides: UserPermissionOverride[];
+  menu_overrides: UserMenuOverride[];
+  effective_permissions: string[];
+  effective_menus: string[];
+  data_scope: UserDataScope | null;
+  has_user_overrides: boolean;
+}
+
+export interface AccessControlOptions {
+  departments: Array<{ id: number; name: string; code: string; status: string }>;
+  teams: string[];
+  lines: string[];
+  employees: Array<{ id: number; emp_id: string; name: string; department: string; department_id: number | null }>;
+  operations: Array<{ id: number; code: string; name: string; department_id: number | null }>;
+}
+
+export interface SupervisorEvaluationWeights {
+  production_target: number;
+  stitching_quality: number;
+  employee_productivity: number;
+  on_time_completion: number;
+  workforce_management: number;
+}
+
 export interface User {
   id: number;
   first_name: string;
@@ -11,15 +81,30 @@ export interface User {
   username: string;
   phone?: string;
   department?: string;
+  role_type?: string | null;
+  reports_to_user_id?: number | null;
+  reports_to_name?: string | null;
+  reports_to_email?: string | null;
+  reports_to_department?: string | null;
   profile_picture?: string;
   theme_preference?: string;
   role: string;
   roles?: string[];
+  active_roles?: string[];
+  has_active_role?: boolean;
+  is_super_admin?: boolean;
   is_active: boolean;
   is_verified: boolean;
+  is_locked?: boolean;
+  account_status?: AccountStatus;
+  activated_at?: string | null;
+  activation_email_sent_at?: string | null;
+  has_user_overrides?: boolean;
+  data_scope?: UserDataScope | null;
   last_login_at: string | null;
   created_at: string;
   permissions?: string[];
+  menus?: string[];
 }
 
 export interface Role {
@@ -27,10 +112,26 @@ export interface Role {
   name: string;
   code: string;
   description: string;
+  department?: string | null;
+  role_type?: string | null;
+  reports_to?: string | null;
+  reports_to_user_id?: number | null;
+  reports_to_name?: string | null;
+  reports_to_email?: string | null;
+  reports_to_department?: string | null;
+  work_scope?: string | null;
   is_system: boolean;
   is_active: boolean;
   permissions: string[];
+  menus?: string[];
   user_count?: number;
+  assigned_users?: Array<{
+    id: number;
+    name: string;
+    email: string;
+    department: string;
+    is_active: boolean;
+  }>;
   created_at?: string;
   updated_at?: string;
 }
@@ -53,6 +154,8 @@ export interface UserCreateDTO {
   roles?: string[];
   phone?: string;
   department?: string;
+  role_type?: string;
+  reports_to_user_id?: number | null;
   profile_picture?: string;
   is_active?: boolean;
 }
@@ -65,6 +168,8 @@ export interface UserUpdateDTO {
   roles?: string[];
   phone?: string;
   department?: string;
+  role_type?: string;
+  reports_to_user_id?: number | null;
   profile_picture?: string;
   is_active?: boolean;
 }
@@ -73,22 +178,50 @@ export interface RoleCreateDTO {
   name: string;
   code: string;
   description?: string;
+  department?: string;
+  role_type?: string;
+  reports_to?: string;
+  reports_to_user_id?: number | null;
+  work_scope?: string;
   is_active?: boolean;
   permissions?: string[];
+  menus?: string[];
 }
 
 export interface RoleUpdateDTO {
   name: string;
   description?: string;
+  department?: string;
+  role_type?: string;
+  reports_to?: string;
+  reports_to_user_id?: number | null;
+  work_scope?: string;
   is_active?: boolean;
   permissions?: string[];
+  menus?: string[];
+}
+
+export interface ReportingUserOption {
+  id: number;
+  name: string;
+  first_name?: string;
+  last_name?: string;
+  username: string;
+  email: string;
+  department?: string;
+  employee_id?: string | null;
+  is_active: boolean;
+  account_status?: AccountStatus;
 }
 
 export interface MenuItem {
   id: number;
+  menu_key?: string;
   label: string;
+  description?: string;
   icon: string;
   route: string;
+  level?: 1 | 2 | 3;
   code?: string;
   module_badge?: string;
   is_implemented: boolean;
@@ -100,12 +233,64 @@ export interface MenuItem {
   children?: MenuItem[];
 }
 
+export interface RbacMenuCatalogItem {
+  id: number;
+  menu_key: string;
+  parent_key?: string | null;
+  section_key: string;
+  section_title: string;
+  level: 1 | 2 | 3;
+  label: string;
+  description?: string;
+  route: string;
+  icon: string;
+  display_order: number;
+  is_active?: boolean;
+  is_implemented: boolean;
+  module_tag: string;
+  required_any_permissions: string[];
+  always_accessible_authenticated?: boolean;
+  children?: RbacMenuCatalogItem[];
+}
+
+export interface RbacAuditLogEntry {
+  id: number;
+  actor_user_id: number | null;
+  actor_email: string;
+  target_type: 'role' | 'user' | 'menu' | 'permission';
+  target_id: number | null;
+  target_code: string;
+  action: string;
+  previous_state?: {
+    permissions?: string[];
+    menus?: string[];
+    is_active?: boolean;
+    [key: string]: any;
+  } | null;
+  new_state?: {
+    permissions?: string[];
+    menus?: string[];
+    is_active?: boolean;
+    details?: string;
+    [key: string]: any;
+  } | null;
+  ip_address?: string;
+  created_at: string;
+}
+
 export type MenuItemDTO = MenuItem;
 
 export interface APIResponse<T = unknown> {
   success: boolean;
   message: string;
   data?: T;
+  valid?: boolean;
+  is_activation?: boolean;
+  db_connected?: boolean;
+  activation_link_sent?: boolean;
+  email_delivered?: boolean;
+  email_error?: string | null;
+  missing_email_settings?: string[];
   errors?: Array<{ field: string; message: string }>;
 }
 
@@ -683,6 +868,7 @@ export interface PerformanceEmployee {
   id: number;
   emp_id?: string;
   employee_id: string;
+  hardware_id?: string | null;
   first_name: string;
   last_name: string;
   display_name?: string;
@@ -699,6 +885,16 @@ export interface PerformanceEmployee {
   last_event_timestamp: string | null;
   last_event_source: string | null;
   last_device_id: string | null;
+  assignment_id?: number | null;
+  assignment_code?: string | null;
+  assignment_status?: string | null;
+  assigned_operation_code?: string | null;
+  assigned_operation_name?: string | null;
+  assigned_qty?: number | null;
+  completed_qty?: number | null;
+  remaining_qty?: number | null;
+  work_status?: string | null;
+  latest_cycle_duration_seconds?: number | null;
 }
 
 export interface PerformanceSummary {
@@ -791,6 +987,8 @@ export interface Department {
   code: string;
   name: string;
   description: string;
+  email?: string;
+  mobile_no?: string;
   status: 'active' | 'disabled';
   is_active?: boolean;
   employee_count?: number;
@@ -799,17 +997,19 @@ export interface Department {
 }
 
 export interface DepartmentCreateDTO {
-  code: string;
   name: string;
   description?: string;
+  email?: string;
+  mobile_no?: string;
   status?: 'active' | 'disabled';
   is_active?: boolean;
 }
 
 export interface DepartmentUpdateDTO {
-  code?: string;
   name?: string;
   description?: string;
+  email?: string;
+  mobile_no?: string;
   status?: 'active' | 'disabled';
   is_active?: boolean;
 }

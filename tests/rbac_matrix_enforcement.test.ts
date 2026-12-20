@@ -251,16 +251,18 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
   test('Sidebar navigation & direct-URL guards strictly isolate Fair Performance and Best Employee & Rewards', () => {
     const allMenus = store.getNavigationMenus();
 
-    const extractAllRoutes = (items: ReturnType<typeof buildPrioritizedNavigationTree>): string[] => {
+    const extractAllRoutes = (items: any[]): string[] => {
       const routes: string[] = [];
-      for (const item of items) {
-        routes.push(item.route);
-        if (Array.isArray(item.children)) {
-          for (const child of item.children) {
-            routes.push(child.route);
+      const walk = (list: any[]) => {
+        for (const item of list || []) {
+          if (Array.isArray(item.children) && item.children.length > 0) {
+            walk(item.children);
+          } else if (item.route) {
+            routes.push(item.route);
           }
         }
-      }
+      };
+      walk(items);
       return routes;
     };
 
@@ -274,47 +276,90 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
       '/workforce/performance/reports',
     ];
 
+    const roleFixtures: Record<string, { perms: string[]; menus: string[] }> = {
+      user: {
+        perms: ['dashboard.view', 'dashboard.notifications.view'],
+        menus: ['dashboard'],
+      },
+      quality_inspector: {
+        perms: ['dashboard.view', 'operations.quality.view', 'operations.quality.inspect'],
+        menus: ['dashboard', 'production_quality_inspection'],
+      },
+      department_supervisor: {
+        perms: ['dashboard.view', 'operations.performance.view', 'performance.view_department', 'operations.assignments.manage'],
+        menus: ['dashboard', 'analytics_fair_performance', 'workforce_assign_operations'],
+      },
+      performance_user: {
+        perms: ['dashboard.view', 'operations.performance.view', 'performance.view'],
+        menus: ['dashboard', 'analytics_fair_performance', 'workforce_live_performance'],
+      },
+      super_admin: { perms: ['*'], menus: [] },
+      admin: {
+        perms: ['dashboard.view', 'operations.performance.view', 'operations.rewards.view'],
+        menus: ['dashboard', 'analytics_fair_performance', 'analytics_best_employee_rewards'],
+      },
+      production_manager: {
+        perms: ['dashboard.view', 'operations.performance.view', 'operations.rewards.view'],
+        menus: ['dashboard', 'analytics_fair_performance', 'analytics_best_employee_rewards'],
+      },
+      auditor: {
+        perms: ['dashboard.view', 'operations.performance.view', 'operations.rewards.view'],
+        menus: ['dashboard', 'analytics_fair_performance', 'analytics_best_employee_rewards'],
+      },
+    };
+
     // 1. Standard User ('user'): DENY both modules everywhere
-    const stdPerms = store.getRolePermissions('user');
-    const stdTree = buildPrioritizedNavigationTree(allMenus, stdPerms, false);
-    const stdRoutes = extractAllRoutes(stdTree);
+    const stdCfg = roleFixtures.user;
+    const stdRoutes = extractAllRoutes(
+      buildPrioritizedNavigationTree(allMenus, stdCfg.perms, false, { hasActiveRole: true, assignedMenuKeys: stdCfg.menus })
+    );
     assert.equal(stdRoutes.includes('/workforce/operations-engine'), false, 'Standard User sidebar must hide Fair Performance & Reports');
     assert.equal(stdRoutes.includes('/workforce/operations-engine/rewards'), false, 'Standard User sidebar must hide Best Employee & Rewards');
-    const stdCheck = (codes: string[]) => codes.some((c) => stdPerms.includes(c));
+    const stdCheck = (codes: string[]) => codes.some((c) => stdCfg.perms.includes(c));
     for (const r of blockedRoutesForStandardUser) {
-      assert.equal(isRouteAuthorizedForPermissions(r, stdCheck), false, `Standard User must be denied direct URL: ${r}`);
+      assert.equal(
+        isRouteAuthorizedForPermissions(r, stdCheck, { hasActiveRole: true, assignedMenuKeys: stdCfg.menus }),
+        false,
+        `Standard User must be denied direct URL: ${r}`
+      );
     }
 
     // 2. Quality Inspector: also DENY both modules
-    const qcPerms = store.getRolePermissions('quality_inspector');
-    const qcRoutes = extractAllRoutes(buildPrioritizedNavigationTree(allMenus, qcPerms, false));
+    const qcCfg = roleFixtures.quality_inspector;
+    const qcRoutes = extractAllRoutes(
+      buildPrioritizedNavigationTree(allMenus, qcCfg.perms, false, { hasActiveRole: true, assignedMenuKeys: qcCfg.menus })
+    );
     assert.equal(qcRoutes.includes('/workforce/operations-engine'), false);
     assert.equal(qcRoutes.includes('/workforce/operations-engine/rewards'), false);
-    const qcCheck = (codes: string[]) => codes.some((c) => qcPerms.includes(c));
-    assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', qcCheck), false);
-    assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', qcCheck), false);
+    const qcCheck = (codes: string[]) => codes.some((c) => qcCfg.perms.includes(c));
+    assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', qcCheck, { hasActiveRole: true, assignedMenuKeys: qcCfg.menus }), false);
+    assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', qcCheck, { hasActiveRole: true, assignedMenuKeys: qcCfg.menus }), false);
 
     // 3. Department Supervisor & Performance User: Fair Performance allowed, Best Employee & Rewards denied
     for (const roleCode of ['department_supervisor', 'performance_user']) {
-      const perms = store.getRolePermissions(roleCode);
-      const routes = extractAllRoutes(buildPrioritizedNavigationTree(allMenus, perms, false));
-      const check = (codes: string[]) => codes.some((c) => perms.includes(c));
+      const cfg = roleFixtures[roleCode];
+      const routes = extractAllRoutes(
+        buildPrioritizedNavigationTree(allMenus, cfg.perms, false, { hasActiveRole: true, assignedMenuKeys: cfg.menus })
+      );
+      const check = (codes: string[]) => codes.some((c) => cfg.perms.includes(c));
       assert.equal(routes.includes('/workforce/operations-engine'), true, `${roleCode} sidebar should include Fair Performance`);
       assert.equal(routes.includes('/workforce/operations-engine/rewards'), false, `${roleCode} sidebar must hide Rewards`);
-      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', check), true);
-      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', check), false);
+      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', check, { hasActiveRole: true, assignedMenuKeys: cfg.menus }), true);
+      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', check, { hasActiveRole: true, assignedMenuKeys: cfg.menus }), false);
     }
 
     // 4. Super Admin, Admin, Production Manager, Auditor: both modules allowed
     for (const roleCode of ['super_admin', 'admin', 'production_manager', 'auditor']) {
-      const perms = store.getRolePermissions(roleCode);
+      const cfg = roleFixtures[roleCode];
       const isSuper = roleCode === 'super_admin';
-      const routes = extractAllRoutes(buildPrioritizedNavigationTree(allMenus, perms, isSuper));
-      const check = (codes: string[]) => isSuper || codes.some((c) => perms.includes(c));
+      const routes = extractAllRoutes(
+        buildPrioritizedNavigationTree(allMenus, cfg.perms, isSuper, isSuper ? { isSuperAdmin: true } as any : { hasActiveRole: true, assignedMenuKeys: cfg.menus })
+      );
+      const check = (codes: string[]) => isSuper || codes.some((c) => cfg.perms.includes(c));
       assert.equal(routes.includes('/workforce/operations-engine'), true, `${roleCode} should see Fair Performance`);
       assert.equal(routes.includes('/workforce/operations-engine/rewards'), true, `${roleCode} should see Best Employee & Rewards`);
-      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', check), true);
-      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', check), true);
+      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine', check, isSuper ? { isSuperAdmin: true } : { hasActiveRole: true, assignedMenuKeys: cfg.menus }), true);
+      assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/rewards', check, isSuper ? { isSuperAdmin: true } : { hasActiveRole: true, assignedMenuKeys: cfg.menus }), true);
     }
   });
 
@@ -380,7 +425,62 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
       };
     };
 
-    const origStdPerms = [...store.getRolePermissions('user')];
+    const createdRoleCodes: string[] = [];
+    const savedRoleStates = new Map<string, { perms: string[]; menus: string[] }>();
+    const ensureRole = (code: string, name: string, perms: string[], menus: string[]) => {
+      const existing = store.getRoleByCode(code);
+      if (!existing) {
+        store.createRole({ code, name, description: `Test ${name}`, is_system: false, is_active: true }, perms);
+        createdRoleCodes.push(code);
+      } else {
+        savedRoleStates.set(code, {
+          perms: [...store.getRolePermissions(code)],
+          menus: [...store.getRoleMenus(code)],
+        });
+        store.setRolePermissions(code, perms);
+      }
+      store.setRoleMenus(code, menus);
+    };
+
+    const origStdPerms = ['dashboard.view', 'dashboard.notifications.view'];
+    const origStdMenus = ['dashboard'];
+    ensureRole('user', 'Standard User', origStdPerms, origStdMenus);
+    ensureRole(
+      'production_manager',
+      'Production Manager',
+      ['dashboard.view', 'operations.performance.view', 'operations.rewards.view'],
+      ['dashboard', 'analytics_fair_performance', 'analytics_best_employee_rewards']
+    );
+    ensureRole(
+      'department_supervisor',
+      'Department Supervisor',
+      ['dashboard.view', 'operations.performance.view', 'performance.view_department'],
+      ['dashboard', 'analytics_fair_performance']
+    );
+    ensureRole(
+      'auditor',
+      'Auditor',
+      ['dashboard.view', 'operations.performance.view', 'operations.rewards.view'],
+      ['dashboard', 'analytics_fair_performance', 'analytics_best_employee_rewards']
+    );
+    ensureRole(
+      'quality_inspector',
+      'Quality Inspector',
+      ['dashboard.view', 'operations.quality.view', 'operations.quality.inspect'],
+      ['dashboard', 'production_quality_inspection']
+    );
+
+    const collectTreeRoutes = (nodes: any[]): string[] => {
+      const out: string[] = [];
+      const walk = (list: any[]) => {
+        for (const n of list || []) {
+          if (Array.isArray(n.children) && n.children.length > 0) walk(n.children);
+          else if (n.route) out.push(n.route);
+        }
+      };
+      walk(nodes);
+      return out;
+    };
 
     try {
       const std = await mkToken('user', 'std_rbac');
@@ -438,7 +538,7 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
       const navRes = await authGet('/api/navigation/menu', std.token);
       assert.equal(navRes.status, 200);
       const navJson: any = await navRes.json();
-      const navRoutes = (navJson.data || []).map((m: any) => m.route);
+      const navRoutes = collectTreeRoutes(navJson.data || []);
       assert.equal(navRoutes.includes('/workforce/operations-engine'), false);
       assert.equal(navRoutes.includes('/workforce/operations-engine/rewards'), false);
 
@@ -487,8 +587,10 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
 
       // E. Permission Matrix Save -> Immediate Propagation -> Seed Non-Regression -> Revocation
       const grantedList = Array.from(new Set([...origStdPerms, 'operations.rewards.view']));
+      const grantedMenus = Array.from(new Set([...origStdMenus, 'analytics_best_employee_rewards']));
       const grantRes = await authSend('/api/roles/user/permissions', 'PUT', superAdmin.token, {
         permissions: grantedList,
+        menus: grantedMenus,
       });
       assert.equal(grantRes.status, 200);
 
@@ -501,7 +603,7 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
 
       const navAfterGrant: any = await (await authGet('/api/navigation/menu', std.token)).json();
       assert.ok(
-        (navAfterGrant.data || []).some((m: any) => m.route === '/workforce/operations-engine/rewards'),
+        collectTreeRoutes(navAfterGrant.data || []).includes('/workforce/operations-engine/rewards'),
         '/api/navigation/menu immediately shows Best Employee & Rewards after grant'
       );
 
@@ -536,6 +638,7 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
       // Revoke permission -> immediate 403 & menu hidden
       const revokeRes = await authSend('/api/roles/user/permissions', 'PUT', superAdmin.token, {
         permissions: origStdPerms,
+        menus: origStdMenus,
       });
       assert.equal(revokeRes.status, 200);
 
@@ -543,12 +646,23 @@ describe('NEXORA RBAC & Permission Matrix Enforcement', () => {
       assert.equal(rulesAfterRevoke.status, 403, 'Revoking permission immediately enforces HTTP 403');
       const navAfterRevoke: any = await (await authGet('/api/navigation/menu', std.token)).json();
       assert.equal(
-        (navAfterRevoke.data || []).some((m: any) => m.route === '/workforce/operations-engine/rewards'),
+        collectTreeRoutes(navAfterRevoke.data || []).includes('/workforce/operations-engine/rewards'),
         false,
         'Revoking permission immediately hides menu item'
       );
     } finally {
-      store.setRolePermissions('user', origStdPerms);
+      for (const code of createdRoleCodes) {
+        try {
+          store.setRolePermissions(code, []);
+          store.setRoleMenus(code, []);
+          const r = store.getRoleByCode(code);
+          if (r) store.deleteRole(r.id);
+        } catch {}
+      }
+      for (const [code, prev] of savedRoleStates.entries()) {
+        store.setRolePermissions(code, prev.perms);
+        store.setRoleMenus(code, prev.menus);
+      }
       setTestDbProvider(null);
       srv.closeAllConnections?.();
       await new Promise<void>((resolve) => srv.close(() => resolve()));

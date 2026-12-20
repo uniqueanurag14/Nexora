@@ -24,17 +24,32 @@ import {
   UserCheck,
   Award,
   ExternalLink,
+  History,
 } from 'lucide-react';
 import { PerformanceReportData, PerformanceEmployee } from '../types';
-import { api } from '../services/api';
+import { api, getAuthToken } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { Phase6EfficiencyReportsSection } from '../components/Phase6EfficiencyReportsSection';
 
 interface PerformanceReportsPageProps {
   onNavigate: (route: string) => void;
 }
 
 export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ onNavigate }) => {
-  const { branding } = useAuth();
+  const { branding, hasAnyPermission, notify } = useAuth();
+  const canExport = hasAnyPermission(['performance.export', 'operations.reports.export', 'reports.export.excel']);
+  const canViewReportHistory = hasAnyPermission([
+    'performance.report_history.view',
+    'performance.reports.generate',
+    'performance.reports.view',
+    'reports.employee_performance.view',
+    'operations.performance.view',
+    'performance.view',
+    'performance.view_department',
+  ]);
+  const [activeTab, setActiveTab] = useState<'efficiency' | 'history' | 'ledger'>('efficiency');
+  const [serverHistoryPerm, setServerHistoryPerm] = useState<boolean | null>(null);
+  const showHistoryTab = serverHistoryPerm !== null ? serverHistoryPerm : canViewReportHistory;
   // Period & Filter States
   const [period, setPeriod] = useState<string>('daily');
   const [startDate, setStartDate] = useState<string>('');
@@ -132,7 +147,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
   useEffect(() => {
     let es: EventSource | null = null;
     try {
-      const token = typeof window !== 'undefined' ? window.localStorage.getItem('nexora_token') : null;
+      const token = getAuthToken();
       const sseUrl = buildSseUrl('/events', token);
       es = new EventSource(sseUrl);
       es.onopen = () => {
@@ -172,15 +187,19 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
     return Array.from(set);
   }, [employeesList]);
 
-  // CSV Export handler
-  const handleExportCSV = () => {
-    const url = api.getPerformanceExportUrl({
-      period,
-      start_date: period === 'custom' ? startDate || undefined : undefined,
-      end_date: period === 'custom' ? endDate || undefined : undefined,
-      include_simulated: includeSimulated,
-    });
-    window.location.href = url;
+  // CSV Export handler (authenticated Bearer fetch + Blob download)
+  const handleExportCSV = async () => {
+    if (!canExport) return;
+    try {
+      await api.downloadPerformanceExportCsv({
+        period,
+        start_date: period === 'custom' ? startDate || undefined : undefined,
+        end_date: period === 'custom' ? endDate || undefined : undefined,
+        include_simulated: includeSimulated,
+      });
+    } catch (err: any) {
+      notify('error', err?.message || 'Failed to export performance CSV report.');
+    }
   };
 
   // Filter & Sort Ledger Employees
@@ -247,76 +266,126 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* 1. Header & Breadcrumb */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800 print:hidden">
         <div>
           <div className="flex items-center gap-3">
             <button
               onClick={() => onNavigate('/dashboard')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 font-semibold text-xs transition-colors shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-xs transition-colors cursor-pointer"
               title="Return to main dashboard"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Dashboard</span>
             </button>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70">
-                Workforce Performance
+            {branding.companyName && (
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {branding.companyName}
               </span>
-              {branding.companyName && (
-                <>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    {branding.companyName}
-                  </span>
-                </>
-              )}
-            </div>
+            )}
           </div>
 
-          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mt-2 flex items-center gap-2.5">
-            <BarChart2 className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-            <span>Workforce Performance Reports Dashboard</span>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight mt-2 flex items-center gap-2.5">
+            <BarChart2 className="w-6 h-6 text-[#0084CC]" />
+            <span>Performance Reports</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Real-time PostgreSQL analytics for workforce shift completions, IoT hardware validation, and personnel productivity.
+            Review employee productivity, compare production efficiency and track department performance.
           </p>
         </div>
 
-        {/* Live SSE status, Refresh & CSV Export */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-              sseConnected
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
-                : 'bg-slate-50 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-            }`}
-            title={sseConnected ? 'Real-Time SSE Connected' : 'Polling fallback active'}
-          >
-            <Radio className={`w-3 h-3 ${sseConnected ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
-            <span>{sseConnected ? 'Real-Time Live Stream' : 'Live Sync'}</span>
+        {/* Ledger Live Sync & CSV Export (shown only on Hardware Activity Ledger tab) */}
+        {activeTab === 'ledger' && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                sseConnected
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                  : 'bg-slate-50 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+              }`}
+              title={sseConnected ? 'Real-Time SSE Connected' : 'Polling fallback active'}
+            >
+              <Radio className={`w-3 h-3 ${sseConnected ? 'text-emerald-500' : 'text-slate-400'}`} />
+              <span>{sseConnected ? 'Live Stream' : 'Live Sync'}</span>
+            </div>
+
+            <button
+              onClick={() => fetchReports()}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+              title={`Last refreshed at ${lastRefreshedAt.toLocaleTimeString()}`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#0084CC]' : 'text-slate-500 dark:text-slate-400'}`} />
+              <span>Refresh</span>
+            </button>
+
+            {canExport && (
+              <button
+                onClick={() => void handleExportCSV()}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold text-xs bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+                title="Download formatted CSV report of current ledger data"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+            )}
           </div>
-
-          <button
-            onClick={() => fetchReports()}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300 transition-colors shadow-2xs cursor-pointer"
-            title={`Last refreshed at ${lastRefreshedAt.toLocaleTimeString()}`}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'}`} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs hover:shadow-md transition-all cursor-pointer active:scale-95"
-            title="Download formatted CSV report of current data"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>
-        </div>
+        )}
       </div>
+
+      {/* Top Section Tabs */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 dark:border-slate-800 print:hidden">
+        <button
+          type="button"
+          onClick={() => setActiveTab('efficiency')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'efficiency'
+              ? 'border-[#0084CC] text-[#0084CC] dark:text-sky-300'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <BarChart2 className="w-3.5 h-3.5" />
+          <span>Efficiency Reports</span>
+        </button>
+
+        {showHistoryTab && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('history')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'history'
+                ? 'border-[#0084CC] text-[#0084CC] dark:text-sky-300'
+                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Report History</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('ledger')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'ledger'
+              ? 'border-[#0084CC] text-[#0084CC] dark:text-sky-300'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" />
+          <span>Hardware Activity Ledger</span>
+        </button>
+      </div>
+
+      {activeTab !== 'ledger' ? (
+        <Phase6EfficiencyReportsSection
+          mode={activeTab === 'history' ? 'history' : 'reports'}
+          onCapabilitiesChange={(caps) => {
+            if (caps) setServerHistoryPerm(caps.can_view_report_history);
+          }}
+        />
+      ) : (
+        <>
 
       {/* 2. Troubleshooting Mode Notice (when simulated events included) */}
       {includeSimulated && (
@@ -777,7 +846,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
 
           <div className="flex items-center gap-3">
             <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 tracking-wide">
-              PostgreSQL Real-Time Aggregate
+              Live Performance Summary
             </span>
           </div>
         </div>
@@ -836,7 +905,7 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
         {isLoading ? (
           <div className="py-20 text-center">
             <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Compiling real-time PostgreSQL performance aggregate...</p>
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Compiling real-time performance summary...</p>
           </div>
         ) : paginatedEmployees.length === 0 ? (
           <div className="py-16 text-center text-slate-500 dark:text-slate-400 space-y-2">
@@ -1054,6 +1123,8 @@ export const PerformanceReportsPage: React.FC<PerformanceReportsPageProps> = ({ 
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

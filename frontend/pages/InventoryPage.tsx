@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmDialogContext';
 import {
   InventoryItem,
   InventoryCategory,
@@ -52,6 +53,7 @@ interface InventoryPageProps {
 
 export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dashboard', onNavigate }) => {
   const { hasPermission } = useAuth();
+  const { confirm } = useConfirm();
   const [activeTab, setActiveTab] = useState<string>(initialTab);
 
   // Core Datasets
@@ -768,6 +770,17 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
   };
 
   const handleToggleCategoryActive = async (cat: InventoryCategory) => {
+    if (cat.is_active) {
+      const confirmed = await confirm({
+        title: 'Disable Category?',
+        message: `Are you sure you want to disable category "${cat.name}"?`,
+        secondaryMessage: 'Disabled categories cannot be assigned to new items while existing items remain intact.',
+        confirmLabel: 'Yes, Disable',
+        cancelLabel: 'Cancel',
+        variant: 'warning',
+      });
+      if (!confirmed) return;
+    }
     try {
       const res = await api.updateCategory(cat.id, { is_active: !cat.is_active });
       if (res.success) {
@@ -3092,8 +3105,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {viewItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="shrink-0 px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{viewItem.name}</h3>
                 <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">{viewItem.code}</p>
@@ -3103,7 +3116,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 text-[10px]">On Hand</span>
@@ -3383,7 +3396,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {deleteItemTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
                 <AlertCircle className="w-5 h-5" />
@@ -3411,13 +3424,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={() => handleDeleteItemConfirm(true)}
                 className="px-3 py-1.5 border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 rounded-lg font-semibold hover:bg-amber-100 dark:hover:bg-amber-950/60"
               >
-                Disable Item
+                Yes, Disable
               </button>
               <button
                 onClick={() => handleDeleteItemConfirm(false)}
                 className="px-3 py-1.5 bg-rose-600 text-white rounded-lg font-semibold hover:bg-rose-700"
               >
-                Permanent Delete
+                Yes, Delete
               </button>
             </div>
           </div>
@@ -3526,7 +3539,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {editCategoryTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Edit2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
@@ -3612,7 +3625,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
       {/* ========================================================== */}
       {deleteCatTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-md p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 shrink-0">
                 <AlertCircle className="w-5 h-5" />
@@ -3646,7 +3659,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({ initialTab = 'dash
                 onClick={handleDeleteCategoryConfirm}
                 className="px-4 py-1.5 bg-rose-600 text-white rounded-lg font-semibold hover:bg-rose-700 text-xs disabled:opacity-50"
               >
-                {isDeletingCat ? 'Deleting...' : 'Delete Category'}
+                {isDeletingCat ? 'Deleting...' : 'Yes, Delete'}
               </button>
             </div>
           </div>

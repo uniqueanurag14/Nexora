@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api, getAuthToken } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { buildSseUrl } from '../config/apiConfig';
 import {
   PerformanceLiveSummary,
@@ -42,6 +43,10 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
   initialTab = '/workforce/performance/live',
   onNavigate,
 }) => {
+  const { hasAnyPermission, notify } = useAuth();
+  const canExport = hasAnyPermission(['performance.export', 'operations.reports.export', 'reports.export.excel']);
+  const canHardwareTest = hasAnyPermission(['performance.hardware_test', 'performance.simulate']);
+  const canReturnDashboard = hasAnyPermission(['dashboard.view', 'menu.dashboard']);
   const [activeTab, setActiveTab] = useState<'live' | 'reports'>(
     initialTab.includes('reports') ? 'reports' : 'live'
   );
@@ -252,21 +257,18 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
     }
   };
 
-  // CSV Export trigger
-  const handleExportCsv = () => {
-    const token = getAuthToken();
-    const sp = new URLSearchParams();
-    sp.append('period', reportPeriod);
-    if (reportPeriod === 'custom') {
-      sp.append('startDate', reportStartDate);
-      sp.append('endDate', reportEndDate);
+  // CSV Export trigger (authenticated Bearer download)
+  const handleExportCsv = async () => {
+    try {
+      await api.downloadPerformanceExportCsv({
+        period: reportPeriod,
+        start_date: reportPeriod === 'custom' ? reportStartDate : undefined,
+        end_date: reportPeriod === 'custom' ? reportEndDate : undefined,
+        include_simulated: includeSimulated,
+      });
+    } catch (err: any) {
+      notify('error', err?.message || 'Failed to export performance report CSV.');
     }
-    if (reportDept !== 'all') sp.append('department', reportDept);
-    if (reportEmployeeId) sp.append('employeeId', String(reportEmployeeId));
-    sp.append('includeSimulated', String(includeSimulated));
-    if (token) sp.append('token', token);
-
-    window.location.href = `/api/performance/reports/export?${sp.toString()}`;
   };
 
   // Extract distinct departments
@@ -279,17 +281,21 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
       {/* Page Header with Prominent Back to Dashboard Button (Requirement 2 & 8) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-start sm:items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onNavigate ? onNavigate('/dashboard') : (window.location.href = '/dashboard')}
-            className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200 shadow-xs transition-colors flex items-center gap-2 cursor-pointer shrink-0"
-            title="Navigate back to executive dashboard"
-          >
-            <ArrowLeft className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-            <span>Back to Dashboard</span>
-          </button>
+          {canReturnDashboard && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate ? onNavigate('/dashboard') : (window.location.href = '/dashboard')}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200 shadow-xs transition-colors flex items-center gap-2 cursor-pointer shrink-0"
+                title="Navigate back to executive dashboard"
+              >
+                <ArrowLeft className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                <span>Back to Dashboard</span>
+              </button>
 
-          <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block"></div>
+              <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block"></div>
+            </>
+          )}
 
           <div>
             <div className="flex items-center gap-2">
@@ -320,10 +326,10 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
 
         {/* Global Action Bar */}
         <div className="flex items-center gap-2.5">
-          {activeTab === 'reports' && (
+          {activeTab === 'reports' && canExport && (
             <button
               type="button"
-              onClick={handleExportCsv}
+              onClick={() => void handleExportCsv()}
               className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -331,14 +337,16 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setIsTestModalOpen(true)}
-            className="px-4 py-2 text-xs font-bold text-white bg-sky-600 rounded-lg hover:bg-sky-700 shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
-          >
-            <Cpu className="w-4 h-4" />
-            <span>Test Hardware Button</span>
-          </button>
+          {canHardwareTest && (
+            <button
+              type="button"
+              onClick={() => setIsTestModalOpen(true)}
+              className="px-4 py-2 text-xs font-bold text-white bg-sky-600 rounded-lg hover:bg-sky-700 shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
+            >
+              <Cpu className="w-4 h-4" />
+              <span>Test Hardware Button</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -524,19 +532,19 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                     <th className="py-3 px-4 text-right">Events Today</th>
                     <th className="py-3 px-4">Most Recent Activity</th>
                     <th className="py-3 px-4 text-center">Event Source</th>
-                    <th className="py-3 px-4 text-right">Test Button</th>
+                    {canHardwareTest && <th className="py-3 px-4 text-right">Test Button</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
                   {isLiveLoading ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                      <td colSpan={canHardwareTest ? 7 : 6} className="py-8 text-center text-slate-400">
                         Loading employee performance records...
                       </td>
                     </tr>
                   ) : !liveData?.employee_stats || liveData.employee_stats.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={canHardwareTest ? 7 : 6} className="py-12 text-center text-slate-500 dark:text-slate-400">
                         <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                         <div className="font-semibold text-slate-700 dark:text-slate-300">No employees found</div>
                         <p className="text-xs text-slate-400 mt-1">
@@ -597,18 +605,20 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
                             <span className="text-slate-300 font-mono">-</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleQuickSimulate(emp.employee_id, emp.name)}
-                            disabled={quickSimulatingId === emp.employee_id}
-                            className="px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-md hover:bg-sky-100 dark:hover:bg-sky-950/60 hover:text-sky-900 dark:hover:text-sky-300 disabled:opacity-50 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                            title="Simulate 1 work completion button press for this employee"
-                          >
-                            <Zap className="w-3 h-3 text-sky-600 dark:text-sky-400" />
-                            <span>Test</span>
-                          </button>
-                        </td>
+                        {canHardwareTest && (
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickSimulate(emp.employee_id, emp.name)}
+                              disabled={quickSimulatingId === emp.employee_id}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-md hover:bg-sky-100 dark:hover:bg-sky-950/60 hover:text-sky-900 dark:hover:text-sky-300 disabled:opacity-50 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                              title="Simulate 1 work completion button press for this employee"
+                            >
+                              <Zap className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                              <span>Test</span>
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -652,16 +662,18 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
               </div>
 
               {/* Export Button */}
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="px-4 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center gap-2 shadow-xs"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Export CSV Report</span>
-                </button>
-              </div>
+              {canExport && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportCsv()}
+                    className="px-4 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center gap-2 shadow-xs"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Export CSV Report</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Custom Range & Filter Dropdowns */}
@@ -1094,13 +1106,15 @@ export const PerformanceManagementPage: React.FC<PerformanceManagementPageProps>
       )}
 
       {/* Software Test Hardware Button Popup Modal */}
-      <TestHardwareButtonModal
-        isOpen={isTestModalOpen}
-        onClose={() => setIsTestModalOpen(false)}
-        onEventSimulated={(_event) => {
-          fetchLiveData(true);
-        }}
-      />
+      {canHardwareTest && (
+        <TestHardwareButtonModal
+          isOpen={isTestModalOpen}
+          onClose={() => setIsTestModalOpen(false)}
+          onEventSimulated={(_event) => {
+            fetchLiveData(true);
+          }}
+        />
+      )}
     </div>
   );
 };

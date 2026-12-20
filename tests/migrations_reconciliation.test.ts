@@ -207,6 +207,12 @@ function createSchemaSimPool(sim: SimulatedCatalog): MigrationPoolLike {
 
     // Handle DO $$ ... $$ reconciliation blocks for nexora_app_state, users, user_sessions
     if (upper.startsWith('DO $$')) {
+      for (const m of sql.matchAll(/ALTER TABLE\s+([a-z0-9_]+)\s+ADD COLUMN IF NOT EXISTS\s+([a-z0-9_]+)/gi)) {
+        const tbl = m[1].toLowerCase();
+        const col = m[2].toLowerCase();
+        const tblCols = sim.tables.get(tbl);
+        if (tblCols) tblCols.add(col);
+      }
       if (sql.includes("table_name = 'nexora_app_state'") && sql.includes("column_name = 'payload'")) {
         const stateCols = sim.tables.get('nexora_app_state');
         if (stateCols?.has('payload')) {
@@ -512,7 +518,7 @@ describe('PostgreSQL Migrations & Schema Drift Reconciliation', () => {
     assert.equal(summary.success, true, `Expected migration success, got error: ${summary.failed?.error}`);
     assert.equal(summary.failed, null);
     assert.equal(summary.skipped.length, 9);
-    assert.equal(summary.applied.length, 6);
+    assert.equal(summary.applied.length, 14);
     assert.deepEqual(
       summary.applied.map((a) => a.version),
       [
@@ -522,6 +528,14 @@ describe('PostgreSQL Migrations & Schema Drift Reconciliation', () => {
         '013_system_bootstrap_state',
         '014_rbac_permissions_and_settings_schema_reconciliation',
         '015_comprehensive_schema_parity_and_index_cleanup',
+        '016_rbac_menus_actions_and_audit',
+        '017_user_activation_dynamic_access_and_scopes',
+        '018_department_contact_details_and_auto_codes',
+        '019_form_fields_role_type_and_reports_to',
+        '020_operation_standard_time_phase1',
+        '021_hardware_button_work_completion_phase3',
+        '022_performance_calculation_engine_phase4',
+        '023_performance_report_history_phase6',
       ]
     );
 
@@ -815,9 +829,17 @@ describe('PostgreSQL Migrations & Schema Drift Reconciliation', () => {
     try {
       const firstRun = await runDbInitBootstrap(createSchemaSimPool(sim), silentLog);
       assert.equal(firstRun.migrations.success, true);
-      assert.equal(firstRun.migrations.applied.length, 2);
+      assert.equal(firstRun.migrations.applied.length, 10);
       assert.equal(firstRun.migrations.applied[0].version, '014_rbac_permissions_and_settings_schema_reconciliation');
       assert.equal(firstRun.migrations.applied[1].version, '015_comprehensive_schema_parity_and_index_cleanup');
+      assert.equal(firstRun.migrations.applied[2].version, '016_rbac_menus_actions_and_audit');
+      assert.equal(firstRun.migrations.applied[3].version, '017_user_activation_dynamic_access_and_scopes');
+      assert.equal(firstRun.migrations.applied[4].version, '018_department_contact_details_and_auto_codes');
+      assert.equal(firstRun.migrations.applied[5].version, '019_form_fields_role_type_and_reports_to');
+      assert.equal(firstRun.migrations.applied[6].version, '020_operation_standard_time_phase1');
+      assert.equal(firstRun.migrations.applied[7].version, '021_hardware_button_work_completion_phase3');
+      assert.equal(firstRun.migrations.applied[8].version, '022_performance_calculation_engine_phase4');
+      assert.equal(firstRun.migrations.applied[9].version, '023_performance_report_history_phase6');
 
       // Reconciled columns exist
       const permCols = sim.tables.get('permissions')!;

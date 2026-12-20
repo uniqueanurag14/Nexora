@@ -95,12 +95,9 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onNavigate }) => {
 
     setIsSubmitting(true);
     try {
-      const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
       const res = await api.updateProfile({
-        name: fullName,
         first_name: firstName.trim(),
         last_name: lastName.trim(),
-        username: username.trim().toLowerCase(),
         phone: phone.trim(),
         theme_preference: themePref,
       });

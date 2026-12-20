@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmDialogContext';
 import {
   PurchaseOrderRecord,
   PurchaseRequestRecord,
@@ -30,6 +32,12 @@ const formatInr = (value: number | string) => {
 };
 
 export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) => {
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
+  const canCreate = hasPermission('purchasing.create');
+  const canEdit = hasPermission('purchasing.edit');
+  const canApprove = hasPermission('purchasing.approve');
+  const canReceiveGrn = hasAnyPermission(['goods_receipt.view', 'menu.goods_receipt', 'inventory.receive']);
   const [activeTab, setActiveTab] = useState<'orders' | 'requests'>('orders');
   const [purchaseRequests, setPurchaseRequests] = useState<PurchaseRequestRecord[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([]);
@@ -167,6 +175,17 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
   };
 
   const handlePrStatus = async (id: number, status: string) => {
+    if (status === 'rejected') {
+      const confirmed = await confirm({
+        title: 'Reject Purchase Request?',
+        message: 'Are you sure you want to reject this Purchase Request?',
+        secondaryMessage: 'Rejected requests cannot be converted into Purchase Orders.',
+        confirmLabel: 'Yes, Reject',
+        cancelLabel: 'Cancel',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
     setErrorMsg('');
     setSuccessMsg('');
     try {
@@ -259,7 +278,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
             Purchase Management
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Manage Purchase Requests (PR) and Purchase Orders (PO) backed directly by PostgreSQL.
+            Manage Purchase Requests (PR) and Purchase Orders (PO) across your organization.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -270,31 +289,35 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          <button
-            onClick={() => setIsPrModalOpen(true)}
-            className="px-3.5 py-2 text-sm font-semibold bg-white dark:bg-slate-900 border border-[#0084CC] text-[#0084CC] dark:text-sky-400 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-950/60 flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            New Purchase Request
-          </button>
-          <button
-            onClick={() => {
-              setPoForm({
-                pr_id: '',
-                supplier_id: suppliers[0] ? String(suppliers[0].id) : '',
-                warehouse_id: warehouses[0] ? String(warehouses[0].id) : '',
-                expected_delivery_date: '',
-                payment_terms: 'Net 30',
-                notes: '',
-                items: [{ item_id: '', item_code: '', item_name: '', uom: 'PCS', ordered_quantity: '1', unit_price: '0', tax_rate: '18' }],
-              });
-              setIsPoModalOpen(true);
-            }}
-            className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            New Purchase Order
-          </button>
+          {canCreate && (
+            <>
+              <button
+                onClick={() => setIsPrModalOpen(true)}
+                className="px-3.5 py-2 text-sm font-semibold bg-white dark:bg-slate-900 border border-[#0084CC] text-[#0084CC] dark:text-sky-400 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-950/60 flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                New Purchase Request
+              </button>
+              <button
+                onClick={() => {
+                  setPoForm({
+                    pr_id: '',
+                    supplier_id: suppliers[0] ? String(suppliers[0].id) : '',
+                    warehouse_id: warehouses[0] ? String(warehouses[0].id) : '',
+                    expected_delivery_date: '',
+                    payment_terms: 'Net 30',
+                    notes: '',
+                    items: [{ item_id: '', item_code: '', item_name: '', uom: 'PCS', ordered_quantity: '1', unit_price: '0', tax_rate: '18' }],
+                  });
+                  setIsPoModalOpen(true);
+                }}
+                className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                New Purchase Order
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -399,7 +422,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right space-x-2">
-                      {po.status !== 'received' && po.status !== 'cancelled' && onNavigate && (
+                      {po.status !== 'received' && po.status !== 'cancelled' && onNavigate && canReceiveGrn && (
                         <button
                           onClick={() => onNavigate('/goods-receipt')}
                           className="text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline"
@@ -407,9 +430,20 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
                           Receive GRN
                         </button>
                       )}
-                      {po.status === 'issued' && (
+                      {po.status === 'issued' && canEdit && (
                         <button
-                          onClick={() => void handlePoStatus(po.id, 'cancelled')}
+                          onClick={async () => {
+                            const confirmed = await confirm({
+                              title: 'Cancel Purchase Order?',
+                              message: `Are you sure you want to cancel Purchase Order ${po.po_number || `#${po.id}`}?`,
+                              secondaryMessage: 'Cancelled Purchase Orders cannot receive goods.',
+                              confirmLabel: 'Yes, Cancel PO',
+                              cancelLabel: 'Cancel',
+                              variant: 'danger',
+                            });
+                            if (!confirmed) return;
+                            void handlePoStatus(po.id, 'cancelled');
+                          }}
                           className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline"
                         >
                           Cancel
@@ -456,7 +490,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
                     </span>
                   </td>
                   <td className="py-3 px-4 text-right space-x-2">
-                    {pr.status === 'submitted' && (
+                    {pr.status === 'submitted' && canApprove && (
                       <>
                         <button
                           onClick={() => void handlePrStatus(pr.id, 'approved')}
@@ -472,7 +506,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
                         </button>
                       </>
                     )}
-                    {pr.status === 'approved' && (
+                    {pr.status === 'approved' && canCreate && (
                       <button
                         onClick={() => openConvertPrToPo(pr)}
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline"
@@ -489,7 +523,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
       )}
 
       {/* Create Purchase Request Modal */}
-      {isPrModalOpen && (
+      {isPrModalOpen && canCreate && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -649,7 +683,7 @@ export const PurchasingPage: React.FC<PurchasingPageProps> = ({ onNavigate }) =>
       )}
 
       {/* Create Purchase Order Modal */}
-      {isPoModalOpen && (
+      {isPoModalOpen && canCreate && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">

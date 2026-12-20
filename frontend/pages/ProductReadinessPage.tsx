@@ -2,13 +2,16 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { CheckSquare, Plus, RefreshCw, Users, Trash2, X } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmDialogContext';
 
 interface ProductReadinessPageProps {
   onNavigate?: (route: string) => void;
 }
 
 export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
-  const { notify } = useAuth();
+  const { notify, hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
+  const canManage = hasAnyPermission(['operations.readiness.manage', 'production.manage']);
   const [teams, setTeams] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [workOrders, setWorkOrders] = useState<any[]>([]);
@@ -50,7 +53,7 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
         setProductSummary(Array.isArray(readRes.data.product_summary) ? readRes.data.product_summary : []);
       }
     } catch {
-      notify('error', 'Failed to load product readiness tracking from PostgreSQL.');
+      notify('error', 'Failed to load product readiness tracking.');
     } finally {
       setLoading(false);
     }
@@ -124,6 +127,15 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
   };
 
   const handleDeleteEntry = async (id: number) => {
+    const confirmed = await confirm({
+      title: 'Delete Readiness Record?',
+      message: 'Are you sure you want to delete this readiness record?',
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     const res = await api.erp.deleteReadinessEntry(id);
     if (res.success) {
       notify('success', 'Readiness record removed.');
@@ -142,23 +154,27 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
             <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Completion Tracking</span>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">Product Readiness &amp; Team Completion</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Track team-wise and product-wise completion milestones directly from PostgreSQL.
+              Track team-wise and product-wise completion milestones in real time.
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowTeamModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-bold"
-          >
-            <Users className="w-3.5 h-3.5" /> Add Team
-          </button>
-          <button
-            onClick={() => setShowEntryModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-          >
-            <Plus className="w-3.5 h-3.5" /> Track Readiness Stage
-          </button>
+          {canManage && (
+            <>
+              <button
+                onClick={() => setShowTeamModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-bold"
+              >
+                <Users className="w-3.5 h-3.5" /> Add Team
+              </button>
+              <button
+                onClick={() => setShowEntryModal(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Track Readiness Stage
+              </button>
+            </>
+          )}
           <button
             onClick={loadData}
             className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
@@ -256,20 +272,26 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {e.status !== 'Ready' && (
-                          <button
-                            onClick={() => handleQuickComplete(e)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 text-[11px] font-bold"
-                          >
-                            Mark Ready
-                          </button>
+                        {canManage ? (
+                          <>
+                            {e.status !== 'Ready' && (
+                              <button
+                                onClick={() => handleQuickComplete(e)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 text-[11px] font-bold"
+                              >
+                                Mark Ready
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleDeleteEntry(e.id)}
+                              className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">View only</span>
                         )}
-                        <button
-                          onClick={() => handleDeleteEntry(e.id)}
-                          className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -281,9 +303,9 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
       </div>
 
       {/* Add Team Modal */}
-      {showTeamModal && (
+      {showTeamModal && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Create Production Team</h3>
               <button onClick={() => setShowTeamModal(false)} className="p-1 text-slate-400">
@@ -331,9 +353,9 @@ export const ProductReadinessPage: React.FC<ProductReadinessPageProps> = () => {
       )}
 
       {/* Add Readiness Stage Modal */}
-      {showEntryModal && (
+      {showEntryModal && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Track Product Readiness Stage</h3>
               <button onClick={() => setShowEntryModal(false)} className="p-1 text-slate-400">

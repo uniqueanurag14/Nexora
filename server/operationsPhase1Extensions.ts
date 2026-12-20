@@ -528,7 +528,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
   // =========================================================================
   // B. ASSIGNMENT EDIT, CANCEL, BULK SHIFT ASSIGNMENT & ROSTER CALENDAR
   // =========================================================================
-  router.put('/assignments/:id', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.put('/assignments/:id', requireAnyPermission(['operations.assignments.edit', 'operations.assignments.manage', 'operations.assignments.close', 'operations.assignments.reopen']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -620,19 +620,33 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
         return res.status(400).json({ success: false, message: 'Assignment end time must be after start time.' });
       }
 
-      // Validate active operation & department compatibility if operation or department changed
+      // Validate active operation, approved standard time & department compatibility if operation or department changed
       if ((operation_id !== undefined && Number(operation_id) !== Number(prev.operation_id)) || department_id !== undefined) {
-        const opCheck = await client.query(`SELECT id, status, department_id FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [nextOp]);
+        const opCheck = await client.query(
+          `SELECT id, status, department_id, standard_time_minutes, standard_time_seconds FROM manufacturing_operations WHERE id = $1 LIMIT 1`,
+          [nextOp]
+        );
         if (!opCheck.rows || opCheck.rows.length === 0) {
           await client.query('ROLLBACK');
           return res.status(404).json({ success: false, message: 'Selected operation was not found.' });
         }
-        if (opCheck.rows[0].status === 'inactive') {
+        const opRow = opCheck.rows[0];
+        if (opRow.status === 'inactive') {
           await client.query('ROLLBACK');
           return res.status(400).json({ success: false, message: 'Cannot assign an inactive operation.' });
         }
+        if (
+          !(Number(opRow.standard_time_minutes) > 0) ||
+          (opRow.standard_time_seconds != null && !(Number(opRow.standard_time_seconds) > 0))
+        ) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'Cannot assign an operation without an approved positive standard time.',
+          });
+        }
         const effectiveDept = department_id ? Number(department_id) : (prev.department_id ? Number(prev.department_id) : null);
-        if (effectiveDept && opCheck.rows[0].department_id && effectiveDept !== Number(opCheck.rows[0].department_id)) {
+        if (effectiveDept && opRow.department_id && effectiveDept !== Number(opRow.department_id)) {
           await client.query('ROLLBACK');
           return res.status(400).json({ success: false, message: 'Operation department does not match employee department.' });
         }
@@ -696,6 +710,25 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
          RETURNING *`,
         [nextOp, nextProd, nextOrder, nextShift, nextShiftName, nextWs, nextTarget, nextSup, nextHw, nextStart, nextEnd, nextNotes, nextPriority, nextAssignDate, id]
       );
+      try {
+        await client.query(`SAVEPOINT sp_assign_edit_qty`);
+        const qtySync = await client.query(
+          `WITH qty_upd AS (
+             UPDATE employee_operation_assignments
+             SET assigned_qty = $1,
+                 remaining_qty = CASE WHEN $1::numeric IS NULL THEN NULL ELSE GREATEST(0, $1::numeric - COALESCE(completed_qty, 0)) END
+             WHERE id = $2
+             RETURNING *
+           )
+           SELECT * FROM qty_upd`,
+          [nextTarget, id]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_assign_edit_qty`);
+        if (qtySync.rows?.[0]) upd.rows[0] = qtySync.rows[0];
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_assign_edit_qty`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_assign_edit_qty`).catch(() => {});
+      }
 
       await client
         .query(
@@ -726,7 +759,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
     }
   });
 
-  router.post('/assignments/:id/cancel', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/assignments/:id/cancel', requireAnyPermission(['operations.assignments.delete', 'operations.assignments.close', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -798,7 +831,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
     }
   });
 
-  router.post('/assignments/bulk', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/assignments/bulk', requireAnyPermission(['operations.assignments.create', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -849,20 +882,42 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
 
       const effectiveStart = start_at || new Date().toISOString();
       const assignDateStr = assignment_date ? String(assignment_date).trim().slice(0, 10) : effectiveStart.slice(0, 10);
-      const resolvedTarget = daily_target !== undefined ? (daily_target ? Number(daily_target) : null) : daily_target_qty ? Number(daily_target_qty) : null;
+      const rawBulkTarget = req.body?.assigned_qty !== undefined && req.body?.assigned_qty !== null && req.body?.assigned_qty !== ''
+        ? Number(req.body.assigned_qty)
+        : daily_target !== undefined && daily_target !== null && daily_target !== ''
+        ? Number(daily_target)
+        : daily_target_qty
+        ? Number(daily_target_qty)
+        : null;
+      const resolvedTarget = rawBulkTarget;
       const notesVal = String(notes ?? remarks ?? 'Bulk shift assignment').trim();
       const created: any[] = [];
       const skipped: Array<{ employee_id: number; reason: string }> = [];
 
       await client.query('BEGIN');
       const opCheck = await client
-        .query(`SELECT id, status, department_id FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)])
+        .query(`SELECT id, status, department_id, standard_time_minutes, standard_time_seconds FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)])
         .catch(() => ({ rows: [] }));
-      if (opCheck.rows?.[0]?.status === 'inactive') {
+      if (!opCheck.rows || opCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Selected operation was not found.' });
+      }
+      const bulkOp = opCheck.rows[0];
+      if (bulkOp.status === 'inactive') {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, message: 'Cannot bulk assign an inactive operation.' });
       }
-      const opDeptId = opCheck.rows?.[0]?.department_id ? Number(opCheck.rows[0].department_id) : null;
+      if (
+        !(Number(bulkOp.standard_time_minutes) > 0) ||
+        (bulkOp.standard_time_seconds != null && !(Number(bulkOp.standard_time_seconds) > 0))
+      ) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot bulk assign an operation without an approved positive standard time.',
+        });
+      }
+      const opDeptId = bulkOp.department_id ? Number(bulkOp.department_id) : null;
 
       for (let i = 0; i < uniqueEmpIds.length; i++) {
         const empId = uniqueEmpIds[i];
@@ -946,6 +1001,24 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
             ]
           );
           if (ins.rows?.[0]?.id) {
+            try {
+              await client.query(`SAVEPOINT sp_bulk_qty_init`);
+              const qSync = await client.query(
+                `WITH qty_upd AS (
+                   UPDATE employee_operation_assignments
+                   SET assigned_qty = $1, completed_qty = 0, remaining_qty = $1
+                   WHERE id = $2
+                   RETURNING *
+                 )
+                 SELECT * FROM qty_upd`,
+                [resolvedTarget, ins.rows[0].id]
+              );
+              await client.query(`RELEASE SAVEPOINT sp_bulk_qty_init`);
+              if (qSync.rows?.[0]) ins.rows[0] = qSync.rows[0];
+            } catch {
+              await client.query(`ROLLBACK TO SAVEPOINT sp_bulk_qty_init`).catch(() => {});
+              await client.query(`RELEASE SAVEPOINT sp_bulk_qty_init`).catch(() => {});
+            }
             await client
               .query(
                 `INSERT INTO employee_assignment_history
@@ -1245,7 +1318,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
     }
   });
 
-  router.post('/quality-inspections/:id/hold', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/quality-inspections/:id/hold', requireAnyPermission(['operations.quality.reject', 'operations.quality.edit', 'operations.quality.approve']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -1283,7 +1356,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
     }
   });
 
-  router.post('/quality-inspections/:id/release', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/quality-inspections/:id/release', requireAnyPermission(['operations.quality.approve', 'operations.quality.reopen']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -1337,7 +1410,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
     }
   });
 
-  router.post('/quality-inspections/:id/attachments', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/quality-inspections/:id/attachments', requireAnyPermission(['operations.quality.edit', 'operations.quality.create', 'operations.quality.inspect', 'operations.quality.approve']), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const inspectionId = Number(req.params.id);
       const { filename, mime_type, data_base64, caption } = req.body || {};
@@ -1421,7 +1494,7 @@ export function registerOperationsPhase1Extensions(router: Router, deps: Phase1E
   // =========================================================================
   // D. WIP ADJUSTMENT, WIP AGEING / STUCK QUEUE & PRINTABLE ASSEMBLY TRAVELER
   // =========================================================================
-  router.post('/readiness/orders/:orderId/wip-adjust', requirePermission('operations.readiness.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/readiness/orders/:orderId/wip-adjust', requireAnyPermission(['operations.readiness.edit', 'operations.readiness.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {

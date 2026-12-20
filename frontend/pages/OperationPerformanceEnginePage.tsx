@@ -22,8 +22,6 @@ export type OperationsEngineTab =
   | 'performance'
   | 'operations'
   | 'assignments'
-  | 'quality'
-  | 'readiness'
   | 'forecasting'
   | 'rewards';
 
@@ -95,8 +93,14 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
     hasPermission('dashboard.employee_summary.view') ||
     hasPermission('dashboard.production_summary.view');
   const canManageOps = isSuper || hasPermission('operations.manage');
+  const canViewOps = isSuper || hasPermission('operations.view');
+  const canCreateOps = isSuper || hasPermission('operations.create') || canManageOps;
+  const canEditOps = isSuper || hasPermission('operations.edit') || canManageOps;
+  const canToggleOpStatus = isSuper || hasPermission('operations.status.manage') || canManageOps;
+  const canDeleteOps = isSuper || hasPermission('operations.delete');
   const canManageShifts = isSuper || hasPermission('operations.shifts.manage') || canManageOps;
   const canManageStandards = isSuper || hasPermission('operations.standard_time.manage');
+  const canViewStdHistory = isSuper || hasPermission('operations.standard_time.history.view') || canManageStandards;
   const canAssign = isSuper || hasPermission('operations.assignments.manage');
   const canRecordDowntime = isSuper || hasPermission('operations.downtime.record') || canAssign;
   const canApproveDowntime = isSuper || hasPermission('operations.downtime.approve') || canAssign;
@@ -112,6 +116,21 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
   const canManageOvertime = isSuper || hasPermission('operations.overtime.manage') || canManageOps;
   const canRequestOvertime = isSuper || hasPermission('operations.overtime.request') || canManageOvertime;
   const canApproveOvertime = isSuper || hasPermission('operations.overtime.approve') || canManageOps;
+  const canViewCalculations =
+    isSuper ||
+    hasPermission('performance.calculations.view') ||
+    hasPermission('performance.operations_breakdown.view') ||
+    hasPermission('performance.department_breakdown.view') ||
+    canViewPerformance ||
+    canViewSelfScorecard;
+  const canRecalculate = isSuper || hasPermission('performance.recalculate') || canManageRewards;
+  const canReviewFlags =
+    isSuper ||
+    hasPermission('performance.flags.review') ||
+    canCorrectProduction ||
+    canApproveDowntime;
+  const canManageThresholds =
+    isSuper || hasPermission('performance.thresholds.manage') || canManageRewards;
 
   const canViewQualityTab =
     isSuper ||
@@ -125,17 +144,22 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
     isSuper || hasPermission('operations.forecasts.view') || hasPermission('operations.forecasting.view');
   const canAccessActiveTab =
     activeTab === 'performance'
-      ? canViewPerformance || canViewSelfScorecard || canViewProdReports
+      ? canViewPerformance || canViewSelfScorecard || canViewProdReports || canViewCalculations
       : activeTab === 'rewards'
       ? canViewRewards
       : activeTab === 'operations'
-      ? isSuper || hasPermission('operations.view') || canManageOps || canManageShifts || canManageStandards
+      ? isSuper ||
+        canViewOps ||
+        canCreateOps ||
+        canEditOps ||
+        canManageOps ||
+        canManageShifts ||
+        canManageStandards ||
+        canViewStdHistory ||
+        canToggleOpStatus ||
+        canDeleteOps
       : activeTab === 'assignments'
       ? isSuper || canAssign || canRecordDowntime || canApproveDowntime
-      : activeTab === 'quality'
-      ? canViewQualityTab
-      : activeTab === 'readiness'
-      ? canViewReadinessTab
       : activeTab === 'forecasting'
       ? canViewForecastingTab
       : false;
@@ -162,7 +186,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
         shifts: optRes.data.shifts || [],
       });
     } else if (!optRes.success) {
-      setError(optRes.message || 'Unable to load operations engine master data from PostgreSQL.');
+      setError(optRes.message || 'Unable to load operations master data.');
     }
     if (sumRes.success && sumRes.data) {
       setSummary(sumRes.data);
@@ -181,8 +205,6 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
     if (onNavigate) {
       if (tab === 'operations') onNavigate('/workforce/operations-engine/operations');
       else if (tab === 'assignments') onNavigate('/workforce/operations-engine/assignments');
-      else if (tab === 'quality') onNavigate('/workforce/operations-engine/quality');
-      else if (tab === 'readiness') onNavigate('/workforce/operations-engine/readiness');
       else if (tab === 'forecasting') onNavigate('/workforce/operations-engine/forecasting');
       else if (tab === 'rewards') onNavigate('/workforce/operations-engine/rewards');
       else onNavigate('/workforce/operations-engine');
@@ -199,24 +221,14 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
       icon: Activity,
     },
     operations: {
-      title: 'Operations & Product BOM',
-      subtitle: 'Manufacturing operation standards, effective-dated time revisions, product BOM sequences, and shifts.',
+      title: 'Operation & Standard Time Management',
+      subtitle: 'Maintain the central operations list and approved completion times.',
       icon: Cog,
     },
     assignments: {
       title: 'Assign Operations',
       subtitle: 'Employee operation assignments, mid-shift transfers, hardware exception resolution, and downtime tracking.',
       icon: ClipboardCheck,
-    },
-    quality: {
-      title: 'Quality Inspection',
-      subtitle: 'First-pass quality approvals, rejection tracking, rework recovery, and defect source attribution.',
-      icon: ShieldCheck,
-    },
-    readiness: {
-      title: 'Production Readiness & WIP',
-      subtitle: 'Component WIP availability, assembly-ready toy sets, atomic assembly consumption, and final finished readiness.',
-      icon: PackageCheck,
     },
     forecasting: {
       title: 'Forecasting & Bottlenecks',
@@ -261,14 +273,31 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={loadHeaderData}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Sync Live Data
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeTab === 'performance' &&
+            onNavigate &&
+            (isSuper ||
+              hasPermission('performance.dashboard.view') ||
+              hasPermission('dashboard.employee_performance.view') ||
+              hasPermission('operations.performance.view')) && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/workforce/performance/dashboard')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                Employee Performance Dashboard
+              </button>
+            )}
+          <button
+            type="button"
+            onClick={loadHeaderData}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Sync Live Data
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -339,14 +368,23 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             canManagePolicy={canManageRewards}
             canManageRewards={canManageRewards}
             canApproveRewards={canApproveRewards}
+            canViewCalculations={canViewCalculations}
+            canRecalculate={canRecalculate}
+            canReviewFlags={canReviewFlags}
+            canManageThresholds={canManageThresholds}
           />
         )}
         {activeTab === 'operations' && (
           <OperationsMasterSection
             options={options}
             canManage={canManageOps}
+            canCreate={canCreateOps}
+            canEdit={canEditOps}
             canManageShifts={canManageShifts}
             canManageStandards={canManageStandards}
+            canViewStandardHistory={canViewStdHistory}
+            canToggleStatus={canToggleOpStatus}
+            canDelete={canDeleteOps}
             canManageOvertime={canManageOvertime}
             canRequestOvertime={canRequestOvertime}
             canApproveOvertime={canApproveOvertime}
@@ -354,7 +392,7 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             onRefreshOptions={loadHeaderData}
           />
         )}
-        {(activeTab === 'assignments' || activeTab === 'quality') && (
+        {activeTab === 'assignments' && (
           <AssignmentsQualitySection
             options={options}
             canAssign={canAssign}
@@ -363,22 +401,12 @@ export const OperationPerformanceEnginePage: React.FC<OperationPerformanceEngine
             canCorrectProduction={canCorrectProduction}
             canRecordDowntime={canRecordDowntime}
             canApproveDowntime={canApproveDowntime}
-            initialSubView={activeTab === 'quality' ? 'quality' : 'assignments'}
+            initialSubView="assignments"
             onSubViewChange={(nextSub) => {
-              if (nextSub === 'quality' && activeTab !== 'quality') {
-                switchTab('quality');
-              } else if (nextSub === 'assignments' && activeTab !== 'assignments') {
+              if (nextSub === 'assignments' && activeTab !== 'assignments') {
                 switchTab('assignments');
               }
             }}
-          />
-        )}
-        {activeTab === 'readiness' && (
-          <ReadinessForecastSection
-            mode="readiness"
-            options={options}
-            canManageReadiness={canManageReadiness}
-            canApproveQc={canApproveQc}
           />
         )}
         {activeTab === 'forecasting' && (

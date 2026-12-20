@@ -888,6 +888,8 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
   const origFindUserById = store.findUserById.bind(store);
   const origGetEffPerms = store.getUserEffectivePermissions.bind(store);
   const origGetRolePerms = store.getRolePermissions.bind(store);
+  const origGetActiveRoles = store.getUserActiveRoles.bind(store);
+  const origGetRoleByCode = store.getRoleByCode.bind(store);
 
   const byId = new Map<number, TestUserProfile>();
   for (const u of Object.values(usersByToken)) byId.set(u.id, u);
@@ -923,6 +925,18 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
     return origGetRolePerms(role);
   };
 
+  (store as any).getUserActiveRoles = (user: any) => {
+    const tu = byId.get(user?.id);
+    if (tu) return tu.roles;
+    return origGetActiveRoles(user);
+  };
+
+  (store as any).getRoleByCode = (role: string) => {
+    const tu = Object.values(usersByToken).find((u) => u.role === role);
+    if (tu) return { code: role, name: role, is_active: true, is_system: role === 'super_admin' };
+    return origGetRoleByCode(role);
+  };
+
   const authenticateToken = (req: any, res: Response, next: NextFunction) => {
     const auth = req.headers.authorization || '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -931,6 +945,7 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
       return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
     req.user = { id: u.id, email: u.email, username: u.email, role: u.role };
+    delete req.headers.authorization;
     next();
   };
 
@@ -976,6 +991,8 @@ function buildTestServer(dbState: MockDbState, usersByToken: Record<string, Test
     (store as any).findUserById = origFindUserById;
     (store as any).getUserEffectivePermissions = origGetEffPerms;
     (store as any).getRolePermissions = origGetRolePerms;
+    (store as any).getUserActiveRoles = origGetActiveRoles;
+    (store as any).getRoleByCode = origGetRoleByCode;
     server.close();
   };
 

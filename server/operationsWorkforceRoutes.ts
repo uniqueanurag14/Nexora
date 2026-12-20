@@ -57,6 +57,9 @@ export interface WorkforceRouteDeps {
     success: boolean;
     is_duplicate: boolean;
     exception_queued: boolean;
+    led_indicator: 'green' | 'red';
+    led_reason: string;
+    db_committed: boolean;
     message: string;
     data: any;
   }>;
@@ -351,9 +354,23 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
   // =========================================================================
   // 3. HARDWARE MAPPINGS, EXCEPTION RETRY, HISTORY & SOFTWARE SIMULATOR
   // =========================================================================
-  router.get('/hardware/mappings', requireAnyPermission(READ_SCOPED_PERMS), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/hardware/mappings', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
+      const access = resolveOperationsAccess(req);
+      const scopeCheck = await enforceOperationsScope(db, access);
+      if (!scopeCheck.allowed) {
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
+      const params: any[] = [];
+      let where = 'WHERE 1=1';
+      if (scopeCheck.employeeId) {
+        params.push(scopeCheck.employeeId);
+        where += ` AND hm.employee_id = $${params.length}`;
+      } else if (scopeCheck.departmentId) {
+        params.push(scopeCheck.departmentId);
+        where += ` AND pe.department_id = $${params.length}`;
+      }
       const rows = await db.query(
         `SELECT hm.*, pe.emp_id, pe.first_name, pe.last_name, pe.department, pe.is_active AS employee_active,
                 mo.operation_code, mo.name AS operation_name,
@@ -364,7 +381,9 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
          LEFT JOIN manufacturing_operations mo ON mo.id = hm.operation_id
          LEFT JOIN products p ON p.id = hm.product_id
          LEFT JOIN work_orders wo ON wo.id = hm.production_order_id
-         ORDER BY hm.is_active DESC, hm.hardware_id ASC`
+         ${where}
+         ORDER BY hm.is_active DESC, hm.hardware_id ASC`,
+        params
       );
       return res.json({ success: true, data: rows.rows || [] });
     } catch (err: any) {
@@ -374,12 +393,12 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
 
   router.post(
     '/hardware/mappings',
-    requireAnyPermission(['operations.production.correct', 'operations.assignments.manage', 'operations.manage']),
+    requireAnyPermission(['performance.hardware_config', 'operations.production.correct', 'operations.assignments.manage', 'operations.manage']),
     async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
       const client = await db.connect();
       try {
-        const { hardware_id, device_label, employee_id, operation_id, product_id, production_order_id, workstation, is_active, notes } = req.body || {};
+        const { hardware_id, device_label, device_type, employee_id, operation_id, product_id, production_order_id, workstation, is_active, notes } = req.body || {};
         const cleanHw = String(hardware_id || '').trim().toUpperCase();
         if (!cleanHw) {
           client.release();
@@ -391,6 +410,27 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
         if (dup.rows && dup.rows.length > 0) {
           await client.query('ROLLBACK');
           return res.status(409).json({ success: false, message: `Hardware ID "${cleanHw}" is already registered.` });
+        }
+
+        if (is_active !== false) {
+          const activeHolder = await client.query(
+            `SELECT id, emp_id, hardware_id, is_active FROM performance_employees
+             WHERE UPPER(TRIM(hardware_id)) = $1 AND is_active = TRUE`,
+            [cleanHw]
+          );
+          const holderConflict = (activeHolder.rows || []).find(
+            (r: any) =>
+              String(r.hardware_id || '').trim().toUpperCase() === cleanHw &&
+              r.is_active !== false &&
+              (!employee_id || Number(r.id) !== Number(employee_id))
+          );
+          if (holderConflict) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Hardware ID "${cleanHw}" is already assigned to active employee ${holderConflict.emp_id}.`,
+            });
+          }
         }
 
         if (employee_id) {
@@ -431,6 +471,21 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
             req.user!.email,
           ]
         );
+        let mappedRow = ins.rows[0];
+        if (device_type) {
+          try {
+            await client.query(`SAVEPOINT sp_hw_map_dtype`);
+            const dUpd = await client.query(
+              `UPDATE hardware_device_mappings SET device_type = $1 WHERE id = $2 RETURNING *`,
+              [String(device_type).trim(), mappedRow.id]
+            );
+            await client.query(`RELEASE SAVEPOINT sp_hw_map_dtype`);
+            if (dUpd.rows?.[0]) mappedRow = dUpd.rows[0];
+          } catch {
+            await client.query(`ROLLBACK TO SAVEPOINT sp_hw_map_dtype`).catch(() => {});
+            await client.query(`RELEASE SAVEPOINT sp_hw_map_dtype`).catch(() => {});
+          }
+        }
 
         await logManufacturingAudit(client, {
           req,
@@ -438,11 +493,11 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
           entityType: 'HardwareDeviceMapping',
           entityId: cleanHw,
           action: 'HARDWARE_MAPPING_CREATED',
-          afterValues: ins.rows[0],
+          afterValues: mappedRow,
         });
 
         await client.query('COMMIT');
-        return res.status(201).json({ success: true, message: `Hardware device "${cleanHw}" mapped.`, data: ins.rows[0] });
+        return res.status(201).json({ success: true, message: `Hardware device "${cleanHw}" mapped.`, data: mappedRow });
       } catch (err: any) {
         await client.query('ROLLBACK').catch(() => {});
         return sendApiError(res, err, 'Failed to register hardware mapping.');
@@ -454,13 +509,13 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
 
   router.put(
     '/hardware/mappings/:id',
-    requireAnyPermission(['operations.production.correct', 'operations.assignments.manage', 'operations.manage']),
+    requireAnyPermission(['performance.hardware_config', 'operations.production.correct', 'operations.assignments.manage', 'operations.manage']),
     async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
       const client = await db.connect();
       try {
         const id = Number(req.params.id);
-        const { device_label, employee_id, operation_id, product_id, production_order_id, workstation, is_active, notes } = req.body || {};
+        const { device_label, device_type, employee_id, operation_id, product_id, production_order_id, workstation, is_active, notes } = req.body || {};
         await client.query('BEGIN');
         const prevRes = await client.query(`SELECT * FROM hardware_device_mappings WHERE id = $1 FOR UPDATE`, [id]);
         if (!prevRes.rows || prevRes.rows.length === 0) {
@@ -488,6 +543,28 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
           }
         }
 
+        if (nextActive && prev.hardware_id) {
+          const prevHwUpper = String(prev.hardware_id || '').trim().toUpperCase();
+          const activeHolder = await client.query(
+            `SELECT id, emp_id, hardware_id, is_active FROM performance_employees
+             WHERE UPPER(TRIM(hardware_id)) = $1 AND is_active = TRUE`,
+            [prevHwUpper]
+          );
+          const holderConflict = (activeHolder.rows || []).find(
+            (r: any) =>
+              String(r.hardware_id || '').trim().toUpperCase() === prevHwUpper &&
+              r.is_active !== false &&
+              (!nextEmpId || Number(r.id) !== Number(nextEmpId))
+          );
+          if (holderConflict) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `Hardware ID "${prev.hardware_id}" is already assigned to active employee ${holderConflict.emp_id}.`,
+            });
+          }
+        }
+
         const upd = await client.query(
           `UPDATE hardware_device_mappings
            SET device_label = $1, employee_id = $2, operation_id = $3, product_id = $4, production_order_id = $5,
@@ -506,6 +583,21 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
             id,
           ]
         );
+        let updatedRow = upd.rows[0];
+        if (device_type !== undefined) {
+          try {
+            await client.query(`SAVEPOINT sp_hw_upd_dtype`);
+            const dUpd = await client.query(
+              `UPDATE hardware_device_mappings SET device_type = $1 WHERE id = $2 RETURNING *`,
+              [String(device_type || '').trim(), id]
+            );
+            await client.query(`RELEASE SAVEPOINT sp_hw_upd_dtype`);
+            if (dUpd.rows?.[0]) updatedRow = dUpd.rows[0];
+          } catch {
+            await client.query(`ROLLBACK TO SAVEPOINT sp_hw_upd_dtype`).catch(() => {});
+            await client.query(`RELEASE SAVEPOINT sp_hw_upd_dtype`).catch(() => {});
+          }
+        }
 
         await logManufacturingAudit(client, {
           req,
@@ -514,11 +606,11 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
           entityId: prev.hardware_id,
           action: nextActive !== Boolean(prev.is_active) ? (nextActive ? 'HARDWARE_ACTIVATED' : 'HARDWARE_DEACTIVATED') : 'HARDWARE_MAPPING_UPDATED',
           beforeValues: prev,
-          afterValues: upd.rows[0],
+          afterValues: updatedRow,
         });
 
         await client.query('COMMIT');
-        return res.json({ success: true, message: `Hardware mapping "${prev.hardware_id}" updated.`, data: upd.rows[0] });
+        return res.json({ success: true, message: `Hardware mapping "${prev.hardware_id}" updated.`, data: updatedRow });
       } catch (err: any) {
         await client.query('ROLLBACK').catch(() => {});
         return sendApiError(res, err, 'Failed to update hardware mapping.');
@@ -531,9 +623,27 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
   router.get('/hardware/exceptions/:id/history', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
+      const evId = Number(req.params.id);
+      const access = resolveOperationsAccess(req);
+      if (access.scope !== 'company') {
+        const evRes = await db.query(
+          `SELECT department_id, employee_id FROM hardware_production_events WHERE id = $1 LIMIT 1`,
+          [evId]
+        );
+        const ev = evRes.rows?.[0];
+        const scopeCheck = await enforceOperationsScope(
+          db,
+          access,
+          ev?.department_id ? Number(ev.department_id) : undefined,
+          ev?.employee_id ? Number(ev.employee_id) : undefined
+        );
+        if (!scopeCheck.allowed) {
+          return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+        }
+      }
       const rows = await db.query(
         `SELECT * FROM hardware_exception_resolution_history WHERE event_id = $1 ORDER BY created_at DESC, id DESC`,
-        [Number(req.params.id)]
+        [evId]
       );
       return res.json({ success: true, data: rows.rows || [] });
     } catch (err: any) {
@@ -702,19 +812,44 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
   // Software-only Hardware Event Simulator (physical hardware installation postponed)
   router.post(
     '/hardware/simulate',
-    requireAnyPermission(['operations.production.correct', 'operations.assignments.manage', 'operations.manage']),
+    requireAnyPermission(['performance.hardware_test', 'performance.simulate']),
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const body = req.body || {};
+        const db = await getDb();
+        const access = resolveOperationsAccess(req);
+        if (!access.hasActiveRole) {
+          return res.status(403).json({ success: false, message: 'Forbidden: No active role assigned.' });
+        }
+        if (access.scope !== 'company') {
+          let reqEmpId = body.employee_id ? Number(body.employee_id) : undefined;
+          if (!reqEmpId && body.emp_id) {
+            const eRow = await db.query(`SELECT id FROM performance_employees WHERE UPPER(TRIM(emp_id)) = UPPER(TRIM($1)) LIMIT 1`, [String(body.emp_id)]);
+            if (eRow.rows?.[0]?.id) reqEmpId = Number(eRow.rows[0].id);
+          }
+          const scopeCheck = await enforceOperationsScope(
+            db,
+            access,
+            body.department_id ? Number(body.department_id) : undefined,
+            reqEmpId
+          );
+          if (!scopeCheck.allowed) {
+            return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+          }
+        }
         const result = await processHardwareButtonEvent({
           ...body,
-          source: 'SIMULATOR',
+          source: body.test_mode ? 'TEST_MODE' : 'SIMULATOR',
+          test_mode: Boolean(body.test_mode),
           notes: body.notes || `Simulated by ${req.user!.email}`,
         });
         return res.status(result.httpStatus).json({
           success: result.success,
           is_duplicate: result.is_duplicate,
           exception_queued: result.exception_queued,
+          led_indicator: result.led_indicator,
+          led_reason: result.led_reason,
+          db_committed: result.db_committed,
           message: result.message,
           data: result.data,
         });
@@ -905,10 +1040,15 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
         }
         const durMins = round2((endDt.getTime() - startMs) / 60_000);
         const actorUser = req.user?.id ? store.findUserById(req.user.id) : undefined;
-        const actorPerms = actorUser ? store.getUserEffectivePermissions(actorUser) : store.getRolePermissions(req.user?.role || 'user');
+        const actorActiveRoles = actorUser
+          ? store.getUserActiveRoles(actorUser)
+          : (req.user?.role && store.getRoleByCode(req.user.role)?.is_active ? [req.user.role] : []);
+        const actorPerms = actorUser
+          ? store.getUserEffectivePermissions(actorUser)
+          : (actorActiveRoles[0] ? store.getRolePermissions(actorActiveRoles[0]) : []);
         const canApprove =
-          req.user?.role === 'admin' ||
-          req.user?.role === 'super_admin' ||
+          actorActiveRoles.includes('super_admin') ||
+          actorActiveRoles.includes('admin') ||
           actorPerms.includes('*') ||
           actorPerms.some((p: string) => ['operations.downtime.approve', 'operations.assignments.manage', 'operations.manage'].includes(p));
         const shouldApprove = Boolean(auto_approve) && canApprove;
@@ -1155,7 +1295,7 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
 
   router.put(
     '/quality-inspections/:id',
-    requireAnyPermission(['operations.quality.inspect', 'operations.quality.approve']),
+    requireAnyPermission(['operations.quality.edit', 'operations.quality.inspect', 'operations.quality.approve']),
     async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
       const client = await db.connect();
@@ -1314,7 +1454,7 @@ export function registerOperationsWorkforceRoutes(router: Router, deps: Workforc
   // Explicit rework completion + reinspection outcome (zero double counting)
   router.post(
     '/quality-inspections/:id/rework-complete',
-    requireAnyPermission(['operations.quality.inspect', 'operations.quality.approve']),
+    requireAnyPermission(['operations.quality.edit', 'operations.quality.close', 'operations.quality.inspect', 'operations.quality.approve']),
     async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
       const client = await db.connect();

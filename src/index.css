@@ -35,6 +35,283 @@
   background-color: rgba(100, 116, 139, 0.55);
 }
 
+@keyframes nexora-planet-spin {
+  from {
+    background-position-x: 0%;
+  }
+  to {
+    background-position-x: -200%;
+  }
+}
+
+@keyframes nexora-planet-spin-reverse {
+  from {
+    background-position-x: 0%;
+  }
+  to {
+    background-position-x: 200%;
+  }
+}
+
+@keyframes nexora-orbit-earth {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px);
+  }
+  25% {
+    transform: translate3d(18px, -14px, 0px);
+  }
+  50% {
+    transform: translate3d(30px, 6px, 0px);
+  }
+  75% {
+    transform: translate3d(10px, 18px, 0px);
+  }
+}
+
+@keyframes nexora-orbit-saturn {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px) rotate(-14deg);
+  }
+  50% {
+    transform: translate3d(-24px, 18px, 0px) rotate(-10deg);
+  }
+}
+
+@keyframes nexora-saturn-ring-wobble {
+  0%, 100% {
+    transform: translate(-50%, -50%) rotate(-16deg) scaleY(0.28);
+  }
+  50% {
+    transform: translate(-50%, -50%) rotate(-12deg) scaleY(0.31);
+  }
+}
+
+@keyframes nexora-orbit-jupiter {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px);
+  }
+  50% {
+    transform: translate3d(22px, -20px, 0px);
+  }
+}
+
+@keyframes nexora-orbit-mars {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px);
+  }
+  33% {
+    transform: translate3d(-16px, -14px, 0px);
+  }
+  66% {
+    transform: translate3d(12px, -22px, 0px);
+  }
+}
+
+@keyframes nexora-orbit-neptune {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px);
+  }
+  50% {
+    transform: translate3d(-18px, -16px, 0px);
+  }
+}
+
+@keyframes nexora-moon-orbit-path {
+  0% {
+    transform: translate3d(96px, 0px, 0px) scale(1);
+    z-index: 25;
+  }
+  24% {
+    transform: translate3d(0px, 28px, 0px) scale(1.16);
+    z-index: 25;
+  }
+  49% {
+    transform: translate3d(-96px, 0px, 0px) scale(0.95);
+    z-index: 25;
+  }
+  50% {
+    transform: translate3d(-96px, 0px, 0px) scale(0.92);
+    z-index: 1;
+  }
+  75% {
+    transform: translate3d(0px, -26px, 0px) scale(0.76);
+    z-index: 1;
+  }
+  99% {
+    transform: translate3d(96px, 0px, 0px) scale(0.95);
+    z-index: 1;
+  }
+  100% {
+    transform: translate3d(96px, 0px, 0px) scale(1);
+    z-index: 25;
+  }
+}
+
+@keyframes nexora-nebula-drift-a {
+  0%, 100% {
+    transform: translate3d(0vw, 0vh, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(6vw, -4vh, 0) scale(1.12);
+    opacity: 0.92;
+  }
+}
+
+@keyframes nexora-nebula-drift-b {
+  0%, 100% {
+    transform: translate3d(0vw, 0vh, 0) scale(1.06);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-6vw, 5vh, 0) scale(0.96);
+    opacity: 0.88;
+  }
+}
+
+@keyframes nexora-star-twinkle {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes nexora-auth-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nexora-space-bg-dark {
+  background: radial-gradient(ellipse at 18% 22%, #0e244d 0%, #07132c 38%, #030816 78%, #020510 100%);
+}
+
+.nexora-space-bg-light {
+  background: radial-gradient(ellipse at 22% 18%, #1e4b96 0%, #12316b 36%, #0b204d 72%, #081739 100%);
+}
+
+.nexora-nebula-drift-a {
+  animation: nexora-nebula-drift-a 26s ease-in-out infinite;
+}
+
+.nexora-nebula-drift-b {
+  animation: nexora-nebula-drift-b 30s ease-in-out infinite;
+}
+
+.nexora-star {
+  animation: nexora-star-twinkle var(--twinkle-dur, 4s) ease-in-out var(--twinkle-delay, 0s) infinite;
+}
+
+.nexora-planet-texture-spin {
+  background-size: 200% 100%;
+  background-repeat: repeat-x;
+  animation: nexora-planet-spin var(--spin-dur, 40s) linear infinite;
+}
+
+.nexora-planet-texture-spin-rev {
+  background-size: 200% 100%;
+  background-repeat: repeat-x;
+  animation: nexora-planet-spin-reverse var(--spin-dur, 28s) linear infinite;
+}
+
+.nexora-planet-terminator {
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 30%, rgba(2, 6, 20, 0.16) 56%, rgba(1, 4, 14, 0.78) 82%, rgba(0, 2, 8, 0.92) 100%),
+    linear-gradient(128deg, rgba(255, 255, 255, 0.14) 0%, transparent 42%, rgba(2, 6, 20, 0.56) 100%);
+}
+
+.nexora-orbit-earth {
+  animation: nexora-orbit-earth 28s ease-in-out infinite;
+}
+
+.nexora-orbit-saturn {
+  animation: nexora-orbit-saturn 34s ease-in-out infinite;
+}
+
+.nexora-saturn-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 235%;
+  height: 235%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    transparent 31%,
+    rgba(196, 178, 148, 0.18) 33%,
+    rgba(222, 204, 170, 0.42) 37%,
+    rgba(246, 234, 204, 0.86) 43%,
+    rgba(228, 208, 168, 0.72) 48%,
+    rgba(40, 32, 26, 0.16) 50.5%,
+    rgba(218, 198, 164, 0.64) 52.5%,
+    rgba(186, 168, 138, 0.44) 57%,
+    transparent 61%
+  );
+  animation: nexora-saturn-ring-wobble 18s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.nexora-saturn-ring-back {
+  clip-path: inset(0 0 50% 0);
+}
+
+.nexora-saturn-ring-front {
+  clip-path: inset(50% 0 0 0);
+  box-shadow: inset 0 -10px 24px rgba(0, 0, 0, 0.25);
+}
+
+.nexora-orbit-jupiter {
+  animation: nexora-orbit-jupiter 38s ease-in-out infinite;
+}
+
+.nexora-orbit-mars {
+  animation: nexora-orbit-mars 24s ease-in-out infinite;
+}
+
+.nexora-orbit-neptune {
+  animation: nexora-orbit-neptune 30s ease-in-out infinite;
+}
+
+.nexora-moon-orbit {
+  animation: nexora-moon-orbit-path 16s linear infinite;
+}
+
+/* Keep frosted glass card razor sharp and legible in both Light & Dark Mode over the cosmos */
+.nexora-auth-card-light {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(241, 247, 255, 0.82) 55%, rgba(232, 242, 255, 0.86) 100%);
+  backdrop-filter: blur(26px) saturate(145%);
+  -webkit-backdrop-filter: blur(26px) saturate(145%);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 28px 84px -16px rgba(4, 18, 56, 0.55),
+    0 0 48px -12px rgba(72, 168, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.nexora-auth-card-dark {
+  background: linear-gradient(145deg, rgba(16, 28, 56, 0.58) 0%, rgba(12, 22, 46, 0.5) 55%, rgba(18, 32, 64, 0.54) 100%);
+  backdrop-filter: blur(26px) saturate(140%);
+  -webkit-backdrop-filter: blur(26px) saturate(140%);
+  border: 1.5px solid rgba(118, 198, 255, 0.34);
+  box-shadow:
+    0 32px 92px -18px rgba(0, 4, 16, 0.85),
+    0 0 56px -16px rgba(0, 184, 232, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.nexora-auth-panel-enter {
+  animation: nexora-auth-panel-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -43,3 +320,4 @@
     scroll-behavior: auto !important;
   }
 }
+

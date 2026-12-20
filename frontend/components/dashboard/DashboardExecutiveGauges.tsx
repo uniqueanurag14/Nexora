@@ -336,7 +336,7 @@ export const DashboardExecutiveGauges: React.FC<DashboardExecutiveGaugesProps> =
         secondaryPct={secondaryPct}
         secondaryLabel="Pending / Defects"
         footerNote={submitted > 0 ? `${accepted} accepted of ${submitted} submitted` : 'No production output logged yet'}
-        onClick={() => onNavigate('/workforce/operations-engine/quality')}
+        onClick={() => onNavigate('/workforce/operations-engine')}
         isDark={isDark}
       />
     );
@@ -377,7 +377,7 @@ export const DashboardExecutiveGauges: React.FC<DashboardExecutiveGaugesProps> =
             : 'Verified QC records only'
         }
         footerRight="Inspect"
-        onClick={() => onNavigate('/workforce/operations-engine/quality')}
+        onClick={() => onNavigate('/workforce/operations-engine')}
         isDark={isDark}
       />
     );
@@ -399,7 +399,7 @@ export const DashboardExecutiveGauges: React.FC<DashboardExecutiveGaugesProps> =
         icon={<PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />}
         footerLeft={`${fin.final_approved_finished_qty} / ${fin.target_finished_qty} final QC approved`}
         footerRight="Readiness"
-        onClick={() => onNavigate(fin.drilldown_route || '/workforce/operations-engine/readiness')}
+        onClick={() => onNavigate('/workforce/operations-engine/forecasting')}
         isDark={isDark}
       />
     );

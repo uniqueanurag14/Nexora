@@ -24,6 +24,7 @@ export type LoginStatus =
   | 'LOCKED'
   | 'BLOCKED_DEVICE'
   | 'INACTIVE_ACCOUNT'
+  | 'PENDING_ACTIVATION'
   | 'MFA_REQUIRED'
   | 'LOGGED_OUT';
 

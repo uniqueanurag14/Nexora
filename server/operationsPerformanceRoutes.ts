@@ -14,7 +14,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import * as XLSX from 'xlsx';
 import { getDb, DbClientLike } from './db';
-import { store } from './store';
+import { store, UserDataScope, SupervisorEvaluationWeights } from './store';
 import { auditService } from './security/auditService';
 import { securityConfig } from './security/config';
 import { isValidIsoDate } from './security/redaction';
@@ -42,6 +42,22 @@ import {
 } from './services/manufacturingEngine';
 import { registerOperationsPhase1Extensions, loadCalendarSettings } from './operationsPhase1Extensions';
 import { registerOperationsWorkforceRoutes } from './operationsWorkforceRoutes';
+import { registerOperationsPhase4Routes } from './operationsPhase4Routes';
+import { registerOperationsPhase5Routes } from './operationsPhase5Routes';
+import { registerOperationsPhase6Routes } from './operationsPhase6Routes';
+import {
+  validateOperationInput,
+  convertStandardTimeToSeconds,
+  convertStandardTimeToMinutes as sharedConvertToMinutes,
+  normalizeTimeUnit,
+} from '../shared/standardTime';
+import {
+  computeCycleTiming,
+  evaluateWorkCycleGate,
+  executeAtomicUnitCompletion,
+  parsePauseHistory,
+  formatCycleDurationSeconds,
+} from './services/hardwareWorkCompletionService';
 import type { AuthenticatedRequest } from '../server';
 
 interface RouterDeps {
@@ -67,38 +83,58 @@ export interface OperationsAccessContext {
   email: string;
   role: string;
   roles: string[];
+  hasActiveRole: boolean;
   department: string | null;
   employeeId: string | null;
   isSuperAdmin: boolean;
   permissions: Set<string>;
+  deniedPermissions: Set<string>;
   scope: OperationsDataScope;
+  userDataScope: UserDataScope | null;
 }
 
 export function resolveOperationsAccess(req: AuthenticatedRequest): OperationsAccessContext {
   const reqUser = req.user!;
   const storeUser = store.findUserById(reqUser.id);
-  const roles = storeUser?.roles?.length ? storeUser.roles : [reqUser.role];
-  const isSuperAdmin = reqUser.role === 'super_admin' || roles.includes('super_admin');
-  const rawPerms = isSuperAdmin
+  const roles = storeUser
+    ? store.getUserActiveRoles(storeUser)
+    : (reqUser.role && store.getRoleByCode(reqUser.role)?.is_active ? [reqUser.role] : []);
+  const hasActiveRole = roles.length > 0;
+  const isSuperAdmin = roles.includes('super_admin');
+  const rawPerms = !hasActiveRole
+    ? []
+    : isSuperAdmin
     ? ['*']
     : storeUser
     ? store.getUserEffectivePermissions(storeUser)
-    : store.getRolePermissions(reqUser.role);
+    : store.getRolePermissions(roles[0]);
   const permissions = new Set<string>(rawPerms);
+  const deniedPermissions =
+    isSuperAdmin || !storeUser
+      ? new Set<string>()
+      : new Set<string>(
+          store
+            .getUserPermissionOverrides(storeUser.id)
+            .filter((o) => o.effect === 'deny')
+            .map((o) => o.permission_code)
+        );
+  const userDataScope = hasActiveRole && !isSuperAdmin && storeUser ? store.getUserDataScope(storeUser.id) : null;
 
   const hasCompanyScope =
-    isSuperAdmin ||
-    roles.includes('admin') ||
-    roles.includes('auditor') ||
-    roles.includes('production_manager') ||
-    roles.includes('management') ||
-    permissions.has('*') ||
-    permissions.has('operations.forecasts.view') ||
-    permissions.has('operations.rewards.manage') ||
-    permissions.has('operations.rewards.approve') ||
-    permissions.has('reports.production.view');
+    hasActiveRole &&
+    (isSuperAdmin ||
+      roles.includes('admin') ||
+      roles.includes('auditor') ||
+      roles.includes('production_manager') ||
+      roles.includes('management') ||
+      permissions.has('*') ||
+      permissions.has('operations.forecasts.view') ||
+      permissions.has('operations.rewards.manage') ||
+      permissions.has('operations.rewards.approve') ||
+      permissions.has('reports.production.view'));
 
   const hasDepartmentScope =
+    hasActiveRole &&
     !hasCompanyScope &&
     (roles.includes('department_supervisor') ||
       roles.includes('supervisor') ||
@@ -109,22 +145,35 @@ export function resolveOperationsAccess(req: AuthenticatedRequest): OperationsAc
       permissions.has('operations.quality.approve') ||
       permissions.has('performance.manage'));
 
-  const scope: OperationsDataScope = hasCompanyScope
+  let scope: OperationsDataScope = hasCompanyScope
     ? 'company'
     : hasDepartmentScope
     ? 'department'
     : 'self';
 
+  if (userDataScope) {
+    if (userDataScope.scope_mode === 'company') {
+      scope = 'company';
+    } else if (userDataScope.scope_mode === 'self') {
+      scope = 'self';
+    } else {
+      scope = 'department';
+    }
+  }
+
   return {
     userId: reqUser.id,
     email: reqUser.email,
-    role: reqUser.role,
+    role: roles[0] || '',
     roles,
-    department: storeUser?.department?.trim() || null,
+    hasActiveRole,
+    department: userDataScope?.department_names?.[0]?.trim() || storeUser?.department?.trim() || null,
     employeeId: String((storeUser as any)?.employee_id || '').trim() || null,
     isSuperAdmin,
     permissions,
+    deniedPermissions,
     scope,
+    userDataScope,
   };
 }
 
@@ -132,18 +181,139 @@ export async function enforceOperationsScope(
   db: { query: DbClientLike['query'] },
   access: OperationsAccessContext,
   requestedDepartmentId?: number,
-  requestedEmployeeId?: number
+  requestedEmployeeId?: number,
+  requestedOperationId?: number
 ): Promise<{
   allowed: boolean;
   denyMessage?: string;
   departmentId?: number;
   employeeId?: number;
+  allowedDepartmentIds?: number[];
+  allowedEmployeeIds?: number[];
+  allowedOperationIds?: number[];
 }> {
+  if (!access.hasActiveRole) {
+    return {
+      allowed: false,
+      denyMessage: 'No active role assigned. Contact your administrator.',
+    };
+  }
+
+  const explicit = !access.isSuperAdmin ? access.userDataScope : null;
+  const explicitOpIds = Array.isArray(explicit?.operation_ids)
+    ? explicit!.operation_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    : [];
+  if (explicitOpIds.length > 0 && requestedOperationId && !explicitOpIds.includes(requestedOperationId)) {
+    return {
+      allowed: false,
+      denyMessage: 'You are only authorized to access your assigned operations.',
+    };
+  }
+
   if (access.scope === 'company') {
     return {
       allowed: true,
       departmentId: requestedDepartmentId,
       employeeId: requestedEmployeeId,
+      allowedOperationIds: explicitOpIds.length > 0 ? explicitOpIds : undefined,
+    };
+  }
+
+  if (explicit && explicit.scope_mode !== 'self') {
+    const allowedDeptSet = new Set<number>(
+      (explicit.department_ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    );
+    const allowedDeptNames = new Set<string>(
+      (explicit.department_names || []).map((n) => String(n).trim().toLowerCase()).filter(Boolean)
+    );
+    if (explicit.scope_mode === 'department' && allowedDeptSet.size === 0 && allowedDeptNames.size === 0 && access.department) {
+      allowedDeptNames.add(access.department.trim().toLowerCase());
+    }
+    if (allowedDeptNames.size > 0) {
+      const deptRes = await db
+        .query(`SELECT id, name FROM departments WHERE LOWER(TRIM(name)) = ANY($1::text[])`, [Array.from(allowedDeptNames)])
+        .catch(() => ({ rows: [] }));
+      for (const row of deptRes.rows || []) {
+        if (row.id) allowedDeptSet.add(Number(row.id));
+      }
+    }
+    const allowedDepartmentIds = allowedDeptSet.size > 0 ? Array.from(allowedDeptSet) : undefined;
+    if (requestedDepartmentId && allowedDepartmentIds && !allowedDepartmentIds.includes(requestedDepartmentId)) {
+      return {
+        allowed: false,
+        denyMessage: 'You are only authorized to access records within your assigned department.',
+      };
+    }
+
+    const explicitEmpIds = (explicit.employee_ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    let allowedEmployeeIds: number[] | undefined;
+
+    if (explicit.scope_mode === 'employees') {
+      allowedEmployeeIds = explicitEmpIds.length > 0 ? explicitEmpIds : [-1];
+    } else if (explicit.scope_mode === 'team' || explicit.scope_mode === 'line') {
+      const matchedEmpSet = new Set<number>();
+      const teamNames = (explicit.team_names || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+      const lineNames = (explicit.line_names || []).map((l) => String(l).trim().toLowerCase()).filter(Boolean);
+      if (teamNames.length > 0) {
+        const tRes = await db
+          .query(
+            `SELECT DISTINCT tm.employee_id FROM production_team_members tm JOIN production_teams pt ON pt.id = tm.team_id WHERE LOWER(TRIM(pt.name)) = ANY($1::text[])`,
+            [teamNames]
+          )
+          .catch(() => ({ rows: [] }));
+        for (const r of tRes.rows || []) {
+          if (r.employee_id) matchedEmpSet.add(Number(r.employee_id));
+        }
+      }
+      if (lineNames.length > 0) {
+        const lRes = await db
+          .query(
+            `SELECT DISTINCT employee_id FROM employee_operation_assignments WHERE LOWER(TRIM(COALESCE(workstation, ''))) = ANY($1::text[])`,
+            [lineNames]
+          )
+          .catch(() => ({ rows: [] }));
+        for (const r of lRes.rows || []) {
+          if (r.employee_id) matchedEmpSet.add(Number(r.employee_id));
+        }
+      }
+      for (const eid of explicitEmpIds) matchedEmpSet.add(eid);
+      allowedEmployeeIds = matchedEmpSet.size > 0 ? Array.from(matchedEmpSet) : [-1];
+    } else if (explicitEmpIds.length > 0) {
+      allowedEmployeeIds = explicitEmpIds;
+    }
+
+    if (requestedEmployeeId) {
+      if (allowedEmployeeIds && !allowedEmployeeIds.includes(requestedEmployeeId)) {
+        return {
+          allowed: false,
+          denyMessage: 'You are only authorized to access records for your assigned employees.',
+        };
+      }
+      if (!allowedEmployeeIds && (allowedDepartmentIds || allowedDeptNames.size > 0)) {
+        const empCheck = await db
+          .query(`SELECT id, department_id, department FROM performance_employees WHERE id = $1 LIMIT 1`, [requestedEmployeeId])
+          .catch(() => ({ rows: [] }));
+        const emp = empCheck.rows?.[0];
+        if (emp) {
+          const sameId = allowedDepartmentIds ? allowedDepartmentIds.includes(Number(emp.department_id || 0)) : false;
+          const sameName = allowedDeptNames.has(String(emp.department || '').trim().toLowerCase());
+          if (!sameId && !sameName) {
+            return {
+              allowed: false,
+              denyMessage: 'The requested employee belongs to another department outside your assigned scope.',
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      allowed: true,
+      departmentId: requestedDepartmentId ?? (allowedDepartmentIds?.length === 1 ? allowedDepartmentIds[0] : undefined),
+      employeeId: requestedEmployeeId ?? (allowedEmployeeIds?.length === 1 ? allowedEmployeeIds[0] : undefined),
+      allowedDepartmentIds,
+      allowedEmployeeIds,
+      allowedOperationIds: explicitOpIds.length > 0 ? explicitOpIds : undefined,
     };
   }
 
@@ -393,6 +563,7 @@ async function loadActiveScoringPolicy(db: { query: DbClientLike['query'] }): Pr
         min_reward_productivity_pct: Number(r.min_reward_productivity_pct),
         min_reward_quality_pct: Number(r.min_reward_quality_pct),
         hardware_debounce_seconds: Number(r.hardware_debounce_seconds),
+        double_touch_protection_seconds: Number(r.double_touch_protection_seconds ?? DEFAULT_SCORING_POLICY.double_touch_protection_seconds ?? 30),
         scoring_bands: Array.isArray(r.scoring_bands) && r.scoring_bands.length > 0
           ? r.scoring_bands
           : DEFAULT_SCORING_POLICY.scoring_bands,
@@ -468,15 +639,72 @@ export function buildSimplePdfBuffer(title: string, subtitle: string, headers: s
   return Buffer.from(pdf, 'utf8');
 }
 
+async function enrichHwEventPhase3(
+  client: DbClientLike,
+  eventId: number,
+  fields: {
+    device_id?: string | null;
+    sequence_number?: number | null;
+    work_cycle_id?: number | null;
+    cycle_started_at?: string | null;
+    cycle_completed_at?: string | null;
+    excluded_pause_seconds?: number | null;
+    actual_duration_seconds?: number | null;
+    led_indicator?: 'green' | 'red' | null;
+    led_reason?: string | null;
+    is_test_event?: boolean;
+  }
+): Promise<any | null> {
+  if (!eventId) return null;
+  try {
+    await client.query(`SAVEPOINT sp_hw_p3_enrich`);
+    const upd = await client.query(
+      `UPDATE hardware_production_events
+       SET device_id = COALESCE($1, device_id),
+           sequence_number = COALESCE($2, sequence_number),
+           work_cycle_id = COALESCE($3, work_cycle_id),
+           cycle_started_at = COALESCE($4::timestamptz, cycle_started_at),
+           cycle_completed_at = COALESCE($5::timestamptz, cycle_completed_at),
+           excluded_pause_seconds = COALESCE($6, excluded_pause_seconds),
+           actual_duration_seconds = COALESCE($7, actual_duration_seconds),
+           led_indicator = COALESCE($8, led_indicator),
+           led_reason = COALESCE($9, led_reason),
+           is_test_event = COALESCE($10, is_test_event)
+       WHERE id = $11
+       RETURNING *`,
+      [
+        fields.device_id ?? null,
+        fields.sequence_number ?? null,
+        fields.work_cycle_id ?? null,
+        fields.cycle_started_at ?? null,
+        fields.cycle_completed_at ?? null,
+        fields.excluded_pause_seconds ?? null,
+        fields.actual_duration_seconds ?? null,
+        fields.led_indicator ?? null,
+        fields.led_reason ?? null,
+        fields.is_test_event ?? false,
+        eventId,
+      ]
+    );
+    await client.query(`RELEASE SAVEPOINT sp_hw_p3_enrich`);
+    return upd.rows?.[0] || null;
+  } catch {
+    await client.query(`ROLLBACK TO SAVEPOINT sp_hw_p3_enrich`).catch(() => {});
+    await client.query(`RELEASE SAVEPOINT sp_hw_p3_enrich`).catch(() => {});
+    return null;
+  }
+}
+
 /**
  * Shared Transactional Hardware Button Event Processor.
  * Guarantees:
  * - Per-hardware advisory lock preventing concurrent race conditions.
- * - Strict idempotency (event_uid / idempotency_key retries NEVER double-count production).
- * - Configurable hardware debounce interval (never arbitrary long cooldown).
- * - Exact timestamp-based assignment resolution (never guesses ambiguous/unassigned events -> Exception Queue).
- * - Immutable historical standard time snapshot stored on each accepted event.
- * - Atomic WIP `component_completed` transaction when assigned to a Production Order.
+ * - Strict idempotency (event_uid / idempotency_key / sequence retries NEVER double-count production).
+ * - Configurable hardware double-touch bounce protection (default 30s in Phase 3 hardware mode).
+ * - Exact active work cycle gating in Phase 3 Hardware Mode (1 valid press = 1 completed unit).
+ * - Exact Productive Cycle Duration = Completion Time - Start Time - Excluded Pause Time.
+ * - Atomic WIP `component_completed` & assignment completion updates with Green/Red LED state tied to DB commit.
+ * - Isolated Test Mode (`test_mode: true`) that never alters official completion counts or work cycles.
  */
 export async function processHardwareButtonEvent(
   payload: {
@@ -492,10 +720,13 @@ export async function processHardwareButtonEvent(
     production_order_id?: number;
     workstation?: string;
     quantity?: number;
+    sequence_number?: number;
     timestamp?: string;
     event_timestamp?: string;
     source?: string;
     notes?: string;
+    test_mode?: boolean;
+    enforce_work_cycle?: boolean;
   },
   dbOverride?: { connect: () => Promise<DbClientLike> }
 ): Promise<{
@@ -503,6 +734,9 @@ export async function processHardwareButtonEvent(
   success: boolean;
   is_duplicate: boolean;
   exception_queued: boolean;
+  led_indicator: 'green' | 'red';
+  led_reason: string;
+  db_committed: boolean;
   message: string;
   data: any;
 }> {
@@ -515,8 +749,15 @@ export async function processHardwareButtonEvent(
   const eventUid =
     String(payload.event_uid || payload.event_id || '').trim() ||
     (idempotencyKey ? `EVT-${idempotencyKey}` : `EVT-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
-  const qty = Math.max(1, Number(payload.quantity) || 1);
   const source = String(payload.source || 'HARDWARE').toUpperCase();
+  const isTestMode = Boolean(payload.test_mode) || source === 'TEST_MODE';
+  const isStrictHardwareMode = !isTestMode && (source === 'HARDWARE' || Boolean(payload.enforce_work_cycle));
+  const rawQty = payload.quantity !== undefined && payload.quantity !== null ? Number(payload.quantity) : 1;
+  const qty = isStrictHardwareMode ? 1 : Math.max(1, Number.isFinite(rawQty) ? rawQty : 1);
+  const seqNum =
+    payload.sequence_number !== undefined && payload.sequence_number !== null && Number.isFinite(Number(payload.sequence_number))
+      ? Number(payload.sequence_number)
+      : null;
 
   const rawTs = payload.event_timestamp || payload.timestamp;
   let eventTime = new Date();
@@ -540,7 +781,7 @@ export async function processHardwareButtonEvent(
     const lockScope = rawHw || String(rawEmp || 'GLOBAL_HW');
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`hw_btn:${lockScope}`]);
 
-    // 1. Idempotency check (gateway retry with same event_id / idempotency_key NEVER increases production twice)
+    // 1. Idempotency check (gateway retry with same event_id / idempotency_key / sequence_number NEVER increases production twice)
     if (idempotencyKey || payload.event_uid || payload.event_id) {
       const dupCheck = await client.query(
         `SELECT * FROM hardware_production_events
@@ -549,16 +790,103 @@ export async function processHardwareButtonEvent(
         [eventUid, idempotencyKey]
       );
       if (dupCheck.rows && dupCheck.rows.length > 0) {
+        const orig = dupCheck.rows[0];
+        const wasGreen =
+          orig.led_indicator === 'green' ||
+          ['accepted', 'resolved_accepted', 'test_event'].includes(String(orig.processing_status || ''));
+        const ledInd: 'green' | 'red' = wasGreen ? 'green' : 'red';
+        const ledWhy = orig.led_reason || (wasGreen ? 'Idempotent retry acknowledged (already recorded).' : 'Idempotent retry of rejected event.');
         await client.query('COMMIT');
         return {
           httpStatus: 200,
           success: true,
           is_duplicate: true,
           exception_queued: false,
+          led_indicator: ledInd,
+          led_reason: ledWhy,
+          db_committed: true,
           message: 'Hardware event already processed (idempotent retry ignored).',
-          data: { ...dupCheck.rows[0], duplicate_status: 'idempotent_duplicate' },
+          data: { ...orig, duplicate_status: 'idempotent_duplicate', led_indicator: ledInd, led_reason: ledWhy },
         };
       }
+    }
+
+    if (seqNum !== null && rawHw) {
+      try {
+        await client.query(`SAVEPOINT sp_hw_seq_dup`);
+        const seqDup = await client.query(
+          `SELECT * FROM hardware_production_events
+           WHERE UPPER(TRIM(hardware_id)) = $1 AND sequence_number = $2
+           LIMIT 1`,
+          [rawHw, seqNum]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_hw_seq_dup`);
+        if (seqDup.rows && seqDup.rows.length > 0) {
+          const orig = seqDup.rows[0];
+          const wasGreen =
+            orig.led_indicator === 'green' ||
+            ['accepted', 'resolved_accepted', 'test_event'].includes(String(orig.processing_status || ''));
+          const ledInd: 'green' | 'red' = wasGreen ? 'green' : 'red';
+          const ledWhy = `Duplicate sequence #${seqNum} for ${rawHw} ignored.`;
+          await client.query('COMMIT');
+          return {
+            httpStatus: 200,
+            success: true,
+            is_duplicate: true,
+            exception_queued: false,
+            led_indicator: ledInd,
+            led_reason: ledWhy,
+            db_committed: true,
+            message: ledWhy,
+            data: { ...orig, duplicate_status: 'idempotent_duplicate', led_indicator: ledInd, led_reason: ledWhy },
+          };
+        }
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_hw_seq_dup`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_hw_seq_dup`).catch(() => {});
+      }
+    }
+
+    // 1a. Reject invalid multi-unit quantities on real hardware presses (1 press = 1 unit)
+    if (isStrictHardwareMode && payload.quantity !== undefined && payload.quantity !== null && Number(payload.quantity) !== 1) {
+      const qtyErrReason = `Invalid quantity "${payload.quantity}" on hardware press. One valid button press must represent exactly 1 completed work unit.`;
+      const qtyErrRes = await client.query(
+        `INSERT INTO hardware_production_events
+         (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+         VALUES ($1, NULLIF($2, ''), $3, NULL, NULL, NULL, $4, $5, $6, NOW(), 'exception_validation_error', 'unique', $7, $8, $9::jsonb)
+         RETURNING *`,
+        [
+          eventUid,
+          idempotencyKey,
+          rawHw || 'UNKNOWN',
+          payload.workstation || null,
+          Number(payload.quantity) || 0,
+          eventTime.toISOString(),
+          source,
+          qtyErrReason,
+          JSON.stringify(payload),
+        ]
+      );
+      const enrichedErr =
+        (await enrichHwEventPhase3(client, qtyErrRes.rows[0]?.id, {
+          device_id: payload.device_id || rawHw || null,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: qtyErrReason,
+          is_test_event: false,
+        })) || { ...qtyErrRes.rows[0], led_indicator: 'red', led_reason: qtyErrReason };
+      await client.query('COMMIT');
+      return {
+        httpStatus: 400,
+        success: false,
+        is_duplicate: false,
+        exception_queued: true,
+        led_indicator: 'red',
+        led_reason: qtyErrReason,
+        db_committed: true,
+        message: qtyErrReason,
+        data: enrichedErr,
+      };
     }
 
     // 1b. Never silently discard invalid or future timestamps -> log to exception queue
@@ -580,14 +908,25 @@ export async function processHardwareButtonEvent(
           JSON.stringify(payload),
         ]
       );
+      const enrichedTsErr =
+        (await enrichHwEventPhase3(client, tsErrRes.rows[0]?.id, {
+          device_id: payload.device_id || rawHw || null,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: timestampExceptionReason,
+          is_test_event: isTestMode,
+        })) || { ...tsErrRes.rows[0], led_indicator: 'red', led_reason: timestampExceptionReason };
       await client.query('COMMIT');
       return {
         httpStatus: 400,
         success: false,
         is_duplicate: false,
         exception_queued: true,
+        led_indicator: 'red',
+        led_reason: timestampExceptionReason,
+        db_committed: true,
         message: timestampExceptionReason,
-        data: tsErrRes.rows[0],
+        data: enrichedTsErr,
       };
     }
 
@@ -601,6 +940,7 @@ export async function processHardwareButtonEvent(
         .catch(() => ({ rows: [] }));
       deviceMapping = mapRes.rows?.[0] || null;
       if (deviceMapping && deviceMapping.is_active === false) {
+        const inactMsg = `Hardware device "${rawHw}" is marked inactive and cannot record production.`;
         const inactHwRes = await client.query(
           `INSERT INTO hardware_production_events
            (event_uid, idempotency_key, hardware_id, employee_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -615,35 +955,57 @@ export async function processHardwareButtonEvent(
             qty,
             eventTime.toISOString(),
             source,
-            `Hardware device "${rawHw}" is marked inactive and cannot record production.`,
+            inactMsg,
             JSON.stringify(payload),
           ]
         );
+        const enrichedInact =
+          (await enrichHwEventPhase3(client, inactHwRes.rows[0]?.id, {
+            device_id: payload.device_id || rawHw,
+            sequence_number: seqNum,
+            led_indicator: 'red',
+            led_reason: inactMsg,
+            is_test_event: isTestMode,
+          })) || { ...inactHwRes.rows[0], led_indicator: 'red', led_reason: inactMsg };
         await client.query('COMMIT');
         return {
           httpStatus: 400,
           success: false,
           is_duplicate: false,
           exception_queued: true,
+          led_indicator: 'red',
+          led_reason: inactMsg,
+          db_committed: true,
           message: `Hardware device "${rawHw}" is inactive. Logged to hardware exception queue.`,
-          data: inactHwRes.rows[0],
+          data: enrichedInact,
         };
       }
     }
 
     let empRow: any = null;
+    let ambiguousHwOwnership = false;
     if (rawHw) {
-      const res = await client.query(
-        `SELECT * FROM performance_employees WHERE UPPER(TRIM(hardware_id)) = $1 ORDER BY is_active DESC, id DESC LIMIT 1`,
+      const activeEmpRes = await client.query(
+        `SELECT * FROM performance_employees WHERE UPPER(TRIM(hardware_id)) = $1 AND is_active = TRUE ORDER BY id DESC`,
         [rawHw]
       );
-      empRow = res.rows[0] || null;
+      if (activeEmpRes.rows && activeEmpRes.rows.length > 1) {
+        ambiguousHwOwnership = true;
+      } else if (activeEmpRes.rows && activeEmpRes.rows.length === 1) {
+        empRow = activeEmpRes.rows[0];
+      } else {
+        const res = await client.query(
+          `SELECT * FROM performance_employees WHERE UPPER(TRIM(hardware_id)) = $1 ORDER BY is_active DESC, id DESC LIMIT 1`,
+          [rawHw]
+        );
+        empRow = res.rows[0] || null;
+      }
     }
-    if (!empRow && deviceMapping?.employee_id) {
+    if (!empRow && !ambiguousHwOwnership && deviceMapping?.employee_id) {
       const res = await client.query(`SELECT * FROM performance_employees WHERE id = $1 LIMIT 1`, [deviceMapping.employee_id]);
       empRow = res.rows[0] || null;
     }
-    if (!empRow && rawEmp) {
+    if (!empRow && !ambiguousHwOwnership && rawEmp) {
       const res = await client.query(
         `SELECT * FROM performance_employees WHERE emp_id = $1 OR id = $2 LIMIT 1`,
         [String(rawEmp), Number(rawEmp) || 0]
@@ -651,10 +1013,30 @@ export async function processHardwareButtonEvent(
       empRow = res.rows[0] || null;
     }
 
+    // Check cross-table conflict: hardware_device_mappings assigned to a different active employee than empRow
+    if (
+      empRow &&
+      deviceMapping &&
+      deviceMapping.is_active !== false &&
+      deviceMapping.employee_id &&
+      Number(deviceMapping.employee_id) !== Number(empRow.id)
+    ) {
+      const otherActiveRes = await client.query(
+        `SELECT id FROM performance_employees WHERE id = $1 AND is_active = TRUE LIMIT 1`,
+        [deviceMapping.employee_id]
+      );
+      if (otherActiveRes.rows && otherActiveRes.rows.length > 0) {
+        ambiguousHwOwnership = true;
+      }
+    }
+
     const resolvedHw = rawHw || String(empRow?.hardware_id || 'UNMAPPED').trim().toUpperCase();
 
-    // 2a. Invalid / unmapped Hardware ID -> log invalid event cleanly
-    if (!empRow) {
+    // 2a. Invalid / unmapped or ambiguously shared Hardware ID -> log invalid event cleanly
+    if (!empRow || ambiguousHwOwnership) {
+      const invMsg = ambiguousHwOwnership
+        ? `Hardware ID "${resolvedHw}" is mapped to multiple active employees and must be unique.`
+        : `Hardware ID "${resolvedHw}" is not mapped to any registered Performance Employee.`;
       const invRes = await client.query(
         `INSERT INTO hardware_production_events
          (event_uid, idempotency_key, hardware_id, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -667,23 +1049,35 @@ export async function processHardwareButtonEvent(
           qty,
           eventTime.toISOString(),
           source,
-          `Hardware ID "${resolvedHw}" is not mapped to any registered Performance Employee.`,
+          invMsg,
           JSON.stringify(payload),
         ]
       );
+      const enrichedInv =
+        (await enrichHwEventPhase3(client, invRes.rows[0]?.id, {
+          device_id: payload.device_id || resolvedHw,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: invMsg,
+          is_test_event: isTestMode,
+        })) || { ...invRes.rows[0], led_indicator: 'red', led_reason: invMsg };
       await client.query('COMMIT');
       return {
-        httpStatus: 404,
+        httpStatus: ambiguousHwOwnership ? 409 : 404,
         success: false,
         is_duplicate: false,
         exception_queued: true,
-        message: `Unregistered Hardware ID "${resolvedHw}". Logged to invalid hardware events.`,
-        data: invRes.rows[0],
+        led_indicator: 'red',
+        led_reason: invMsg,
+        db_committed: true,
+        message: ambiguousHwOwnership ? invMsg : `Unregistered Hardware ID "${resolvedHw}". Logged to invalid hardware events.`,
+        data: enrichedInv,
       };
     }
 
     // 2b. Inactive employee -> log rejected_inactive
     if (!empRow.is_active) {
+      const inactEmpMsg = `Employee "${empRow.emp_id}" is inactive.`;
       const inactRes = await client.query(
         `INSERT INTO hardware_production_events
          (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -699,34 +1093,111 @@ export async function processHardwareButtonEvent(
           qty,
           eventTime.toISOString(),
           source,
-          `Employee "${empRow.emp_id}" is inactive.`,
+          inactEmpMsg,
           JSON.stringify(payload),
         ]
       );
+      const enrichedInactEmp =
+        (await enrichHwEventPhase3(client, inactRes.rows[0]?.id, {
+          device_id: payload.device_id || resolvedHw,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: inactEmpMsg,
+          is_test_event: isTestMode,
+        })) || { ...inactRes.rows[0], led_indicator: 'red', led_reason: inactEmpMsg };
       await client.query('COMMIT');
       return {
         httpStatus: 400,
         success: false,
         is_duplicate: false,
         exception_queued: true,
+        led_indicator: 'red',
+        led_reason: inactEmpMsg,
+        db_committed: true,
         message: `Employee "${empRow.emp_id}" is inactive. Event rejected and logged.`,
-        data: inactRes.rows[0],
+        data: enrichedInactEmp,
       };
     }
 
-    // 3. Configurable hardware debounce interval check
-    if (policy.hardware_debounce_seconds > 0) {
+    // 2c. Isolated Hardware Test Mode (NEVER alters completed_qty, work cycles, WIP, or real KPIs)
+    if (isTestMode) {
+      const testReason = `Isolated hardware test ping verified for ${empRow.emp_id} (${resolvedHw}). Real production counts & work cycles were NOT modified.`;
+      const testIns = await client.query(
+        `INSERT INTO hardware_production_events
+         (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+         VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, NOW(), $10, 'unique', $11, $12, $13::jsonb)
+         RETURNING *`,
+        [
+          eventUid,
+          idempotencyKey,
+          resolvedHw,
+          empRow.id,
+          empRow.emp_id,
+          empRow.department_id || null,
+          payload.workstation || deviceMapping?.workstation || null,
+          1,
+          eventTime.toISOString(),
+          'test_event',
+          'TEST_MODE',
+          testReason,
+          JSON.stringify(payload),
+        ]
+      );
+      const enrichedTest =
+        (await enrichHwEventPhase3(client, testIns.rows[0]?.id, {
+          device_id: payload.device_id || resolvedHw,
+          sequence_number: seqNum,
+          led_indicator: 'green',
+          led_reason: testReason,
+          is_test_event: true,
+        })) || { ...testIns.rows[0], is_test_event: true, led_indicator: 'green', led_reason: testReason };
+
+      if (deviceMapping?.id) {
+        try {
+          await client.query(`SAVEPOINT sp_hw_test_seen`);
+          await client.query(`UPDATE hardware_device_mappings SET last_seen_at = NOW(), updated_at = NOW() WHERE id = $1`, [deviceMapping.id]);
+          await client.query(`RELEASE SAVEPOINT sp_hw_test_seen`);
+        } catch {
+          await client.query(`ROLLBACK TO SAVEPOINT sp_hw_test_seen`).catch(() => {});
+          await client.query(`RELEASE SAVEPOINT sp_hw_test_seen`).catch(() => {});
+        }
+      }
+
+      await client.query('COMMIT');
+      return {
+        httpStatus: 200,
+        success: true,
+        is_duplicate: false,
+        exception_queued: false,
+        led_indicator: 'green',
+        led_reason: testReason,
+        db_committed: true,
+        message: testReason,
+        data: enrichedTest,
+      };
+    }
+
+    // 3. Configurable hardware debounce / double-touch protection interval check
+    const effectiveDebounceSeconds = isStrictHardwareMode
+      ? Number(policy.double_touch_protection_seconds ?? 30)
+      : Number(policy.hardware_debounce_seconds ?? 0);
+
+    if (effectiveDebounceSeconds > 0) {
       const debounceRes = await client.query(
         `SELECT id, event_uid, event_timestamp
          FROM hardware_production_events
          WHERE UPPER(TRIM(hardware_id)) = $1
            AND processing_status IN ('accepted', 'resolved_accepted')
+           AND COALESCE(is_test_event, FALSE) = FALSE
            AND ABS(EXTRACT(EPOCH FROM ($2::timestamptz - event_timestamp))) < $3
          ORDER BY event_timestamp DESC
          LIMIT 1`,
-        [resolvedHw, eventTime.toISOString(), policy.hardware_debounce_seconds]
+        [resolvedHw, eventTime.toISOString(), effectiveDebounceSeconds]
       );
       if (debounceRes.rows && debounceRes.rows.length > 0) {
+        const debounceMsg = isStrictHardwareMode
+          ? `Double-touch protection: ignored rapid repeat press within ${effectiveDebounceSeconds}s window.`
+          : `Ignored hardware contact bounce within configured ${effectiveDebounceSeconds}s debounce window.`;
         const debIns = await client.query(
           `INSERT INTO hardware_production_events
            (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -742,18 +1213,29 @@ export async function processHardwareButtonEvent(
             qty,
             eventTime.toISOString(),
             source,
-            `Ignored hardware contact bounce within configured ${policy.hardware_debounce_seconds}s debounce window.`,
+            debounceMsg,
             JSON.stringify(payload),
           ]
         );
+        const enrichedDeb =
+          (await enrichHwEventPhase3(client, debIns.rows[0]?.id, {
+            device_id: payload.device_id || resolvedHw,
+            sequence_number: seqNum,
+            led_indicator: 'red',
+            led_reason: debounceMsg,
+            is_test_event: false,
+          })) || { ...debIns.rows[0], led_indicator: 'red', led_reason: debounceMsg };
         await client.query('COMMIT');
         return {
-          httpStatus: 200,
-          success: true,
+          httpStatus: isStrictHardwareMode ? 429 : 200,
+          success: isStrictHardwareMode ? false : true,
           is_duplicate: true,
           exception_queued: false,
-          message: `Event ignored within configured ${policy.hardware_debounce_seconds}s hardware debounce window.`,
-          data: debIns.rows[0],
+          led_indicator: 'red',
+          led_reason: debounceMsg,
+          db_committed: true,
+          message: debounceMsg,
+          data: enrichedDeb,
         };
       }
     }
@@ -764,6 +1246,7 @@ export async function processHardwareButtonEvent(
         .query(`SELECT id, status FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(payload.operation_id)])
         .catch(() => ({ rows: [] }));
       if (!explicitOpRes.rows || explicitOpRes.rows.length === 0 || explicitOpRes.rows[0].status === 'inactive') {
+        const invOpMsg = `Operation #${payload.operation_id} is invalid or inactive. Sent to supervisor exception queue.`;
         const invOpRes = await client.query(
           `INSERT INTO hardware_production_events
            (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, operation_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -781,18 +1264,29 @@ export async function processHardwareButtonEvent(
             qty,
             eventTime.toISOString(),
             source,
-            `Operation #${payload.operation_id} is invalid or inactive. Sent to supervisor exception queue.`,
+            invOpMsg,
             JSON.stringify(payload),
           ]
         );
+        const enrichedOpErr =
+          (await enrichHwEventPhase3(client, invOpRes.rows[0]?.id, {
+            device_id: payload.device_id || resolvedHw,
+            sequence_number: seqNum,
+            led_indicator: 'red',
+            led_reason: invOpMsg,
+            is_test_event: false,
+          })) || { ...invOpRes.rows[0], led_indicator: 'red', led_reason: invOpMsg };
         await client.query('COMMIT');
         return {
           httpStatus: 400,
           success: false,
           is_duplicate: false,
           exception_queued: true,
+          led_indicator: 'red',
+          led_reason: invOpMsg,
+          db_committed: true,
           message: `Operation #${payload.operation_id} is invalid or inactive. Logged to hardware exception queue.`,
-          data: invOpRes.rows[0],
+          data: enrichedOpErr,
         };
       }
     }
@@ -800,7 +1294,7 @@ export async function processHardwareButtonEvent(
     // 4. Identify employee's valid operation assignment at event_timestamp
     const assignParams: any[] = [empRow.id, eventTime.toISOString()];
     let assignSql = `
-      SELECT a.*, mo.standard_time_minutes AS op_standard_time, mo.uom AS op_uom, mo.status AS op_status
+      SELECT a.*, mo.operation_code, mo.name AS operation_name, mo.standard_time_minutes AS op_standard_time, mo.uom AS op_uom, mo.status AS op_status
       FROM employee_operation_assignments a
       JOIN manufacturing_operations mo ON mo.id = a.operation_id
       WHERE a.employee_id = $1
@@ -816,14 +1310,38 @@ export async function processHardwareButtonEvent(
       assignParams.push(Number(payload.product_id));
       assignSql += ` AND a.product_id = $${assignParams.length}`;
     }
-    assignSql += ` ORDER BY a.start_at DESC`;
+    assignSql += ` ORDER BY CASE WHEN a.status = 'active' THEN 0 WHEN a.status = 'completed' THEN 1 ELSE 2 END, a.start_at DESC`;
 
     const assignRes = await client.query(assignSql, assignParams);
-    const matchingAssignments = assignRes.rows || [];
+    let matchingAssignments = assignRes.rows || [];
+
+    // Prefer active assignments when active + completed overlap in timestamp
+    const activeOnly = matchingAssignments.filter((a: any) => a.status === 'active');
+    if (activeOnly.length > 0) {
+      matchingAssignments = activeOnly;
+    }
+
+    // If strict hardware mode and employee has no running window assignment, also check latest completed assignment so target-reached rejection triggers cleanly
+    if (isStrictHardwareMode && matchingAssignments.length === 0) {
+      const recentDoneRes = await client.query(
+        `SELECT a.*, mo.operation_code, mo.name AS operation_name, mo.standard_time_minutes AS op_standard_time, mo.uom AS op_uom, mo.status AS op_status
+         FROM employee_operation_assignments a
+         JOIN manufacturing_operations mo ON mo.id = a.operation_id
+         WHERE a.employee_id = $1 AND a.status = 'completed'
+         ORDER BY COALESCE(a.completed_at, a.end_at, a.updated_at) DESC, a.id DESC
+         LIMIT 1`,
+        [empRow.id]
+      );
+      if (recentDoneRes.rows && recentDoneRes.rows.length > 0) {
+        // Only treat as completed rejection if there isn't an expired non-completed assignment more recent
+        matchingAssignments = recentDoneRes.rows;
+      }
+    }
 
     // 4a-0. Guard against assignment pointing to a retired/inactive operation
     if (matchingAssignments.length === 1 && matchingAssignments[0].op_status === 'inactive') {
       const invOpAssign = matchingAssignments[0];
+      const invOpAssignMsg = `Assigned operation #${invOpAssign.operation_id} is inactive. Sent to supervisor exception queue.`;
       const invOpRes = await client.query(
         `INSERT INTO hardware_production_events
          (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, product_id, operation_id, production_order_id, assignment_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
@@ -844,18 +1362,29 @@ export async function processHardwareButtonEvent(
           qty,
           eventTime.toISOString(),
           source,
-          `Assigned operation #${invOpAssign.operation_id} is inactive. Sent to supervisor exception queue.`,
+          invOpAssignMsg,
           JSON.stringify(payload),
         ]
       );
+      const enrichedInvOpAssign =
+        (await enrichHwEventPhase3(client, invOpRes.rows[0]?.id, {
+          device_id: payload.device_id || resolvedHw,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: invOpAssignMsg,
+          is_test_event: false,
+        })) || { ...invOpRes.rows[0], led_indicator: 'red', led_reason: invOpAssignMsg };
       await client.query('COMMIT');
       return {
-        httpStatus: 202,
-        success: true,
+        httpStatus: isStrictHardwareMode ? 409 : 202,
+        success: isStrictHardwareMode ? false : true,
         is_duplicate: false,
         exception_queued: true,
-        message: `Assigned operation #${invOpAssign.operation_id} is inactive. Sent to supervisor exception queue.`,
-        data: invOpRes.rows[0],
+        led_indicator: 'red',
+        led_reason: invOpAssignMsg,
+        db_committed: true,
+        message: invOpAssignMsg,
+        data: enrichedInvOpAssign,
       };
     }
 
@@ -871,7 +1400,7 @@ export async function processHardwareButtonEvent(
         const expiredRes = await client
           .query(
             `SELECT assignment_code, end_at FROM employee_operation_assignments
-             WHERE employee_id = $1 AND end_at IS NOT NULL AND end_at <= $2::timestamptz
+             WHERE employee_id = $1 AND status <> 'completed' AND end_at IS NOT NULL AND end_at <= $2::timestamptz
              ORDER BY end_at DESC LIMIT 1`,
             [empRow.id, eventTime.toISOString()]
           )
@@ -903,19 +1432,86 @@ export async function processHardwareButtonEvent(
           JSON.stringify(payload),
         ]
       );
+      const enrichedExc =
+        (await enrichHwEventPhase3(client, excRes.rows[0]?.id, {
+          device_id: payload.device_id || resolvedHw,
+          sequence_number: seqNum,
+          led_indicator: 'red',
+          led_reason: excReason,
+          is_test_event: false,
+        })) || { ...excRes.rows[0], led_indicator: 'red', led_reason: excReason };
       await client.query('COMMIT');
       return {
-        httpStatus: 202,
-        success: true,
+        httpStatus: isStrictHardwareMode ? 409 : 202,
+        success: isStrictHardwareMode ? false : true,
         is_duplicate: false,
         exception_queued: true,
+        led_indicator: 'red',
+        led_reason: excReason,
+        db_committed: true,
         message: excReason,
-        data: excRes.rows[0],
+        data: enrichedExc,
       };
     }
 
     // 5. Exactly 1 valid assignment resolved -> Resolve exact historical standard time at eventTime
     const assignment = matchingAssignments[0];
+
+    // 5a. Phase 3 Strict Work Cycle Gate (when source === 'HARDWARE' or enforce_work_cycle === true)
+    let workCycleToComplete: any = null;
+    if (isStrictHardwareMode) {
+      const gate = await evaluateWorkCycleGate(client, {
+        employeeId: Number(empRow.id),
+        assignment,
+        eventTime,
+      });
+      if (!gate.allowed) {
+        const rejIns = await client.query(
+          `INSERT INTO hardware_production_events
+           (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, workstation, quantity, event_timestamp, received_at, processing_status, duplicate_status, source, exception_reason, raw_payload)
+           VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, NOW(), $10, 'unique', $11, $12, $13::jsonb)
+           RETURNING *`,
+          [
+            eventUid,
+            idempotencyKey,
+            resolvedHw,
+            empRow.id,
+            empRow.emp_id,
+            assignment.department_id || empRow.department_id || null,
+            payload.workstation || assignment.workstation || null,
+            1,
+            eventTime.toISOString(),
+            gate.processingStatus,
+            source,
+            gate.ledReason,
+            JSON.stringify(payload),
+          ]
+        );
+        const enrichedRej =
+          (await enrichHwEventPhase3(client, rejIns.rows[0]?.id, {
+            device_id: payload.device_id || resolvedHw,
+            sequence_number: seqNum,
+            work_cycle_id: gate.workCycle?.id ? Number(gate.workCycle.id) : null,
+            led_indicator: 'red',
+            led_reason: gate.ledReason,
+            is_test_event: false,
+          })) || { ...rejIns.rows[0], led_indicator: 'red', led_reason: gate.ledReason };
+        await client.query('COMMIT');
+        return {
+          httpStatus: gate.httpStatus,
+          success: false,
+          is_duplicate: false,
+          exception_queued: false,
+          led_indicator: 'red',
+          led_reason: gate.ledReason,
+          db_committed: true,
+          message: gate.ledReason,
+          data: enrichedRej,
+        };
+      }
+      workCycleToComplete = gate.workCycle;
+    }
+
     const histRes = await client.query(
       `SELECT operation_id, product_id, standard_time_minutes, uom, effective_from, effective_to
        FROM operation_standard_history
@@ -949,7 +1545,7 @@ export async function processHardwareButtonEvent(
       matchedOvertimeId = Number(otMatchRes.rows[0].id);
     }
 
-    // 6. Insert verified accepted production event
+    // 6. Insert verified accepted production event (keeps exact 18-param signature)
     const accRes = await client.query(
       `INSERT INTO hardware_production_events
        (event_uid, idempotency_key, hardware_id, employee_id, emp_id, department_id, product_id, operation_id, production_order_id, assignment_id, workstation, shift_id, overtime_record_id, quantity, standard_time_snapshot_minutes, event_timestamp, received_at, processing_status, duplicate_status, source, raw_payload)
@@ -976,7 +1572,72 @@ export async function processHardwareButtonEvent(
         JSON.stringify(payload),
       ]
     );
-    const createdEvent = accRes.rows[0];
+    let createdEvent = accRes.rows[0];
+
+    // 6a. Execute atomic Phase 3 cycle completion, quantity increment, and next-cycle start
+    let completionResult: Awaited<ReturnType<typeof executeAtomicUnitCompletion>> | null = null;
+    if (isStrictHardwareMode && workCycleToComplete) {
+      const nextSessionCode = await generateAutoCode(client, 78201004, 'task_time_sessions', 'session_code', 'TSK', 5);
+      completionResult = await executeAtomicUnitCompletion(client, {
+        assignment,
+        workCycle: workCycleToComplete,
+        eventId: createdEvent.id,
+        eventTime,
+        unitQty: 1,
+        nextSessionCode,
+        actorLabel: `hardware:${resolvedHw}`,
+      });
+    }
+
+    const greenReason = completionResult
+      ? completionResult.reachedTarget
+        ? `Unit #${completionResult.updatedAssignment.completed_qty} recorded (${formatCycleDurationSeconds(completionResult.timing.actualProductiveSeconds)}). Assignment target completed.`
+        : `Unit #${completionResult.updatedAssignment.completed_qty} recorded (${formatCycleDurationSeconds(completionResult.timing.actualProductiveSeconds)}). Next cycle started automatically.`
+      : 'Work completion event verified and committed.';
+
+    createdEvent =
+      (await enrichHwEventPhase3(client, createdEvent.id, {
+        device_id: payload.device_id || resolvedHw,
+        sequence_number: seqNum,
+        work_cycle_id: completionResult?.closedCycle?.id ? Number(completionResult.closedCycle.id) : null,
+        cycle_started_at: completionResult?.timing.startedAtIso || null,
+        cycle_completed_at: completionResult?.timing.completedAtIso || null,
+        excluded_pause_seconds: completionResult ? completionResult.timing.excludedPauseSeconds : null,
+        actual_duration_seconds: completionResult ? completionResult.timing.actualProductiveSeconds : null,
+        led_indicator: 'green',
+        led_reason: greenReason,
+        is_test_event: false,
+      })) || {
+        ...createdEvent,
+        device_id: payload.device_id || resolvedHw,
+        sequence_number: seqNum,
+        work_cycle_id: completionResult?.closedCycle?.id || null,
+        cycle_started_at: completionResult?.timing.startedAtIso || null,
+        cycle_completed_at: completionResult?.timing.completedAtIso || null,
+        excluded_pause_seconds: completionResult ? completionResult.timing.excludedPauseSeconds : 0,
+        actual_duration_seconds: completionResult ? completionResult.timing.actualProductiveSeconds : null,
+        led_indicator: 'green',
+        led_reason: greenReason,
+        is_test_event: false,
+      };
+
+    if (deviceMapping?.id) {
+      try {
+        await client.query(`SAVEPOINT sp_hw_last_seen`);
+        await client.query(
+          `UPDATE hardware_device_mappings
+           SET last_seen_at = NOW(),
+               last_sequence_number = COALESCE($1, last_sequence_number),
+               updated_at = NOW()
+           WHERE id = $2`,
+          [seqNum, deviceMapping.id]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_hw_last_seen`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_hw_last_seen`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_hw_last_seen`).catch(() => {});
+      }
+    }
 
     // Mirror into employee_performance_events for backwards-compatible live monitor display
     try {
@@ -1020,9 +1681,33 @@ export async function processHardwareButtonEvent(
 
     await client.query('COMMIT');
 
-    // Broadcast SSE update
+    // Broadcast SSE update strictly AFTER verified DB commit
     try {
-      broadcastWorkEvent(createdEvent, empRow);
+      broadcastWorkEvent(
+        {
+          ...createdEvent,
+          operation_code: assignment.operation_code || null,
+          operation_name: assignment.operation_name || null,
+          hardware_id: resolvedHw,
+          assignment_id: assignment.id,
+          assignment_status: completionResult?.updatedAssignment?.status || assignment.status,
+          assigned_qty:
+            completionResult?.updatedAssignment?.assigned_qty ??
+            assignment.assigned_qty ??
+            assignment.daily_target ??
+            null,
+          completed_qty: completionResult?.updatedAssignment?.completed_qty ?? assignment.completed_qty ?? null,
+          remaining_qty: completionResult?.updatedAssignment?.remaining_qty ?? assignment.remaining_qty ?? null,
+          work_status: completionResult
+            ? completionResult.reachedTarget
+              ? 'completed'
+              : 'running'
+            : undefined,
+          latest_cycle_duration_seconds: completionResult ? completionResult.timing.actualProductiveSeconds : null,
+          is_test_event: false,
+        },
+        empRow
+      );
     } catch {}
 
     return {
@@ -1030,12 +1715,68 @@ export async function processHardwareButtonEvent(
       success: true,
       is_duplicate: false,
       exception_queued: false,
+      led_indicator: 'green',
+      led_reason: greenReason,
+      db_committed: true,
       message: 'Hardware production event verified and recorded.',
-      data: createdEvent,
+      data: {
+        ...createdEvent,
+        led_indicator: 'green',
+        led_reason: greenReason,
+        db_committed: true,
+        assignment_progress: completionResult
+          ? {
+              assignment_id: completionResult.updatedAssignment.id,
+              assignment_code: completionResult.updatedAssignment.assignment_code,
+              status: completionResult.updatedAssignment.status,
+              assigned_qty:
+                completionResult.updatedAssignment.assigned_qty ??
+                completionResult.updatedAssignment.daily_target ??
+                null,
+              completed_qty: Number(completionResult.updatedAssignment.completed_qty || 0),
+              remaining_qty:
+                completionResult.updatedAssignment.remaining_qty !== null && completionResult.updatedAssignment.remaining_qty !== undefined
+                  ? Number(completionResult.updatedAssignment.remaining_qty)
+                  : null,
+              reached_target: completionResult.reachedTarget,
+            }
+          : null,
+        work_cycle: completionResult
+          ? {
+              closed_cycle_id: completionResult.closedCycle.id,
+              closed_cycle_code: completionResult.closedCycle.session_code,
+              cycle_number: completionResult.closedCycle.cycle_number || 1,
+              started_at: completionResult.timing.startedAtIso,
+              completed_at: completionResult.timing.completedAtIso,
+              total_elapsed_seconds: completionResult.timing.totalElapsedSeconds,
+              excluded_pause_seconds: completionResult.timing.excludedPauseSeconds,
+              actual_duration_seconds: completionResult.timing.actualProductiveSeconds,
+              next_cycle_id: completionResult.nextCycle?.id || null,
+              next_cycle_code: completionResult.nextCycle?.session_code || null,
+              next_cycle_started_at: completionResult.nextCycle?.started_at || null,
+            }
+          : null,
+      },
     };
-  } catch (err) {
+  } catch (err: any) {
     await client.query('ROLLBACK').catch(() => {});
-    throw err;
+    if (err?.code === '42P01') {
+      throw err;
+    }
+    const errMsg = err?.phase3Status
+      ? err.message
+      : 'Failed to commit hardware work completion event. No partial completion was saved.';
+    return {
+      httpStatus: err?.httpStatus || 500,
+      success: false,
+      is_duplicate: false,
+      exception_queued: false,
+      led_indicator: 'red',
+      led_reason: errMsg,
+      db_committed: false,
+      message: errMsg,
+      data: null,
+    };
   } finally {
     client.release();
   }
@@ -1909,6 +2650,69 @@ async function loadProductionOrderReadiness(db: { query: DbClientLike['query'] }
   });
 }
 
+function enrichOperationRow(row: any) {
+  if (!row) return row;
+  const unit = normalizeTimeUnit(row.time_unit);
+  const rawVal = Number(row.standard_time_value);
+  const mins = Number(row.standard_time_minutes);
+  const secs = Number(row.standard_time_seconds);
+  const computedSecs =
+    Number.isFinite(secs) && secs > 0
+      ? secs
+      : Number.isFinite(rawVal) && rawVal > 0
+      ? convertStandardTimeToSeconds(rawVal, unit)
+      : Number.isFinite(mins) && mins > 0
+      ? convertStandardTimeToSeconds(mins, 'Minutes')
+      : 0;
+  const computedMins =
+    Number.isFinite(mins) && mins > 0
+      ? mins
+      : Number.isFinite(rawVal) && rawVal > 0
+      ? sharedConvertToMinutes(rawVal, unit)
+      : 0;
+  return {
+    ...row,
+    time_unit: unit,
+    standard_time_value: Number.isFinite(rawVal) && rawVal > 0 ? rawVal : unit === 'Seconds' ? computedSecs : computedMins,
+    standard_time_minutes: computedMins,
+    standard_time_seconds: computedSecs,
+    effective_from: row.effective_from || row.created_at || null,
+  };
+}
+
+async function resolveActiveDepartment(
+  client: DbClientLike,
+  departmentId: number | null
+): Promise<{ ok: true; id: number; name: string } | { ok: false; message: string; status: number }> {
+  if (!departmentId || !Number.isInteger(departmentId) || departmentId <= 0) {
+    return { ok: false, status: 400, message: 'Department is required. Select an active existing department.' };
+  }
+  const dRes = await client.query(`SELECT id, name, is_active FROM departments WHERE id = $1 LIMIT 1`, [departmentId]);
+  if (dRes.rows && dRes.rows.length > 0) {
+    const row = dRes.rows[0];
+    if (row.is_active === false) {
+      return { ok: false, status: 400, message: 'Selected department is inactive. Choose an active department.' };
+    }
+    return { ok: true, id: Number(row.id), name: String(row.name || '') };
+  }
+  const allStoreDepts = store.getDepartments() || [];
+  const storeDept = allStoreDepts.find((d: any) => Number(d.id) === Number(departmentId));
+  if (!storeDept) {
+    return { ok: false, status: 400, message: 'Selected department was not found.' };
+  }
+  if (String(storeDept.status || 'active').toLowerCase() === 'inactive' || (storeDept as any).is_active === false) {
+    return { ok: false, status: 400, message: 'Selected department is inactive. Choose an active department.' };
+  }
+  const syncRes = await client.query(
+    `INSERT INTO departments (id, code, name, description, is_active, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, TRUE, NOW(), NOW())
+     ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, is_active = TRUE
+     RETURNING id, name`,
+    [storeDept.id, storeDept.code, storeDept.name, storeDept.description || '']
+  );
+  return { ok: true, id: Number(syncRes.rows[0].id), name: String(syncRes.rows[0].name || '') };
+}
+
 export function createOperationsPerformanceRouter(deps: RouterDeps) {
   const router = express.Router();
   const { authenticateToken, requirePermission } = deps;
@@ -1918,6 +2722,12 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       return res.status(401).json({ success: false, message: 'Unauthorized.' });
     }
     const access = resolveOperationsAccess(req);
+    if (!access.hasActiveRole) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No active role assigned. Contact your administrator.',
+      });
+    }
     if (access.isSuperAdmin || access.permissions.has('*') || codes.some((c) => access.permissions.has(c))) {
       return next();
     }
@@ -1961,6 +2771,9 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (!tokenValid) {
         return res.status(401).json({
           success: false,
+          led_indicator: 'red',
+          led_reason: 'Unauthorized hardware gateway. Invalid or missing x-device-token.',
+          db_committed: false,
           message: 'Unauthorized hardware gateway. Invalid or missing x-device-token.',
         });
       }
@@ -1970,11 +2783,20 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         success: result.success,
         is_duplicate: result.is_duplicate,
         exception_queued: result.exception_queued,
+        led_indicator: result.led_indicator,
+        led_reason: result.led_reason,
+        db_committed: result.db_committed,
         message: result.message,
         data: result.data,
       });
     } catch (err: any) {
-      return sendApiError(res, err, 'Failed to process hardware button event.');
+      return res.status(500).json({
+        success: false,
+        led_indicator: 'red',
+        led_reason: err?.message || 'Failed to process hardware button event.',
+        db_committed: false,
+        message: 'Failed to process hardware button event.',
+      });
     }
   });
 
@@ -1988,12 +2810,28 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     ...READ_SCOPED_PERMS,
     ...PERFORMANCE_REPORTS_VIEW_PERMS,
     ...REWARDS_VIEW_PERMS,
+    'performance.live.view',
+    'performance.reports.view',
+    'operations.create',
+    'operations.edit',
+    'operations.standard_time.manage',
+    'operations.standard_time.history.view',
+    'operations.status.manage',
+    'operations.delete',
     'operations.manage',
+    'operations.assignments.view',
+    'operations.assignments.create',
+    'operations.assignments.edit',
     'operations.assignments.manage',
     'operations.quality.view',
+    'operations.quality.create',
+    'operations.quality.edit',
     'operations.quality.inspect',
     'operations.quality.approve',
+    'operations.quality.reject',
     'operations.readiness.view',
+    'operations.readiness.create',
+    'operations.readiness.edit',
     'operations.readiness.manage',
     'operations.forecasts.view',
     'operations.forecasting.view',
@@ -2029,7 +2867,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           products: prodsRes.rows || [],
           employees: empsRes.rows || [],
           production_orders: ordersRes.rows || [],
-          operations: opsRes.rows || [],
+          operations: (opsRes.rows || []).map(enrichOperationRow),
           shifts: shiftsRes.rows || [],
         },
       });
@@ -2041,15 +2879,36 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 3. OPERATION MASTER & EFFECTIVE-DATED STANDARD TIME HISTORY
   // =========================================================================
-  router.get('/operations', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
+  const OPERATIONS_READ_PERMS = [
+    'operations.view',
+    'operations.create',
+    'operations.edit',
+    'operations.standard_time.manage',
+    'operations.standard_time.history.view',
+    'operations.status.manage',
+    'operations.delete',
+    'operations.manage',
+  ];
+
+  router.get('/operations', requireAnyPermission(OPERATIONS_READ_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
-      const { status, department_id, search } = req.query;
+      const { status, department_id, search, sort } = req.query;
       const params: any[] = [];
       let sql = `
-        SELECT mo.*, COALESCE(d.name, mo.department_name, '') AS department_label
+        SELECT mo.*,
+               COALESCE(d.name, mo.department_name, '') AS department_label,
+               COALESCE(ac.active_assignment_count, 0)::int AS active_assignment_count,
+               COALESCE(ac.total_assignment_count, 0)::int AS total_assignment_count
         FROM manufacturing_operations mo
         LEFT JOIN departments d ON d.id = mo.department_id
+        LEFT JOIN (
+          SELECT operation_id,
+                 COUNT(*) FILTER (WHERE status = 'active') AS active_assignment_count,
+                 COUNT(*) AS total_assignment_count
+          FROM employee_operation_assignments
+          GROUP BY operation_id
+        ) ac ON ac.operation_id = mo.id
         WHERE 1=1
       `;
       if (status && (status === 'active' || status === 'inactive')) {
@@ -2064,105 +2923,204 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         params.push(`%${String(search).trim()}%`);
         sql += ` AND (mo.operation_code ILIKE $${params.length} OR mo.name ILIKE $${params.length} OR mo.description ILIKE $${params.length})`;
       }
-      sql += ` ORDER BY mo.operation_code ASC`;
-      const result = await db.query(sql, params);
-      return res.json({ success: true, data: result.rows || [] });
+      const sortKey = String(sort || 'name_asc').toLowerCase();
+      if (sortKey === 'name_desc') {
+        sql += ` ORDER BY LOWER(mo.name) DESC, mo.operation_code ASC`;
+      } else if (sortKey === 'code_asc') {
+        sql += ` ORDER BY LOWER(mo.operation_code) ASC, mo.id ASC`;
+      } else if (sortKey === 'code_desc') {
+        sql += ` ORDER BY LOWER(mo.operation_code) DESC, mo.id DESC`;
+      } else if (sortKey === 'effective_desc') {
+        sql += ` ORDER BY COALESCE(mo.effective_from, mo.created_at) DESC, LOWER(mo.name) ASC`;
+      } else {
+        sql += ` ORDER BY LOWER(mo.name) ASC, LOWER(mo.operation_code) ASC`;
+      }
+
+      const [result, summaryRes] = await Promise.all([
+        db.query(sql, params),
+        db
+          .query(
+            `SELECT COUNT(*)::int AS total_operations,
+                    COUNT(*) FILTER (WHERE status = 'active')::int AS active_operations,
+                    COUNT(*) FILTER (WHERE status = 'inactive')::int AS inactive_operations,
+                    COUNT(DISTINCT department_id) FILTER (WHERE department_id IS NOT NULL)::int AS departments_with_operations
+             FROM manufacturing_operations`
+          )
+          .catch(() => ({ rows: [] })),
+      ]);
+
+      const rows = (result.rows || []).map(enrichOperationRow);
+      const sumRow = summaryRes.rows?.[0];
+      const summary = sumRow
+        ? {
+            total_operations: Number(sumRow.total_operations || 0),
+            active_operations: Number(sumRow.active_operations || 0),
+            inactive_operations: Number(sumRow.inactive_operations || 0),
+            departments_with_operations: Number(sumRow.departments_with_operations || 0),
+          }
+        : {
+            total_operations: rows.length,
+            active_operations: rows.filter((r: any) => r.status === 'active').length,
+            inactive_operations: rows.filter((r: any) => r.status === 'inactive').length,
+            departments_with_operations: new Set(rows.map((r: any) => r.department_id).filter(Boolean)).size,
+          };
+
+      return res.json({ success: true, data: rows, summary });
     } catch (err: any) {
       return sendApiError(res, err, 'Failed to list manufacturing operations.');
     }
   });
 
-  router.post('/operations', requirePermission('operations.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.get('/operations/:id', requireAnyPermission(OPERATIONS_READ_PERMS), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = await getDb();
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid operation ID.' });
+      }
+      const opRes = await db.query(
+        `SELECT mo.*,
+                COALESCE(d.name, mo.department_name, '') AS department_label,
+                COALESCE(ac.active_assignment_count, 0)::int AS active_assignment_count,
+                COALESCE(ac.total_assignment_count, 0)::int AS total_assignment_count,
+                COALESCE(hc.history_count, 0)::int AS history_count
+         FROM manufacturing_operations mo
+         LEFT JOIN departments d ON d.id = mo.department_id
+         LEFT JOIN (
+           SELECT operation_id,
+                  COUNT(*) FILTER (WHERE status = 'active') AS active_assignment_count,
+                  COUNT(*) AS total_assignment_count
+           FROM employee_operation_assignments
+           GROUP BY operation_id
+         ) ac ON ac.operation_id = mo.id
+         LEFT JOIN (
+           SELECT operation_id, COUNT(*) AS history_count
+           FROM operation_standard_history
+           GROUP BY operation_id
+         ) hc ON hc.operation_id = mo.id
+         WHERE mo.id = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (!opRes.rows || opRes.rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Operation not found.' });
+      }
+      return res.json({ success: true, data: enrichOperationRow(opRes.rows[0]) });
+    } catch (err: any) {
+      return sendApiError(res, err, 'Failed to fetch operation details.');
+    }
+  });
+
+  router.post('/operations', requireAnyPermission(['operations.create', 'operations.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
+      const body = req.body || {};
+      const validation = validateOperationInput(
+        {
+          operation_code: body.operation_code,
+          name: body.name,
+          department_id: body.department_id,
+          description: body.description,
+          standard_time_value: body.standard_time_value,
+          standard_time_minutes: body.standard_time_minutes,
+          time_unit: body.time_unit,
+          effective_from: body.effective_from,
+          status: body.status,
+        },
+        'create'
+      );
+
+      if (!validation.valid) {
+        client.release();
+        const firstError = Object.values(validation.errors)[0] || 'Please fix the highlighted operation fields.';
+        return res.status(400).json({ success: false, message: firstError, errors: validation.errors });
+      }
+
       const {
-        name,
-        department_id,
-        description,
-        uom,
-        standard_time_minutes,
-        standard_time_value,
-        time_unit,
-        approved_by,
-        quality_requirements,
-        is_assembly_operation,
-        status,
-      } = req.body || {};
-
-      const cleanName = String(name || '').trim();
-      const resolvedUnit: 'Minutes' | 'Seconds' = String(time_unit || 'Minutes').trim() === 'Seconds' ? 'Seconds' : 'Minutes';
-      const rawValue = Number(standard_time_value !== undefined && standard_time_value !== '' ? standard_time_value : standard_time_minutes);
-      const stdMinutes = convertStandardTimeToMinutes(rawValue, resolvedUnit);
-      const cleanUom = String(uom || 'Piece').trim();
-
-      if (!cleanName || cleanName.length < 2) {
-        client.release();
-        return res.status(400).json({ success: false, message: 'Operation Name is required (minimum 2 characters).' });
-      }
-      if (!Number.isFinite(rawValue) || rawValue <= 0 || !Number.isFinite(stdMinutes) || stdMinutes <= 0) {
-        client.release();
-        return res.status(400).json({ success: false, message: `Standard Completion Time must be a positive number of ${resolvedUnit.toLowerCase()}.` });
-      }
-      if (!cleanUom) {
-        client.release();
-        return res.status(400).json({ success: false, message: 'Unit of Measurement is required.' });
-      }
+        operation_code: opCode,
+        name: cleanName,
+        department_id: reqDeptId,
+        description: cleanDesc,
+        standard_time_value: stdValue,
+        time_unit: resolvedUnit,
+        standard_time_minutes: stdMinutes,
+        standard_time_seconds: stdSeconds,
+        effective_from: effFromIso,
+        status: resolvedStatus,
+      } = validation.normalized;
+      const cleanUom = String(body.uom || 'Piece').trim() || 'Piece';
+      const approvedBy = String(body.approved_by || req.user!.email).trim();
 
       await client.query('BEGIN');
-      const opCode = await generateAutoCode(client, 78201001, 'manufacturing_operations', 'operation_code', 'OP', 4);
 
-      let deptId: number | null = null;
-      let deptName = '';
-      if (department_id) {
-        const dRes = await client.query(`SELECT id, name FROM departments WHERE id = $1 LIMIT 1`, [Number(department_id)]);
-        if (dRes.rows && dRes.rows.length > 0) {
-          deptId = Number(dRes.rows[0].id);
-          deptName = String(dRes.rows[0].name);
-        } else {
-          const storeDept = (store.getDepartments({ status: 'active' }) || []).find((d: any) => Number(d.id) === Number(department_id));
-          if (storeDept) {
-            const syncRes = await client.query(
-              `INSERT INTO departments (id, code, name, description, is_active, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, TRUE, NOW(), NOW())
-               ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name RETURNING id, name`,
-              [storeDept.id, storeDept.code, storeDept.name, storeDept.description || '']
-            );
-            deptId = Number(syncRes.rows[0].id);
-            deptName = String(syncRes.rows[0].name);
-          }
-        }
+      const dupCode = await client.query(
+        `SELECT id FROM manufacturing_operations WHERE LOWER(TRIM(operation_code)) = LOWER(TRIM($1)) LIMIT 1`,
+        [opCode]
+      );
+      if (dupCode.rows && dupCode.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Operation Code "${opCode}" already exists. Enter a unique operation code.`,
+          errors: { operation_code: 'Operation Code must be unique.' },
+        });
+      }
+
+      const deptResult = await resolveActiveDepartment(client, reqDeptId);
+      if (deptResult.ok === false) {
+        await client.query('ROLLBACK');
+        return res.status(deptResult.status).json({
+          success: false,
+          message: deptResult.message,
+          errors: { department_id: deptResult.message },
+        });
+      }
+
+      const dupName = await client.query(
+        `SELECT id FROM manufacturing_operations WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND COALESCE(department_id, 0) = $2 LIMIT 1`,
+        [cleanName, deptResult.id]
+      );
+      if (dupName.rows && dupName.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Operation "${cleanName}" already exists in ${deptResult.name}.`,
+          errors: { name: 'Operation Name already exists in this department.' },
+        });
       }
 
       const insRes = await client.query(
         `INSERT INTO manufacturing_operations
-         (operation_code, name, department_id, department_name, description, uom, standard_time_minutes, standard_time_value, time_unit, quality_requirements, is_assembly_operation, status, created_by, updated_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, NOW(), NOW())
+         (operation_code, name, department_id, department_name, description, uom, standard_time_minutes, standard_time_seconds, standard_time_value, time_unit, effective_from, quality_requirements, is_assembly_operation, status, created_by, updated_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, NOW(), NOW())
          RETURNING *`,
         [
           opCode,
           cleanName,
-          deptId,
-          deptName,
-          String(description || '').trim(),
+          deptResult.id,
+          deptResult.name,
+          cleanDesc,
           cleanUom,
           stdMinutes,
-          round4(rawValue),
+          stdSeconds,
+          stdValue,
           resolvedUnit,
-          String(quality_requirements || '').trim(),
-          Boolean(is_assembly_operation),
-          status === 'inactive' ? 'inactive' : 'active',
+          effFromIso,
+          String(body.quality_requirements || '').trim(),
+          Boolean(body.is_assembly_operation),
+          resolvedStatus,
           req.user!.email,
         ]
       );
-      const op = insRes.rows[0];
+      const op = enrichOperationRow(insRes.rows[0]);
 
       // Create Version 1 effective-dated standard time history record
       await client.query(
         `INSERT INTO operation_standard_history
-         (operation_id, product_id, version_number, standard_time_minutes, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
-         VALUES ($1, NULL, 1, $2, $3, $4, $5, NOW(), NULL, $6, $7, 'Initial approved operation standard', NOW())`,
-        [op.id, stdMinutes, round4(rawValue), resolvedUnit, cleanUom, req.user!.email, String(approved_by || req.user!.email).trim()]
+         (operation_id, product_id, version_number, standard_time_minutes, standard_time_seconds, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+         VALUES ($1, NULL, 1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, 'Initial approved operation standard', NOW())`,
+        [op.id, stdMinutes, stdSeconds, stdValue, resolvedUnit, cleanUom, effFromIso, req.user!.email, approvedBy]
       );
 
       await logManufacturingAudit(client, {
@@ -2184,57 +3142,236 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  // Update non-standard metadata of an operation (standard time changes go through dedicated versioned endpoint)
-  router.put('/operations/:id', requirePermission('operations.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  // Update operation details (and optionally publish a new effective-dated standard time if user holds operations.standard_time.manage)
+  router.put('/operations/:id', requireAnyPermission(['operations.edit', 'operations.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
       const id = Number(req.params.id);
-      const { name, department_id, description, uom, quality_requirements, is_assembly_operation, status } = req.body || {};
+      if (!Number.isInteger(id) || id <= 0) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid operation ID.' });
+      }
+      const access = resolveOperationsAccess(req);
+      const body = req.body || {};
 
       await client.query('BEGIN');
-      const prevRes = await client.query(`SELECT * FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [id]);
+      const prevRes = await client.query(`SELECT * FROM manufacturing_operations WHERE id = $1 FOR UPDATE`, [id]);
       if (!prevRes.rows || prevRes.rows.length === 0) {
         await client.query('ROLLBACK');
         return res.status(404).json({ success: false, message: 'Operation not found.' });
       }
-      const prev = prevRes.rows[0];
+      const prev = enrichOperationRow(prevRes.rows[0]);
 
-      let deptId = prev.department_id;
-      let deptName = prev.department_name || '';
-      if (department_id !== undefined) {
-        if (!department_id) {
-          deptId = null;
-          deptName = '';
-        } else {
-          const dRes = await client.query(`SELECT id, name FROM departments WHERE id = $1 LIMIT 1`, [Number(department_id)]);
-          if (dRes.rows && dRes.rows.length > 0) {
-            deptId = Number(dRes.rows[0].id);
-            deptName = String(dRes.rows[0].name);
-          }
+      const nextCode = body.operation_code !== undefined ? String(body.operation_code || '').trim() : String(prev.operation_code || '').trim();
+      const nextName = body.name !== undefined ? String(body.name || '').trim() : String(prev.name || '').trim();
+      const nextDeptIdInput = body.department_id !== undefined ? (body.department_id ? Number(body.department_id) : null) : (prev.department_id ? Number(prev.department_id) : null);
+      const nextDesc = body.description !== undefined ? String(body.description || '').trim() : String(prev.description || '');
+      const nextUom = body.uom !== undefined ? String(body.uom || '').trim() || 'Piece' : String(prev.uom || 'Piece');
+      const nextQualReq = body.quality_requirements !== undefined ? String(body.quality_requirements || '').trim() : String(prev.quality_requirements || '');
+      const nextIsAsm = body.is_assembly_operation !== undefined ? Boolean(body.is_assembly_operation) : Boolean(prev.is_assembly_operation);
+
+      // Check standard time inputs to determine whether a standard time change was requested
+      const nextUnit: 'Minutes' | 'Seconds' = body.time_unit !== undefined ? normalizeTimeUnit(body.time_unit) : normalizeTimeUnit(prev.time_unit);
+      const rawStdCandidate =
+        body.standard_time_value !== undefined && String(body.standard_time_value).trim() !== ''
+          ? body.standard_time_value
+          : body.standard_time_minutes !== undefined && String(body.standard_time_minutes).trim() !== ''
+          ? body.standard_time_minutes
+          : prev.standard_time_value;
+      const nextStdValNum = Number(rawStdCandidate);
+      const nextStdSeconds = convertStandardTimeToSeconds(nextStdValNum, nextUnit);
+      const nextStdMinutes = sharedConvertToMinutes(nextStdValNum, nextUnit);
+
+      const standardValueChanged =
+        (body.standard_time_value !== undefined || body.standard_time_minutes !== undefined || body.time_unit !== undefined) &&
+        (Math.abs(nextStdSeconds - Number(prev.standard_time_seconds || 0)) > 0.0001 || nextUnit !== normalizeTimeUnit(prev.time_unit));
+
+      const prevEffMs = prev.effective_from ? new Date(prev.effective_from).getTime() : 0;
+      const incomingEffRaw = body.effective_from !== undefined ? String(body.effective_from || '').trim() : '';
+      const incomingEffDate = incomingEffRaw ? new Date(incomingEffRaw) : null;
+      if (incomingEffRaw && (!incomingEffDate || Number.isNaN(incomingEffDate.getTime()))) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Enter a valid Effective From date.',
+          errors: { effective_from: 'Enter a valid Effective From date.' },
+        });
+      }
+      const effectiveChanged = Boolean(incomingEffDate && Math.abs(incomingEffDate.getTime() - prevEffMs) > 60_000);
+
+      const hasStdManagePerm = access.isSuperAdmin || access.permissions.has('*') || access.permissions.has('operations.standard_time.manage');
+      if ((standardValueChanged || effectiveChanged) && !hasStdManagePerm) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Only authorized administrators with standard time permission can change standard times.',
+        });
+      }
+
+      const nextStatus =
+        body.status === 'inactive' ? 'inactive' : body.status === 'active' ? 'active' : prev.status;
+      if (nextStatus !== prev.status) {
+        const hasStatusPerm =
+          access.isSuperAdmin ||
+          access.permissions.has('*') ||
+          access.permissions.has('operations.status.manage') ||
+          access.permissions.has('operations.manage');
+        if (!hasStatusPerm) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have permission to activate or deactivate operations.',
+          });
         }
       }
 
+      const fieldValidation = validateOperationInput(
+        {
+          operation_code: nextCode,
+          name: nextName,
+          department_id: nextDeptIdInput,
+          description: nextDesc,
+          standard_time_value: rawStdCandidate,
+          time_unit: nextUnit,
+          effective_from: incomingEffRaw || prev.effective_from || new Date().toISOString(),
+          status: nextStatus,
+        },
+        'edit'
+      );
+      if (!fieldValidation.valid) {
+        await client.query('ROLLBACK');
+        const firstError = Object.values(fieldValidation.errors)[0] || 'Please fix the highlighted fields.';
+        return res.status(400).json({ success: false, message: firstError, errors: fieldValidation.errors });
+      }
+
+      if ((standardValueChanged || effectiveChanged) && !incomingEffRaw) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Effective From date is required when updating standard time.',
+          errors: { effective_from: 'Effective From date is required.' },
+        });
+      }
+
+      const dupCode = await client.query(
+        `SELECT id FROM manufacturing_operations WHERE LOWER(TRIM(operation_code)) = LOWER(TRIM($1)) AND id <> $2 LIMIT 1`,
+        [nextCode, id]
+      );
+      if (dupCode.rows && dupCode.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Operation Code "${nextCode}" is already used by another operation.`,
+          errors: { operation_code: 'Operation Code must be unique.' },
+        });
+      }
+
+      const deptResult = await resolveActiveDepartment(client, nextDeptIdInput);
+      if (deptResult.ok === false) {
+        await client.query('ROLLBACK');
+        return res.status(deptResult.status).json({
+          success: false,
+          message: deptResult.message,
+          errors: { department_id: deptResult.message },
+        });
+      }
+
+      const dupName = await client.query(
+        `SELECT id FROM manufacturing_operations WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND COALESCE(department_id, 0) = $2 AND id <> $3 LIMIT 1`,
+        [nextName, deptResult.id, id]
+      );
+      if (dupName.rows && dupName.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Operation "${nextName}" already exists in ${deptResult.name}.`,
+          errors: { name: 'Operation Name already exists in this department.' },
+        });
+      }
+
+      // Apply metadata update first; if standard time changed and is already effective, update active standard fields
+      const applyStdToActive =
+        (standardValueChanged || effectiveChanged) &&
+        incomingEffDate !== null &&
+        incomingEffDate.getTime() <= Date.now() + 60_000;
+
       const updRes = await client.query(
         `UPDATE manufacturing_operations
-         SET name = $1, department_id = $2, department_name = $3, description = $4, uom = $5,
-             quality_requirements = $6, is_assembly_operation = $7, status = $8, updated_by = $9, updated_at = NOW()
-         WHERE id = $10
+         SET operation_code = $1,
+             name = $2,
+             department_id = $3,
+             department_name = $4,
+             description = $5,
+             uom = $6,
+             quality_requirements = $7,
+             is_assembly_operation = $8,
+             status = $9,
+             standard_time_minutes = $10,
+             standard_time_seconds = $11,
+             standard_time_value = $12,
+             time_unit = $13,
+             effective_from = $14,
+             updated_by = $15,
+             updated_at = NOW()
+         WHERE id = $16
          RETURNING *`,
         [
-          name !== undefined ? String(name).trim() : prev.name,
-          deptId,
-          deptName,
-          description !== undefined ? String(description).trim() : prev.description,
-          uom !== undefined ? String(uom).trim() : prev.uom,
-          quality_requirements !== undefined ? String(quality_requirements).trim() : prev.quality_requirements,
-          is_assembly_operation !== undefined ? Boolean(is_assembly_operation) : prev.is_assembly_operation,
-          status === 'inactive' ? 'inactive' : status === 'active' ? 'active' : prev.status,
+          nextCode,
+          nextName,
+          deptResult.id,
+          deptResult.name,
+          nextDesc,
+          nextUom,
+          nextQualReq,
+          nextIsAsm,
+          nextStatus,
+          applyStdToActive ? nextStdMinutes : prev.standard_time_minutes,
+          applyStdToActive ? nextStdSeconds : prev.standard_time_seconds,
+          applyStdToActive ? fieldValidation.normalized.standard_time_value : prev.standard_time_value,
+          applyStdToActive ? nextUnit : prev.time_unit,
+          applyStdToActive && incomingEffDate ? incomingEffDate.toISOString() : prev.effective_from || new Date().toISOString(),
           req.user!.email,
           id,
         ]
       );
-      const updated = updRes.rows[0];
+      const updated = enrichOperationRow(updRes.rows[0]);
+
+      if ((standardValueChanged || effectiveChanged) && incomingEffDate) {
+        const effIso = incomingEffDate.toISOString();
+        const approver = String(body.approved_by || req.user!.email).trim();
+        await client.query(
+          `UPDATE operation_standard_history
+           SET effective_to = $1
+           WHERE operation_id = $2 AND product_id IS NULL AND effective_to IS NULL`,
+          [effIso, id]
+        );
+        const verRes = await client.query(
+          `SELECT COALESCE(MAX(version_number), 0) + 1 AS next_ver
+           FROM operation_standard_history
+           WHERE operation_id = $1 AND product_id IS NULL`,
+          [id]
+        );
+        const nextVer = Number(verRes.rows[0]?.next_ver || 1);
+        await client.query(
+          `INSERT INTO operation_standard_history
+           (operation_id, product_id, version_number, standard_time_minutes, standard_time_seconds, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+           VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $10, $11, NOW())`,
+          [
+            id,
+            nextVer,
+            nextStdMinutes,
+            nextStdSeconds,
+            fieldValidation.normalized.standard_time_value,
+            nextUnit,
+            nextUom,
+            effIso,
+            req.user!.email,
+            approver,
+            String(body.change_reason || 'Standard time updated from Operation Management').trim(),
+          ]
+        );
+      }
 
       await logManufacturingAudit(client, {
         req,
@@ -2273,17 +3410,34 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         effective_from,
       } = req.body || {};
 
-      const resolvedUnit: 'Minutes' | 'Seconds' = String(time_unit || 'Minutes').trim() === 'Seconds' ? 'Seconds' : 'Minutes';
+      const resolvedUnit: 'Minutes' | 'Seconds' = normalizeTimeUnit(time_unit);
       const rawVal = Number(standard_time_value !== undefined && standard_time_value !== '' ? standard_time_value : standard_time_minutes);
-      const newStd = convertStandardTimeToMinutes(rawVal, resolvedUnit);
-      if (!Number.isFinite(rawVal) || rawVal <= 0 || !Number.isFinite(newStd) || newStd <= 0) {
+      const newStd = sharedConvertToMinutes(rawVal, resolvedUnit);
+      const newStdSeconds = convertStandardTimeToSeconds(rawVal, resolvedUnit);
+      if (!Number.isFinite(rawVal) || rawVal <= 0 || !Number.isFinite(newStd) || newStd <= 0 || newStdSeconds <= 0) {
         client.release();
-        return res.status(400).json({ success: false, message: `New standard time must be a positive number of ${resolvedUnit.toLowerCase()}.` });
+        return res.status(400).json({
+          success: false,
+          message: `New standard time must be greater than zero ${resolvedUnit.toLowerCase()}.`,
+          errors: { standard_time_value: `Standard time must be greater than zero ${resolvedUnit.toLowerCase()}.` },
+        });
       }
-      const effFrom = effective_from ? new Date(effective_from) : new Date();
+      if (!effective_from || !String(effective_from).trim()) {
+        client.release();
+        return res.status(400).json({
+          success: false,
+          message: 'Effective From date is required for every standard time revision.',
+          errors: { effective_from: 'Effective From date is required.' },
+        });
+      }
+      const effFrom = new Date(effective_from);
       if (Number.isNaN(effFrom.getTime())) {
         client.release();
-        return res.status(400).json({ success: false, message: 'Invalid effective_from timestamp.' });
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid Effective From date.',
+          errors: { effective_from: 'Enter a valid Effective From date.' },
+        });
       }
 
       const targetProdId = product_id !== undefined && product_id !== null && product_id !== '' ? Number(product_id) : null;
@@ -2294,7 +3448,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         await client.query('ROLLBACK');
         return res.status(404).json({ success: false, message: 'Operation not found.' });
       }
-      const prev = prevRes.rows[0];
+      const prev = enrichOperationRow(prevRes.rows[0]);
       const nextUom = uom ? String(uom).trim() : prev.uom;
       const approver = String(approved_by || req.user!.email).trim();
 
@@ -2329,18 +3483,20 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
             [id]
           );
       const nextVer = Number(verRes.rows[0]?.next_ver || 1);
+      const cleanRawVal = Number(rawVal.toFixed(6));
 
       const histRes = await client.query(
         `INSERT INTO operation_standard_history
-         (operation_id, product_id, version_number, standard_time_minutes, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $10, $11, NOW())
+         (operation_id, product_id, version_number, standard_time_minutes, standard_time_seconds, standard_time_value, time_unit, uom, effective_from, effective_to, changed_by, approved_by, change_reason, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, $12, NOW())
          RETURNING *`,
         [
           id,
           targetProdId,
           nextVer,
           newStd,
-          round4(rawVal),
+          newStdSeconds,
+          cleanRawVal,
           resolvedUnit,
           nextUom,
           effFrom.toISOString(),
@@ -2352,7 +3508,6 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
 
       let updatedOp = prev;
       if (targetProdId) {
-        // Sync product_operation_structures override if row exists and revision is effective now
         if (effFrom.getTime() <= Date.now() + 60_000) {
           await client.query(
             `UPDATE product_operation_structures
@@ -2364,12 +3519,12 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       } else if (effFrom.getTime() <= Date.now() + 60_000) {
         const updRes = await client.query(
           `UPDATE manufacturing_operations
-           SET standard_time_minutes = $1, standard_time_value = $2, time_unit = $3, uom = $4, updated_by = $5, updated_at = NOW()
-           WHERE id = $6
+           SET standard_time_minutes = $1, standard_time_seconds = $2, standard_time_value = $3, time_unit = $4, effective_from = $5, uom = $6, updated_by = $7, updated_at = NOW()
+           WHERE id = $8
            RETURNING *`,
-          [newStd, round4(rawVal), resolvedUnit, nextUom, req.user!.email, id]
+          [newStd, newStdSeconds, cleanRawVal, resolvedUnit, effFrom.toISOString(), nextUom, req.user!.email, id]
         );
-        updatedOp = updRes.rows[0];
+        updatedOp = enrichOperationRow(updRes.rows[0]);
       }
 
       await logManufacturingAudit(client, {
@@ -2380,13 +3535,15 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         action: 'STANDARD_TIME_REVISED',
         beforeValues: {
           standard_time_minutes: Number(prev.standard_time_minutes),
+          standard_time_seconds: Number(prev.standard_time_seconds),
           time_unit: prev.time_unit || 'Minutes',
           uom: prev.uom,
           product_id: targetProdId,
         },
         afterValues: {
           standard_time_minutes: newStd,
-          standard_time_value: round4(rawVal),
+          standard_time_seconds: newStdSeconds,
+          standard_time_value: cleanRawVal,
           time_unit: resolvedUnit,
           uom: nextUom,
           product_id: targetProdId,
@@ -2400,7 +3557,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       await client.query('COMMIT');
       return res.json({
         success: true,
-        message: `Standard time updated to ${rawVal} ${resolvedUnit.toLowerCase()} (${newStd} min/${nextUom}, Version ${nextVer}). Historical performance records retain their prior standard.`,
+        message: `Standard time updated to ${cleanRawVal} ${resolvedUnit.toLowerCase()} (${newStdSeconds} sec, Version ${nextVer}). Historical performance records retain their prior standard.`,
         data: { operation: updatedOp, history_entry: histRes.rows[0] },
       });
     } catch (err: any) {
@@ -2411,20 +3568,182 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.get('/operations/:id/standard-history', requirePermission('operations.view'), async (req: AuthenticatedRequest, res: Response) => {
-    try {
+  router.get(
+    '/operations/:id/standard-history',
+    requireAnyPermission(['operations.standard_time.history.view', 'operations.standard_time.manage']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const db = await getDb();
+        const resRows = await db.query(
+          `SELECT h.*, COALESCE(p.name, p.product_name) AS product_name
+           FROM operation_standard_history h
+           LEFT JOIN products p ON p.id = h.product_id
+           WHERE h.operation_id = $1
+           ORDER BY h.effective_from DESC, h.id DESC`,
+          [Number(req.params.id)]
+        );
+        const enriched = (resRows.rows || []).map((row: any) => ({
+          ...row,
+          standard_time_seconds:
+            row.standard_time_seconds != null
+              ? Number(row.standard_time_seconds)
+              : convertStandardTimeToSeconds(
+                  row.standard_time_value ?? row.standard_time_minutes,
+                  row.standard_time_value != null ? row.time_unit : 'Minutes'
+                ),
+        }));
+        return res.json({ success: true, data: enriched });
+      } catch (err: any) {
+        return sendApiError(res, err, 'Failed to load standard time history.');
+      }
+    }
+  );
+
+  router.patch(
+    '/operations/:id/status',
+    requireAnyPermission(['operations.status.manage', 'operations.manage']),
+    async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
-      const resRows = await db.query(
-        `SELECT h.*, COALESCE(p.name, p.product_name) AS product_name
-         FROM operation_standard_history h
-         LEFT JOIN products p ON p.id = h.product_id
-         WHERE h.operation_id = $1
-         ORDER BY h.effective_from DESC, h.id DESC`,
-        [Number(req.params.id)]
-      );
-      return res.json({ success: true, data: resRows.rows || [] });
+      const client = await db.connect();
+      try {
+        const id = Number(req.params.id);
+        const nextStatus = String(req.body?.status || '').trim().toLowerCase();
+        if (!['active', 'inactive'].includes(nextStatus)) {
+          client.release();
+          return res.status(400).json({ success: false, message: 'Status must be "active" or "inactive".' });
+        }
+
+        await client.query('BEGIN');
+        const prevRes = await client.query(`SELECT * FROM manufacturing_operations WHERE id = $1 FOR UPDATE`, [id]);
+        if (!prevRes.rows || prevRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ success: false, message: 'Operation not found.' });
+        }
+        const prev = enrichOperationRow(prevRes.rows[0]);
+
+        if (nextStatus === 'active' && (!(Number(prev.standard_time_minutes) > 0) || !(Number(prev.standard_time_seconds) > 0))) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'Operation must have an approved positive standard time before it can be activated.',
+          });
+        }
+
+        const assignCheck = await client
+          .query(
+            `SELECT COUNT(*) FILTER (WHERE status = 'active')::int AS active_assignments,
+                    COUNT(*)::int AS total_assignments
+             FROM employee_operation_assignments
+             WHERE operation_id = $1`,
+            [id]
+          )
+          .catch(() => ({ rows: [{ active_assignments: 0, total_assignments: 0 }] }));
+
+        const activeCount = Number(assignCheck.rows?.[0]?.active_assignments || 0);
+        const totalCount = Number(assignCheck.rows?.[0]?.total_assignments || 0);
+
+        const updRes = await client.query(
+          `UPDATE manufacturing_operations
+           SET status = $1, updated_by = $2, updated_at = NOW()
+           WHERE id = $3
+           RETURNING *`,
+          [nextStatus, req.user!.email, id]
+        );
+        const updated = enrichOperationRow(updRes.rows[0]);
+
+        await logManufacturingAudit(client, {
+          req,
+          actorEmail: req.user!.email,
+          entityType: 'Operation',
+          entityId: updated.operation_code,
+          action: nextStatus === 'active' ? 'OPERATION_ACTIVATED' : 'OPERATION_DEACTIVATED',
+          beforeValues: { status: prev.status },
+          afterValues: { status: updated.status, active_assignment_count: activeCount },
+          reason: String(req.body?.reason || '').trim() || undefined,
+        });
+
+        await client.query('COMMIT');
+        return res.json({
+          success: true,
+          message:
+            nextStatus === 'inactive'
+              ? `Operation ${updated.operation_code} deactivated.${activeCount > 0 ? ` ${activeCount} existing assignment(s) retain their historical record.` : ''}`
+              : `Operation ${updated.operation_code} activated.`,
+          data: {
+            ...updated,
+            active_assignment_count: activeCount,
+            total_assignment_count: totalCount,
+          },
+        });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendApiError(res, err, 'Failed to update operation status.');
+      } finally {
+        client.release();
+      }
+    }
+  );
+
+  router.delete('/operations/:id', requirePermission('operations.delete'), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid operation ID.' });
+      }
+      await client.query('BEGIN');
+      const prevRes = await client.query(`SELECT * FROM manufacturing_operations WHERE id = $1 FOR UPDATE`, [id]);
+      if (!prevRes.rows || prevRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Operation not found.' });
+      }
+      const prev = prevRes.rows[0];
+
+      const [assignRef, hwRef, qcRef, bomRef, taskRef, histRef] = await Promise.all([
+        client.query(`SELECT COUNT(*)::int AS cnt FROM employee_operation_assignments WHERE operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+        client.query(`SELECT COUNT(*)::int AS cnt FROM hardware_production_events WHERE operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+        client.query(`SELECT COUNT(*)::int AS cnt FROM operation_quality_inspections WHERE operation_id = $1 OR responsible_operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+        client.query(`SELECT COUNT(*)::int AS cnt FROM product_operation_structures WHERE operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+        client.query(`SELECT COUNT(*)::int AS cnt FROM task_time_sessions WHERE operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+        client.query(`SELECT COUNT(*)::int AS cnt FROM operation_standard_history WHERE operation_id = $1`, [id]).catch(() => ({ rows: [{ cnt: 0 }] })),
+      ]);
+
+      const linkedReasons: string[] = [];
+      if (Number(assignRef.rows?.[0]?.cnt || 0) > 0) linkedReasons.push('employee assignments');
+      if (Number(hwRef.rows?.[0]?.cnt || 0) > 0) linkedReasons.push('production events');
+      if (Number(qcRef.rows?.[0]?.cnt || 0) > 0) linkedReasons.push('quality inspections');
+      if (Number(bomRef.rows?.[0]?.cnt || 0) > 0) linkedReasons.push('product operation structures');
+      if (Number(taskRef.rows?.[0]?.cnt || 0) > 0) linkedReasons.push('task sessions');
+      if (Number(histRef.rows?.[0]?.cnt || 0) > 1) linkedReasons.push('standard time revision history');
+
+      if (linkedReasons.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Cannot delete operation "${prev.name}" because it has linked ${linkedReasons.join(', ')}. Deactivate it instead to preserve historical accuracy.`,
+        });
+      }
+
+      await client.query(`DELETE FROM manufacturing_operations WHERE id = $1`, [id]);
+
+      await logManufacturingAudit(client, {
+        req,
+        actorEmail: req.user!.email,
+        entityType: 'Operation',
+        entityId: prev.operation_code,
+        action: 'OPERATION_DELETED',
+        beforeValues: prev,
+      });
+
+      await client.query('COMMIT');
+      return res.json({ success: true, message: `Operation ${prev.operation_code} deleted.` });
     } catch (err: any) {
-      return sendApiError(res, err, 'Failed to load standard time history.');
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to delete operation.');
+    } finally {
+      client.release();
     }
   });
 
@@ -2708,7 +4027,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 6. EMPLOYEE OPERATION ASSIGNMENTS & MID-SHIFT TRANSFERS
   // =========================================================================
-  router.get('/assignments', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
+  const ASSIGNMENTS_VIEW_PERMS = [
+    'operations.assignments.view',
+    'operations.assignments.create',
+    'operations.assignments.edit',
+    'operations.assignments.manage',
+    'operations.manage',
+    'operations.view',
+    'performance.view',
+  ];
+  router.get('/assignments', requireAnyPermission(ASSIGNMENTS_VIEW_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const access = resolveOperationsAccess(req);
@@ -2717,7 +4045,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         db,
         access,
         department_id ? Number(department_id) : undefined,
-        employee_id ? Number(employee_id) : undefined
+        employee_id ? Number(employee_id) : undefined,
+        operation_id ? Number(operation_id) : undefined
       );
       if (!scopeCheck.allowed) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
@@ -2752,14 +4081,23 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (scopeCheck.departmentId) {
         params.push(scopeCheck.departmentId);
         sql += ` AND COALESCE(a.department_id, pe.department_id) = $${params.length}`;
+      } else if (scopeCheck.allowedDepartmentIds && scopeCheck.allowedDepartmentIds.length > 0) {
+        params.push(scopeCheck.allowedDepartmentIds);
+        sql += ` AND COALESCE(a.department_id, pe.department_id) = ANY($${params.length}::int[])`;
       }
       if (scopeCheck.employeeId) {
         params.push(scopeCheck.employeeId);
         sql += ` AND a.employee_id = $${params.length}`;
+      } else if (scopeCheck.allowedEmployeeIds && scopeCheck.allowedEmployeeIds.length > 0) {
+        params.push(scopeCheck.allowedEmployeeIds);
+        sql += ` AND a.employee_id = ANY($${params.length}::int[])`;
       }
       if (operation_id) {
         params.push(Number(operation_id));
         sql += ` AND a.operation_id = $${params.length}`;
+      } else if (scopeCheck.allowedOperationIds && scopeCheck.allowedOperationIds.length > 0) {
+        params.push(scopeCheck.allowedOperationIds);
+        sql += ` AND a.operation_id = ANY($${params.length}::int[])`;
       }
       if (product_id) {
         params.push(Number(product_id));
@@ -2780,13 +4118,77 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       }
       sql += ` ORDER BY CASE WHEN a.status = 'active' THEN 0 ELSE 1 END, a.start_at DESC, a.id DESC`;
       const rows = await db.query(sql, params);
-      return res.json({ success: true, data: rows.rows || [] });
+      const list = rows.rows || [];
+
+      // Attach live Phase 3 work cycle status & latest cycle duration when task_time_sessions is available
+      if (list.length > 0) {
+        try {
+          const assignIds = list.map((r: any) => Number(r.id)).filter((n: number) => Number.isInteger(n) && n > 0);
+          const sessRes = await db.query(
+            `SELECT *
+             FROM task_time_sessions
+             WHERE assignment_id = ANY($1::int[])
+             ORDER BY id DESC`,
+            [assignIds]
+          );
+          const sessByAssign = new Map<number, any[]>();
+          for (const s of sessRes.rows || []) {
+            const aid = Number(s.assignment_id);
+            if (!sessByAssign.has(aid)) sessByAssign.set(aid, []);
+            sessByAssign.get(aid)!.push(s);
+          }
+          for (const a of list) {
+            const assignedQty =
+              a.assigned_qty !== undefined && a.assigned_qty !== null
+                ? Number(a.assigned_qty)
+                : a.daily_target !== undefined && a.daily_target !== null
+                ? Number(a.daily_target)
+                : null;
+            const completedQty = Number(a.completed_qty || 0);
+            const remainingQty =
+              a.remaining_qty !== undefined && a.remaining_qty !== null
+                ? Number(a.remaining_qty)
+                : assignedQty !== null
+                ? Math.max(0, Number((assignedQty - completedQty).toFixed(4)))
+                : null;
+            a.assigned_qty = assignedQty;
+            a.completed_qty = completedQty;
+            a.remaining_qty = remainingQty;
+
+            const sessions = sessByAssign.get(Number(a.id)) || [];
+            const activeSess = sessions.find((s) => s.status === 'running' || s.status === 'paused') || sessions[0] || null;
+            const latestCompleted = sessions.find((s) => s.status === 'completed') || null;
+            a.work_status =
+              a.status === 'completed'
+                ? 'completed'
+                : activeSess
+                ? activeSess.status
+                : 'not_started';
+            a.active_cycle_id = activeSess ? activeSess.id : null;
+            a.active_cycle_started_at = activeSess ? activeSess.started_at : null;
+            a.active_cycle_number = activeSess ? Number(activeSess.cycle_number || 1) : null;
+            a.latest_cycle_duration_seconds = latestCompleted
+              ? Number(latestCompleted.actual_productive_seconds ?? latestCompleted.accumulated_active_seconds ?? 0)
+              : null;
+          }
+        } catch {
+          // Graceful fallback when minimal mocks omit task_time_sessions
+          for (const a of list) {
+            a.assigned_qty = a.assigned_qty ?? a.daily_target ?? null;
+            a.completed_qty = Number(a.completed_qty || 0);
+            a.remaining_qty = a.remaining_qty ?? (a.assigned_qty != null ? Math.max(0, Number(a.assigned_qty) - a.completed_qty) : null);
+            a.work_status = a.status === 'completed' ? 'completed' : 'not_started';
+          }
+        }
+      }
+
+      return res.json({ success: true, data: list });
     } catch (err: any) {
       return sendApiError(res, err, 'Failed to fetch employee operation assignments.');
     }
   });
 
-  router.post('/assignments', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/assignments', requireAnyPermission(['operations.assignments.create', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -2804,6 +4206,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         start_at,
         end_at,
         daily_target,
+        assigned_qty,
         priority,
         assignment_date,
         close_previous_active,
@@ -2815,6 +4218,16 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (!employee_id || !operation_id) {
         client.release();
         return res.status(400).json({ success: false, message: 'Employee and Operation are required.' });
+      }
+
+      const rawTargetQty = assigned_qty !== undefined && assigned_qty !== '' && assigned_qty !== null
+        ? Number(assigned_qty)
+        : daily_target !== undefined && daily_target !== '' && daily_target !== null
+        ? Number(daily_target)
+        : null;
+      if (rawTargetQty !== null && (!Number.isFinite(rawTargetQty) || rawTargetQty <= 0)) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Assigned target quantity must be greater than zero.' });
       }
 
       const normalizedPriority = priority ? String(priority).trim().toLowerCase() : 'medium';
@@ -2850,7 +4263,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       }
       const emp = empRes.rows[0];
       const requestedDeptId = department_id ? Number(department_id) : (emp.department_id ? Number(emp.department_id) : undefined);
-      const scopeCheck = await enforceOperationsScope(client, access, requestedDeptId, emp.id);
+      const scopeCheck = await enforceOperationsScope(client, access, requestedDeptId, emp.id, Number(operation_id));
       if (!scopeCheck.allowed) {
         await client.query('ROLLBACK');
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
@@ -2903,17 +4316,43 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       );
       const stdVersionId = stdVerRes.rows?.[0]?.id ? Number(stdVerRes.rows[0].id) : null;
 
-      // Validate operation exists, is active, and matches department compatibility
-      const opCheck = await client.query(`SELECT id, status, department_id FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)]);
+      // Validate operation exists, is active, has approved positive standard time, and matches department compatibility
+      const opCheck = await client.query(
+        `SELECT id, status, department_id, standard_time_minutes, standard_time_seconds, effective_from FROM manufacturing_operations WHERE id = $1 LIMIT 1`,
+        [Number(operation_id)]
+      );
       if (!opCheck.rows || opCheck.rows.length === 0) {
         await client.query('ROLLBACK');
         return res.status(404).json({ success: false, message: 'Selected operation was not found.' });
       }
-      if (opCheck.rows[0].status === 'inactive') {
+      const targetOp = opCheck.rows[0];
+      if (targetOp.status === 'inactive') {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, message: 'Cannot assign employee to an inactive operation.' });
       }
-      const opDeptId = opCheck.rows[0].department_id ? Number(opCheck.rows[0].department_id) : null;
+      if (
+        !(Number(targetOp.standard_time_minutes) > 0) ||
+        (targetOp.standard_time_seconds != null && !(Number(targetOp.standard_time_seconds) > 0))
+      ) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot assign operation without an approved positive standard time.',
+        });
+      }
+      if (!stdVersionId) {
+        const anyHist = await client
+          .query(`SELECT id FROM operation_standard_history WHERE operation_id = $1 LIMIT 1`, [Number(operation_id)])
+          .catch(() => ({ rows: [] }));
+        if (anyHist.rows && anyHist.rows.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'No approved standard time is effective on the selected assignment date.',
+          });
+        }
+      }
+      const opDeptId = targetOp.department_id ? Number(targetOp.department_id) : null;
       if (department_id && opDeptId && Number(department_id) !== opDeptId) {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, message: 'Selected operation does not belong to the chosen department.' });
@@ -2969,14 +4408,39 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           String(supervisor_name || '').trim(),
           startDt.toISOString(),
           endDt ? endDt.toISOString() : null,
-          daily_target !== undefined && daily_target !== '' && daily_target !== null ? Number(daily_target) : null,
+          rawTargetQty,
           notesVal,
           req.user!.email,
           normalizedPriority,
           assignDateStr,
         ]
       );
-      const created = ins.rows[0];
+      let created = ins.rows[0];
+
+      // Initialize Phase 3 assigned_qty / completed_qty / remaining_qty via SAVEPOINT
+      try {
+        await client.query(`SAVEPOINT sp_assign_qty_init`);
+        const qtyUpd = await client.query(
+          `UPDATE employee_operation_assignments
+           SET assigned_qty = $1,
+               completed_qty = 0,
+               remaining_qty = $1
+           WHERE id = $2
+           RETURNING *`,
+          [rawTargetQty, created.id]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_assign_qty_init`);
+        if (qtyUpd.rows?.[0]) created = qtyUpd.rows[0];
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_assign_qty_init`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_assign_qty_init`).catch(() => {});
+        created = {
+          ...created,
+          assigned_qty: rawTargetQty,
+          completed_qty: 0,
+          remaining_qty: rawTargetQty,
+        };
+      }
 
       await client
         .query(
@@ -3007,7 +4471,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // Mid-shift transfer to another operation/product/workstation preserving complete history
-  router.post('/assignments/:id/transfer', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/assignments/:id/transfer', requireAnyPermission(['operations.assignments.edit', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -3039,7 +4503,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         client,
         access,
         prev.department_id ? Number(prev.department_id) : undefined,
-        Number(prev.employee_id)
+        Number(prev.employee_id),
+        Number(operation_id)
       );
       if (!scopeCheck.allowed) {
         await client.query('ROLLBACK');
@@ -3059,19 +4524,33 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           message: 'Transfer time cannot be earlier than the previous assignment start time.',
         });
       }
-      const targetOpCheck = await client.query(`SELECT id, status, department_id FROM manufacturing_operations WHERE id = $1 LIMIT 1`, [Number(operation_id)]);
+      const targetOpCheck = await client.query(
+        `SELECT id, status, department_id, standard_time_minutes, standard_time_seconds FROM manufacturing_operations WHERE id = $1 LIMIT 1`,
+        [Number(operation_id)]
+      );
       if (!targetOpCheck.rows || targetOpCheck.rows.length === 0) {
         await client.query('ROLLBACK');
         return res.status(404).json({ success: false, message: 'Target operation was not found.' });
       }
-      if (targetOpCheck.rows[0].status === 'inactive') {
+      const transferOp = targetOpCheck.rows[0];
+      if (transferOp.status === 'inactive') {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, message: 'Cannot transfer employee to an inactive operation.' });
       }
       if (
+        !(Number(transferOp.standard_time_minutes) > 0) ||
+        (transferOp.standard_time_seconds != null && !(Number(transferOp.standard_time_seconds) > 0))
+      ) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot transfer employee to an operation without an approved positive standard time.',
+        });
+      }
+      if (
         prev.department_id &&
-        targetOpCheck.rows[0].department_id &&
-        Number(prev.department_id) !== Number(targetOpCheck.rows[0].department_id)
+        transferOp.department_id &&
+        Number(prev.department_id) !== Number(transferOp.department_id)
       ) {
         await client.query('ROLLBACK');
         return res.status(400).json({ success: false, message: 'Target operation department does not match employee department.' });
@@ -3239,7 +4718,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         sql += ` AND e.employee_id = $${params.length}`;
       }
       if (exceptions_only === 'true') {
-        sql += ` AND e.processing_status IN ('exception_unassigned', 'exception_ambiguous', 'exception_expired_assignment', 'invalid_hardware', 'inactive_hardware', 'rejected_inactive', 'exception_invalid_operation', 'exception_invalid_timestamp', 'exception_missing_reference', 'exception_validation_error')`;
+        sql += ` AND e.processing_status IN ('exception_unassigned', 'exception_ambiguous', 'exception_expired_assignment', 'invalid_hardware', 'inactive_hardware', 'rejected_inactive', 'exception_invalid_operation', 'exception_invalid_timestamp', 'exception_missing_reference', 'exception_validation_error', 'rejected_no_active_cycle', 'rejected_paused_cycle', 'rejected_cancelled_cycle', 'rejected_assignment_completed', 'rejected_inconsistent_timing')`;
       } else if (status && status !== 'all') {
         params.push(String(status));
         sql += ` AND e.processing_status = $${params.length}`;
@@ -3465,23 +4944,37 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     const db = await getDb();
     const client = await db.connect();
     try {
-      const { employee_id, product_id, operation_id, production_order_id, notes } = req.body || {};
+      const { employee_id, assignment_id, product_id, operation_id, production_order_id, notes, started_at } = req.body || {};
       if (!employee_id || !operation_id) {
         client.release();
         return res.status(400).json({ success: false, message: 'Employee and Operation are required.' });
       }
       await client.query('BEGIN');
+      const runningCheck = await client.query(
+        `SELECT id, session_code FROM task_time_sessions WHERE employee_id = $1 AND status = 'running' LIMIT 1`,
+        [Number(employee_id)]
+      );
+      if (runningCheck.rows && runningCheck.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Employee already has an active running work cycle (${runningCheck.rows[0].session_code || `#${runningCheck.rows[0].id}`}). Complete, pause, or cancel it first.`,
+        });
+      }
       const code = await generateAutoCode(client, 78201004, 'task_time_sessions', 'session_code', 'TSK', 5);
+      const startIso = started_at ? new Date(started_at).toISOString() : new Date().toISOString();
       const ins = await client.query(
         `INSERT INTO task_time_sessions
-         (session_code, employee_id, product_id, operation_id, production_order_id, status, started_at, notes, created_by, updated_at)
-         VALUES ($1, $2, $3, $4, $5, 'running', NOW(), $6, $7, NOW()) RETURNING *`,
+         (session_code, employee_id, assignment_id, product_id, operation_id, production_order_id, status, started_at, cycle_number, excluded_pause_seconds, pause_history, notes, created_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'running', $7::timestamptz, 1, 0, '[]'::jsonb, $8, $9, NOW()) RETURNING *`,
         [
           code,
           Number(employee_id),
+          assignment_id ? Number(assignment_id) : null,
           product_id ? Number(product_id) : null,
           Number(operation_id),
           production_order_id ? Number(production_order_id) : null,
+          startIso,
           String(notes || '').trim(),
           req.user!.email,
         ]
@@ -3496,7 +4989,291 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.post('/task-sessions/:id/:action', requirePermission('operations.assignments.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  // Phase 2/3 Assignment Work Cycle Control: Start / Pause / Resume / Cancel Work
+  router.post('/assignments/:id/start-work', requireAnyPermission(['operations.assignments.manage', 'operations.assignments.edit', 'operations.production.correct']), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const id = Number(req.params.id);
+      const { started_at, notes } = req.body || {};
+      const startDt = started_at ? new Date(started_at) : new Date();
+      if (Number.isNaN(startDt.getTime())) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid started_at timestamp.' });
+      }
+
+      await client.query('BEGIN');
+      const assignRes = await client.query(`SELECT * FROM employee_operation_assignments WHERE id = $1 FOR UPDATE`, [id]);
+      if (!assignRes.rows || assignRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Assignment not found.' });
+      }
+      const assign = assignRes.rows[0];
+      if (assign.status !== 'active') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Cannot start work on assignment ${assign.assignment_code || `#${id}`} because its status is "${assign.status}".`,
+        });
+      }
+
+      const targetQty =
+        assign.assigned_qty != null && Number(assign.assigned_qty) > 0
+          ? Number(assign.assigned_qty)
+          : assign.daily_target != null && Number(assign.daily_target) > 0
+          ? Number(assign.daily_target)
+          : null;
+      if (targetQty !== null && Number(assign.completed_qty || 0) >= targetQty) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Assignment ${assign.assignment_code || `#${id}`} has already completed its target quantity (${targetQty}).`,
+        });
+      }
+
+      // Enforce single running cycle per employee
+      const activeRunRes = await client.query(
+        `SELECT * FROM task_time_sessions WHERE employee_id = $1 AND status = 'running' LIMIT 1`,
+        [assign.employee_id]
+      );
+      if (activeRunRes.rows && activeRunRes.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Employee already has a running work cycle (${activeRunRes.rows[0].session_code || `#${activeRunRes.rows[0].id}`}). Complete or pause it before starting another.`,
+        });
+      }
+
+      const pausedRes = await client.query(
+        `SELECT id, session_code FROM task_time_sessions WHERE assignment_id = $1 AND status = 'paused' LIMIT 1`,
+        [id]
+      );
+      if (pausedRes.rows && pausedRes.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Work cycle ${pausedRes.rows[0].session_code || `#${pausedRes.rows[0].id}`} is paused. Resume work instead of starting a duplicate cycle.`,
+        });
+      }
+
+      const maxCycleRes = await client.query(
+        `SELECT COALESCE(MAX(cycle_number), 0) AS max_cycle FROM task_time_sessions WHERE assignment_id = $1`,
+        [id]
+      );
+      const nextCycleNumber = Number(maxCycleRes.rows?.[0]?.max_cycle || 0) + 1;
+      const code = await generateAutoCode(client, 78201004, 'task_time_sessions', 'session_code', 'TSK', 5);
+      const ins = await client.query(
+        `INSERT INTO task_time_sessions
+         (session_code, employee_id, assignment_id, product_id, operation_id, production_order_id, status, started_at, cycle_number, excluded_pause_seconds, accumulated_active_seconds, completed_qty, pause_history, notes, created_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'running', $7::timestamptz, $8, 0, 0, 0, '[]'::jsonb, $9, $10, NOW())
+         RETURNING *`,
+        [
+          code,
+          assign.employee_id,
+          assign.id,
+          assign.product_id || null,
+          assign.operation_id,
+          assign.production_order_id || null,
+          startDt.toISOString(),
+          nextCycleNumber,
+          String(notes || `Started cycle #${nextCycleNumber} for ${assign.assignment_code}`).trim(),
+          req.user!.email,
+        ]
+      );
+
+      await client.query('COMMIT');
+      return res.status(201).json({
+        success: true,
+        message: `Work started for ${assign.assignment_code} (Cycle #${nextCycleNumber}).`,
+        data: ins.rows[0],
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to start assignment work cycle.');
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post('/assignments/:id/pause-work', requireAnyPermission(['operations.assignments.manage', 'operations.assignments.edit', 'operations.production.correct']), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const id = Number(req.params.id);
+      const { paused_at, reason, category, approval_status } = req.body || {};
+      const pauseDt = paused_at ? new Date(paused_at) : new Date();
+      if (Number.isNaN(pauseDt.getTime())) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid paused_at timestamp.' });
+      }
+
+      await client.query('BEGIN');
+      const curRes = await client.query(
+        `SELECT * FROM task_time_sessions WHERE assignment_id = $1 AND status = 'running' ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      if (!curRes.rows || curRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'No running work cycle found for this assignment.' });
+      }
+      const cur = curRes.rows[0];
+      const hist = parsePauseHistory(cur.pause_history);
+      const access = resolveOperationsAccess(req);
+      const canSelfApprovePause =
+        access.isSuperAdmin ||
+        access.permissions.has('performance.flags.review') ||
+        access.permissions.has('operations.downtime.approve');
+      const requestedStatus =
+        approval_status === 'approved' && canSelfApprovePause
+          ? 'approved'
+          : approval_status === 'rejected' && canSelfApprovePause
+          ? 'rejected'
+          : 'pending';
+      hist.push({
+        paused_at: pauseDt.toISOString(),
+        resumed_at: null,
+        reason: String(reason || 'Operator pause').trim(),
+        category: category ? String(category).trim() : 'operator_pause',
+        approval_status: requestedStatus,
+        approved_by: requestedStatus === 'approved' ? req.user?.email || null : null,
+        approved_at: requestedStatus === 'approved' ? new Date().toISOString() : null,
+      });
+
+      const upd = await client.query(
+        `UPDATE task_time_sessions
+         SET status = 'paused',
+             paused_at = $1::timestamptz,
+             pause_history = $2::jsonb,
+             updated_at = NOW()
+         WHERE id = $3
+         RETURNING *`,
+        [pauseDt.toISOString(), JSON.stringify(hist), cur.id]
+      );
+      await client.query('COMMIT');
+      return res.json({ success: true, message: 'Work cycle paused.', data: upd.rows[0] });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to pause assignment work cycle.');
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post('/assignments/:id/resume-work', requireAnyPermission(['operations.assignments.manage', 'operations.assignments.edit', 'operations.production.correct']), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const id = Number(req.params.id);
+      const { resumed_at } = req.body || {};
+      const resumeDt = resumed_at ? new Date(resumed_at) : new Date();
+      if (Number.isNaN(resumeDt.getTime())) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Invalid resumed_at timestamp.' });
+      }
+
+      await client.query('BEGIN');
+      const curRes = await client.query(
+        `SELECT * FROM task_time_sessions WHERE assignment_id = $1 AND status = 'paused' ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      if (!curRes.rows || curRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'No paused work cycle found for this assignment.' });
+      }
+      const cur = curRes.rows[0];
+      const otherRunning = await client.query(
+        `SELECT id, session_code FROM task_time_sessions WHERE employee_id = $1 AND status = 'running' AND id <> $2 LIMIT 1`,
+        [cur.employee_id, cur.id]
+      );
+      if (otherRunning.rows && otherRunning.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `Cannot resume: employee already has another running cycle (${otherRunning.rows[0].session_code || `#${otherRunning.rows[0].id}`}).`,
+        });
+      }
+
+      const pauseStartMs = cur.paused_at ? new Date(cur.paused_at).getTime() : resumeDt.getTime();
+      const addedPauseSecs = Math.max(0, Math.round((resumeDt.getTime() - pauseStartMs) / 1000));
+      const nextExcludedSecs = Number(cur.excluded_pause_seconds || 0) + addedPauseSecs;
+
+      const hist = parsePauseHistory(cur.pause_history);
+      for (let i = hist.length - 1; i >= 0; i--) {
+        if (!hist[i].resumed_at) {
+          hist[i].resumed_at = resumeDt.toISOString();
+          hist[i].duration_seconds = addedPauseSecs;
+          break;
+        }
+      }
+
+      const upd = await client.query(
+        `UPDATE task_time_sessions
+         SET status = 'running',
+             paused_at = NULL,
+             excluded_pause_seconds = $1,
+             pause_history = $2::jsonb,
+             updated_at = NOW()
+         WHERE id = $3
+         RETURNING *`,
+        [nextExcludedSecs, JSON.stringify(hist), cur.id]
+      );
+      await client.query('COMMIT');
+      return res.json({
+        success: true,
+        message: `Work cycle resumed (excluded pause time: ${nextExcludedSecs}s).`,
+        data: upd.rows[0],
+      });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to resume assignment work cycle.');
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post('/assignments/:id/cancel-work', requireAnyPermission(['operations.assignments.manage', 'operations.assignments.edit', 'operations.production.correct']), async (req: AuthenticatedRequest, res: Response) => {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      const id = Number(req.params.id);
+      const { reason } = req.body || {};
+      await client.query('BEGIN');
+      const curRes = await client.query(
+        `SELECT * FROM task_time_sessions WHERE assignment_id = $1 AND status IN ('running', 'paused') ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      if (!curRes.rows || curRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'No running or paused work cycle found to cancel.' });
+      }
+      const cur = curRes.rows[0];
+      const upd = await client.query(
+        `UPDATE task_time_sessions
+         SET status = 'cancelled',
+             cancelled_at = NOW(),
+             notes = TRIM(CONCAT(COALESCE(notes, ''), CASE WHEN COALESCE(notes, '') = '' THEN '' ELSE ' | ' END, 'Cancelled: ', $1)),
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [String(reason || 'Cancelled by supervisor').trim(), cur.id]
+      );
+      await client.query('COMMIT');
+      return res.json({ success: true, message: 'Work cycle cancelled.', data: upd.rows[0] });
+    } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendApiError(res, err, 'Failed to cancel assignment work cycle.');
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post(
+    '/task-sessions/:id/:action',
+    (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      if (req.params.action === 'pause-review') return next('route');
+      return requirePermission('operations.assignments.manage')(req, res, next);
+    },
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const id = Number(req.params.id);
@@ -3506,29 +5283,73 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(404).json({ success: false, message: 'Task session not found.' });
       }
       const cur = curRes.rows[0];
-      const now = new Date();
+      const now = req.body?.timestamp ? new Date(req.body.timestamp) : new Date();
 
       if (action === 'pause' && cur.status === 'running') {
-        const delta = Math.max(0, Math.floor((now.getTime() - new Date(cur.updated_at).getTime()) / 1000));
+        const delta = Math.max(0, Math.floor((now.getTime() - new Date(cur.updated_at || cur.started_at).getTime()) / 1000));
+        const hist = parsePauseHistory(cur.pause_history);
+        hist.push({ paused_at: now.toISOString(), resumed_at: null, reason: String(req.body?.reason || 'Paused').trim() });
         const upd = await db.query(
-          `UPDATE task_time_sessions SET status = 'paused', paused_at = NOW(), accumulated_active_seconds = accumulated_active_seconds + $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-          [delta, id]
+          `UPDATE task_time_sessions
+           SET status = 'paused',
+               paused_at = $1::timestamptz,
+               accumulated_active_seconds = accumulated_active_seconds + $2,
+               pause_history = $3::jsonb,
+               updated_at = NOW()
+           WHERE id = $4 RETURNING *`,
+          [now.toISOString(), delta, JSON.stringify(hist), id]
         );
         return res.json({ success: true, data: upd.rows[0] });
       }
       if (action === 'resume' && cur.status === 'paused') {
+        const pauseStartMs = cur.paused_at ? new Date(cur.paused_at).getTime() : now.getTime();
+        const pauseSecs = Math.max(0, Math.round((now.getTime() - pauseStartMs) / 1000));
+        const nextExcludedSecs = Number(cur.excluded_pause_seconds || 0) + pauseSecs;
+        const hist = parsePauseHistory(cur.pause_history);
+        for (let i = hist.length - 1; i >= 0; i--) {
+          if (!hist[i].resumed_at) {
+            hist[i].resumed_at = now.toISOString();
+            hist[i].duration_seconds = pauseSecs;
+            break;
+          }
+        }
         const upd = await db.query(
-          `UPDATE task_time_sessions SET status = 'running', paused_at = NULL, updated_at = NOW() WHERE id = $1 RETURNING *`,
+          `UPDATE task_time_sessions
+           SET status = 'running',
+               paused_at = NULL,
+               excluded_pause_seconds = $1,
+               pause_history = $2::jsonb,
+               updated_at = NOW()
+           WHERE id = $3 RETURNING *`,
+          [nextExcludedSecs, JSON.stringify(hist), id]
+        );
+        return res.json({ success: true, data: upd.rows[0] });
+      }
+      if (action === 'cancel' && (cur.status === 'running' || cur.status === 'paused')) {
+        const upd = await db.query(
+          `UPDATE task_time_sessions SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING *`,
           [id]
         );
         return res.json({ success: true, data: upd.rows[0] });
       }
       if (action === 'complete') {
-        const delta = cur.status === 'running' ? Math.max(0, Math.floor((now.getTime() - new Date(cur.updated_at).getTime()) / 1000)) : 0;
+        const timing = computeCycleTiming({
+          startedAt: cur.started_at,
+          completedAt: now,
+          excludedPauseSeconds: cur.excluded_pause_seconds,
+          pauseHistory: cur.pause_history,
+        });
         const completedQty = Math.max(0, Number(req.body?.completed_qty || 1));
         const upd = await db.query(
-          `UPDATE task_time_sessions SET status = 'completed', completed_at = NOW(), completed_qty = $1, accumulated_active_seconds = accumulated_active_seconds + $2, updated_at = NOW() WHERE id = $3 RETURNING *`,
-          [completedQty, delta, id]
+          `UPDATE task_time_sessions
+           SET status = 'completed',
+               completed_at = $1::timestamptz,
+               completed_qty = $2,
+               actual_productive_seconds = $3,
+               accumulated_active_seconds = $4,
+               updated_at = NOW()
+           WHERE id = $5 RETURNING *`,
+          [now.toISOString(), completedQty, timing.valid ? timing.actualProductiveSeconds : 0, Math.round(timing.valid ? timing.actualProductiveSeconds : 0), id]
         );
         return res.json({ success: true, data: upd.rows[0] });
       }
@@ -3731,7 +5552,17 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 9. QUALITY MANAGEMENT & REWORK CONTROL (Zero Double-Counting)
   // =========================================================================
-  router.get('/quality-inspections', requireAnyPermission(READ_SCOPED_PERMS), async (req: AuthenticatedRequest, res: Response) => {
+  const QUALITY_VIEW_PERMS = [
+    'operations.quality.view',
+    'operations.quality.create',
+    'operations.quality.edit',
+    'operations.quality.inspect',
+    'operations.quality.approve',
+    'operations.quality.reject',
+    'operations.manage',
+    'operations.view',
+  ];
+  router.get('/quality-inspections', requireAnyPermission(QUALITY_VIEW_PERMS), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const access = resolveOperationsAccess(req);
@@ -3740,7 +5571,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         db,
         access,
         department_id ? Number(department_id) : undefined,
-        employee_id ? Number(employee_id) : undefined
+        employee_id ? Number(employee_id) : undefined,
+        operation_id ? Number(operation_id) : undefined
       );
       if (!scopeCheck.allowed) {
         return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
@@ -3767,14 +5599,23 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (scopeCheck.departmentId) {
         params.push(scopeCheck.departmentId);
         sql += ` AND pe.department_id = $${params.length}`;
+      } else if (scopeCheck.allowedDepartmentIds && scopeCheck.allowedDepartmentIds.length > 0) {
+        params.push(scopeCheck.allowedDepartmentIds);
+        sql += ` AND pe.department_id = ANY($${params.length}::int[])`;
       }
       if (scopeCheck.employeeId) {
         params.push(scopeCheck.employeeId);
         sql += ` AND qi.employee_id = $${params.length}`;
+      } else if (scopeCheck.allowedEmployeeIds && scopeCheck.allowedEmployeeIds.length > 0) {
+        params.push(scopeCheck.allowedEmployeeIds);
+        sql += ` AND qi.employee_id = ANY($${params.length}::int[])`;
       }
       if (operation_id) {
         params.push(Number(operation_id));
         sql += ` AND qi.operation_id = $${params.length}`;
+      } else if (scopeCheck.allowedOperationIds && scopeCheck.allowedOperationIds.length > 0) {
+        params.push(scopeCheck.allowedOperationIds);
+        sql += ` AND qi.operation_id = ANY($${params.length}::int[])`;
       }
       if (production_order_id) {
         params.push(Number(production_order_id));
@@ -3816,7 +5657,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
 
   router.post(
     '/quality-inspections',
-    requireAnyPermission(['operations.quality.inspect', 'operations.quality.approve']),
+    requireAnyPermission(['operations.quality.create', 'operations.quality.inspect', 'operations.quality.approve']),
     async (req: AuthenticatedRequest, res: Response) => {
       const db = await getDb();
       const client = await db.connect();
@@ -3907,7 +5748,8 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           client,
           access,
           department_id ? Number(department_id) : (empExists.rows[0].department_id ? Number(empExists.rows[0].department_id) : undefined),
-          Number(employee_id)
+          Number(employee_id),
+          Number(operation_id)
         );
         if (!scopeCheck.allowed) {
           await client.query('ROLLBACK');
@@ -4035,10 +5877,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   );
 
   // Update rework completion on an existing inspection (credits only the incremental newly-accepted rework delta!)
-  router.put('/quality-inspections/:id/rework', requirePermission('operations.quality.approve'), async (req: AuthenticatedRequest, res: Response) => {
+  router.put('/quality-inspections/:id/rework', requireAnyPermission(['operations.quality.edit', 'operations.quality.approve']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
+      const access = resolveOperationsAccess(req);
       const id = Number(req.params.id);
       const { accepted_after_rework_qty, rework_minutes, rework_status, remarks } = req.body || {};
 
@@ -4049,6 +5892,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
         return res.status(404).json({ success: false, message: 'Quality inspection record not found.' });
       }
       const prev = prevRes.rows[0];
+      const scopeCheck = await enforceOperationsScope(client, access, undefined, Number(prev.employee_id), Number(prev.operation_id));
+      if (!scopeCheck.allowed) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+      }
       const nextAcceptedRework = Number(accepted_after_rework_qty);
       if (!Number.isFinite(nextAcceptedRework) || nextAcceptedRework < 0 || nextAcceptedRework > Number(prev.rework_qty)) {
         await client.query('ROLLBACK');
@@ -4110,6 +5958,58 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
+  // Delete quality inspection (closed/finalized inspection history protected by default)
+  router.delete(
+    '/quality-inspections/:id',
+    requireAnyPermission(['operations.quality.delete', 'operations.quality.delete_closed']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const db = await getDb();
+      const client = await db.connect();
+      try {
+        const access = resolveOperationsAccess(req);
+        const id = Number(req.params.id);
+        await client.query('BEGIN');
+        const prevRes = await client.query(`SELECT * FROM operation_quality_inspections WHERE id = $1 FOR UPDATE`, [id]);
+        if (!prevRes.rows || prevRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ success: false, message: 'Quality inspection record not found.' });
+        }
+        const prev = prevRes.rows[0];
+        const scopeCheck = await enforceOperationsScope(client, access, undefined, Number(prev.employee_id), Number(prev.operation_id));
+        if (!scopeCheck.allowed) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+        }
+        const wf = String(prev.workflow_status || '').trim().toLowerCase();
+        const rw = String(prev.rework_status || '').trim().toLowerCase();
+        const isClosed = ['closed', 'accepted', 'rejected', 'approved'].includes(wf) || rw === 'rework_completed';
+        if (isClosed && !access.isSuperAdmin && !access.permissions.has('operations.quality.delete_closed')) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({
+            success: false,
+            message: 'Closed quality inspection history cannot be deleted with your current permissions.',
+          });
+        }
+        await client.query(`DELETE FROM operation_quality_inspections WHERE id = $1`, [id]);
+        await logManufacturingAudit(client, {
+          req,
+          actorEmail: req.user!.email,
+          entityType: 'QualityInspection',
+          entityId: prev.inspection_code || id,
+          action: 'QUALITY_INSPECTION_DELETED',
+          beforeValues: prev,
+        });
+        await client.query('COMMIT');
+        return res.json({ success: true, message: 'Quality inspection record deleted.' });
+      } catch (err: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendApiError(res, err, 'Failed to delete quality inspection record.');
+      } finally {
+        client.release();
+      }
+    }
+  );
+
   // =========================================================================
   // 10. PERFORMANCE SCORING POLICY CONFIGURATION & VERSION HISTORY
   // =========================================================================
@@ -4161,6 +6061,11 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
       if (!Number.isInteger(debounceSec) || debounceSec < 0 || debounceSec > 120) {
         client.release();
         return res.status(400).json({ success: false, message: 'Hardware debounce interval must be between 0 and 120 seconds.' });
+      }
+      const doubleTouchSec = Number(body.double_touch_protection_seconds ?? 30);
+      if (!Number.isInteger(doubleTouchSec) || doubleTouchSec < 0 || doubleTouchSec > 300) {
+        client.release();
+        return res.status(400).json({ success: false, message: 'Double-touch protection interval must be between 0 and 300 seconds.' });
       }
 
       await client.query('BEGIN');
@@ -4226,6 +6131,21 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
           req.user!.email,
         ]
       );
+
+      // Update Phase 3 double_touch_protection_seconds via SAVEPOINT for compatibility
+      try {
+        await client.query(`SAVEPOINT sp_policy_dtp`);
+        const dtUpd = await client.query(
+          `UPDATE performance_scoring_policies SET double_touch_protection_seconds = $1 WHERE id = $2 RETURNING *`,
+          [doubleTouchSec, upsert.rows[0].id]
+        );
+        await client.query(`RELEASE SAVEPOINT sp_policy_dtp`);
+        if (dtUpd.rows?.[0]) upsert.rows[0] = dtUpd.rows[0];
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_policy_dtp`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT sp_policy_dtp`).catch(() => {});
+        upsert.rows[0].double_touch_protection_seconds = doubleTouchSec;
+      }
 
       // Record immutable versioned policy history entry
       try {
@@ -4710,7 +6630,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   // =========================================================================
   // 12. GROUP PRODUCTION & FINISHED PRODUCT READINESS + WIP ASSEMBLY CONSUMPTION
   // =========================================================================
-  router.get('/readiness/orders', requirePermission('operations.readiness.view'), async (_req: AuthenticatedRequest, res: Response) => {
+  router.get('/readiness/orders', requireAnyPermission(['operations.readiness.view', 'operations.readiness.manage']), async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const woRes = await db.query(`SELECT id FROM work_orders ORDER BY id DESC LIMIT 50`);
@@ -4725,7 +6645,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
-  router.get('/readiness/orders/:orderId', requirePermission('operations.readiness.view'), async (req: AuthenticatedRequest, res: Response) => {
+  router.get('/readiness/orders/:orderId', requireAnyPermission(['operations.readiness.view', 'operations.readiness.manage']), async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = await getDb();
       const readiness = await loadProductionOrderReadiness(db, Number(req.params.orderId));
@@ -4743,7 +6663,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
   });
 
   // Record atomic component transfer to next stage
-  router.post('/readiness/orders/:orderId/transfer-wip', requirePermission('operations.readiness.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/readiness/orders/:orderId/transfer-wip', requireAnyPermission(['operations.readiness.create', 'operations.readiness.edit', 'operations.readiness.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -4787,7 +6707,7 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
 
   // Atomic Assembly Consumption: consumes required accepted components per product_operation_structures
   // so components can NEVER be double-counted across orders or re-used after assembly!
-  router.post('/readiness/orders/:orderId/assemble', requirePermission('operations.readiness.manage'), async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/readiness/orders/:orderId/assemble', requireAnyPermission(['operations.readiness.edit', 'operations.readiness.manage']), async (req: AuthenticatedRequest, res: Response) => {
     const db = await getDb();
     const client = await db.connect();
     try {
@@ -5537,6 +7457,415 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     }
   });
 
+  // =========================================================================
+  // 14. SUPERVISOR OPERATIONS SUMMARY & WEIGHTED PERFORMANCE EVALUATION
+  // =========================================================================
+  router.get(
+    '/supervisor-dashboard',
+    requireAnyPermission([
+      'dashboard.view',
+      'menu.dashboard',
+      'performance.view',
+      'performance.view_department',
+      'performance.live.view',
+      'operations.assignments.view',
+      'operations.assignments.manage',
+      'operations.quality.view',
+      'operations.readiness.view',
+      'operations.view',
+    ]),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const access = resolveOperationsAccess(req);
+        const can = (list: string[]) => access.isSuperAdmin || access.permissions.has('*') || list.some((c) => access.permissions.has(c));
+        const canWorkforce = can(['performance.view', 'performance.view_department', 'operations.assignments.view', 'operations.assignments.manage']);
+        const canProduction = can(['operations.assignments.view', 'operations.assignments.manage', 'operations.readiness.view', 'dashboard.production_summary.view', 'operations.view']);
+        const canLive = can(['performance.live.view', 'performance.view', 'performance.view_department']);
+        const canQuality = can(['operations.quality.view', 'operations.quality.inspect', 'operations.quality.approve', 'dashboard.quality_reports.view']);
+        const canReadiness = can(['operations.readiness.view', 'dashboard.product_readiness.view']);
+
+        let db: any;
+        try {
+          db = await getDb();
+        } catch {
+          return res.json({
+            success: true,
+            db_connected: false,
+            data: {
+              scope_mode: access.userDataScope?.scope_mode || access.scope,
+              workforce: null,
+              production: null,
+              live_activity: null,
+              quality: null,
+              readiness: null,
+              permissions: { workforce: canWorkforce, production: canProduction, live: canLive, quality: canQuality, readiness: canReadiness },
+            },
+          });
+        }
+
+        const scopeCheck = await enforceOperationsScope(db, access);
+        if (!scopeCheck.allowed) {
+          return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+        }
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const buildEmpFilter = (alias: string, params: any[]) => {
+          let clause = '';
+          if (scopeCheck.departmentId) {
+            params.push(scopeCheck.departmentId);
+            clause += ` AND ${alias}.department_id = $${params.length}`;
+          } else if (scopeCheck.allowedDepartmentIds?.length) {
+            params.push(scopeCheck.allowedDepartmentIds);
+            clause += ` AND ${alias}.department_id = ANY($${params.length}::int[])`;
+          }
+          if (scopeCheck.employeeId) {
+            params.push(scopeCheck.employeeId);
+            clause += ` AND ${alias}.id = $${params.length}`;
+          } else if (scopeCheck.allowedEmployeeIds?.length) {
+            params.push(scopeCheck.allowedEmployeeIds);
+            clause += ` AND ${alias}.id = ANY($${params.length}::int[])`;
+          }
+          return clause;
+        };
+
+        let workforce: any = null;
+        if (canWorkforce) {
+          const p: any[] = [];
+          const f = buildEmpFilter('pe', p);
+          const empRes = await db.query(
+            `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE COALESCE(pe.is_active, TRUE) = TRUE)::int AS active FROM performance_employees pe WHERE 1=1 ${f}`,
+            p
+          );
+          const activeAssignedParams: any[] = [];
+          const af = buildEmpFilter('pe', activeAssignedParams);
+          const asgRes = await db.query(
+            `SELECT COUNT(DISTINCT a.employee_id)::int AS active_assigned FROM employee_operation_assignments a JOIN performance_employees pe ON pe.id = a.employee_id WHERE a.status = 'active' ${af}`,
+            activeAssignedParams
+          );
+          workforce = {
+            total_employees: Number(empRes.rows?.[0]?.total || 0),
+            active_employees: Number(empRes.rows?.[0]?.active || 0),
+            currently_assigned: Number(asgRes.rows?.[0]?.active_assigned || 0),
+          };
+        }
+
+        let production: any = null;
+        if (canProduction) {
+          const p1: any[] = [];
+          const f1 = buildEmpFilter('pe', p1);
+          let opClause = '';
+          if (scopeCheck.allowedOperationIds?.length) {
+            p1.push(scopeCheck.allowedOperationIds);
+            opClause = ` AND a.operation_id = ANY($${p1.length}::int[])`;
+          }
+          const tgtRes = await db.query(
+            `SELECT COALESCE(SUM(COALESCE(a.daily_target, 0)), 0)::numeric AS target_qty,
+                    COUNT(*) FILTER (WHERE a.status = 'active')::int AS active_assignments,
+                    COUNT(*) FILTER (WHERE a.status = 'completed')::int AS completed_assignments,
+                    COUNT(*) FILTER (WHERE a.status = 'active' AND a.end_at IS NOT NULL AND a.end_at < NOW())::int AS delayed_assignments
+             FROM employee_operation_assignments a
+             JOIN performance_employees pe ON pe.id = a.employee_id
+             WHERE (a.status = 'active' OR a.assignment_date = CURRENT_DATE) ${f1} ${opClause}`,
+            p1
+          );
+          const p2: any[] = [todayStr];
+          const f2 = buildEmpFilter('pe', p2);
+          let opClause2 = '';
+          if (scopeCheck.allowedOperationIds?.length) {
+            p2.push(scopeCheck.allowedOperationIds);
+            opClause2 = ` AND e.operation_id = ANY($${p2.length}::int[])`;
+          }
+          const evRes = await db.query(
+            `SELECT COALESCE(SUM(COALESCE(e.quantity, 1)), 0)::numeric AS completed_qty
+             FROM hardware_production_events e
+             JOIN performance_employees pe ON pe.id = e.employee_id
+             WHERE e.event_timestamp::date = $1::date AND COALESCE(e.is_valid, TRUE) = TRUE ${f2} ${opClause2}`,
+            p2
+          ).catch(() => ({ rows: [{ completed_qty: 0 }] }));
+          const targetQty = round2(Number(tgtRes.rows?.[0]?.target_qty || 0));
+          const completedQty = round2(Number(evRes.rows?.[0]?.completed_qty || 0));
+          const remainingQty = round2(Math.max(0, targetQty - completedQty));
+          production = {
+            date: todayStr,
+            target_qty: targetQty,
+            completed_qty: completedQty,
+            remaining_qty: remainingQty,
+            achievement_pct: targetQty > 0 ? round2((completedQty / targetQty) * 100) : null,
+            active_assignments: Number(tgtRes.rows?.[0]?.active_assignments || 0),
+            completed_assignments: Number(tgtRes.rows?.[0]?.completed_assignments || 0),
+            delayed_assignments: Number(tgtRes.rows?.[0]?.delayed_assignments || 0),
+          };
+        }
+
+        let live_activity: any = null;
+        if (canLive) {
+          const p: any[] = [todayStr];
+          const f = buildEmpFilter('pe', p);
+          const liveRes = await db.query(
+            `SELECT COUNT(*)::int AS events_today, COUNT(DISTINCT e.employee_id)::int AS active_operators_today
+             FROM hardware_production_events e
+             JOIN performance_employees pe ON pe.id = e.employee_id
+             WHERE e.event_timestamp::date = $1::date AND COALESCE(e.is_valid, TRUE) = TRUE ${f}`,
+            p
+          ).catch(() => ({ rows: [{ events_today: 0, active_operators_today: 0 }] }));
+          live_activity = {
+            events_today: Number(liveRes.rows?.[0]?.events_today || 0),
+            active_operators_today: Number(liveRes.rows?.[0]?.active_operators_today || 0),
+          };
+        }
+
+        let quality: any = null;
+        if (canQuality) {
+          const p: any[] = [todayStr];
+          const f = buildEmpFilter('pe', p);
+          let opClause = '';
+          if (scopeCheck.allowedOperationIds?.length) {
+            p.push(scopeCheck.allowedOperationIds);
+            opClause = ` AND qi.operation_id = ANY($${p.length}::int[])`;
+          }
+          const qRes = await db.query(
+            `SELECT COALESCE(SUM(qi.inspected_qty), 0)::numeric AS inspected,
+                    COALESCE(SUM(qi.first_pass_accepted_qty + qi.accepted_after_rework_qty), 0)::numeric AS accepted,
+                    COALESCE(SUM(qi.rejected_qty), 0)::numeric AS rejected,
+                    COALESCE(SUM(qi.rework_qty), 0)::numeric AS rework,
+                    COUNT(*) FILTER (WHERE qi.workflow_status = 'pending' OR qi.rework_status IN ('pending_rework', 'in_rework'))::int AS open_items
+             FROM operation_quality_inspections qi
+             JOIN performance_employees pe ON pe.id = qi.employee_id
+             WHERE qi.inspected_at::date = $1::date ${f} ${opClause}`,
+            p
+          ).catch(() => ({ rows: [{}] }));
+          const inspected = Number(qRes.rows?.[0]?.inspected || 0);
+          const accepted = Number(qRes.rows?.[0]?.accepted || 0);
+          quality = {
+            inspected_qty: round2(inspected),
+            accepted_qty: round2(accepted),
+            rejected_qty: round2(Number(qRes.rows?.[0]?.rejected || 0)),
+            rework_qty: round2(Number(qRes.rows?.[0]?.rework || 0)),
+            open_items: Number(qRes.rows?.[0]?.open_items || 0),
+            acceptance_pct: inspected > 0 ? round2((accepted / inspected) * 100) : null,
+          };
+        }
+
+        let readiness: any = null;
+        if (canReadiness) {
+          const woRes = await db.query(
+            `SELECT COUNT(*)::int AS total_orders,
+                    COUNT(*) FILTER (WHERE LOWER(COALESCE(status, '')) IN ('in_progress', 'active', 'open'))::int AS active_orders
+             FROM work_orders`
+          ).catch(() => ({ rows: [{ total_orders: 0, active_orders: 0 }] }));
+          readiness = {
+            total_orders: Number(woRes.rows?.[0]?.total_orders || 0),
+            active_orders: Number(woRes.rows?.[0]?.active_orders || 0),
+          };
+        }
+
+        return res.json({
+          success: true,
+          db_connected: true,
+          data: {
+            scope_mode: access.userDataScope?.scope_mode || access.scope,
+            department: access.department,
+            workforce,
+            production,
+            live_activity,
+            quality,
+            readiness,
+            permissions: { workforce: canWorkforce, production: canProduction, live: canLive, quality: canQuality, readiness: canReadiness },
+          },
+        });
+      } catch (err: any) {
+        return sendApiError(res, err, 'Failed to load supervisor dashboard summary.');
+      }
+    }
+  );
+
+  router.get(
+    '/supervisor-evaluation',
+    requireAnyPermission(['dashboard.view', 'menu.dashboard', 'operations.performance.view', 'performance.reports.view', 'operations.rewards.manage']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const weights = store.getSupervisorEvaluationWeights();
+      const access = resolveOperationsAccess(req);
+      const canEditWeights =
+        access.isSuperAdmin ||
+        access.permissions.has('operations.rewards.manage') ||
+        access.permissions.has('settings.workforce.edit');
+      const days = Math.min(90, Math.max(1, Number(req.query.days) || 30));
+
+      let db: any;
+      try {
+        db = await getDb();
+      } catch {
+        return res.json({
+          success: true,
+          db_connected: false,
+          data: { weights, can_edit_weights: canEditWeights, period_days: days, has_data: false, overall_score: null, records_count: 0, breakdown: null },
+        });
+      }
+
+      try {
+        const scopeCheck = await enforceOperationsScope(db, access);
+        if (!scopeCheck.allowed) {
+          return res.status(403).json({ success: false, message: scopeCheck.denyMessage });
+        }
+        const sinceDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+        const buildEmpFilter = (alias: string, params: any[]) => {
+          let clause = '';
+          if (scopeCheck.departmentId) {
+            params.push(scopeCheck.departmentId);
+            clause += ` AND ${alias}.department_id = $${params.length}`;
+          } else if (scopeCheck.allowedDepartmentIds?.length) {
+            params.push(scopeCheck.allowedDepartmentIds);
+            clause += ` AND ${alias}.department_id = ANY($${params.length}::int[])`;
+          }
+          if (scopeCheck.employeeId) {
+            params.push(scopeCheck.employeeId);
+            clause += ` AND ${alias}.id = $${params.length}`;
+          } else if (scopeCheck.allowedEmployeeIds?.length) {
+            params.push(scopeCheck.allowedEmployeeIds);
+            clause += ` AND ${alias}.id = ANY($${params.length}::int[])`;
+          }
+          return clause;
+        };
+
+        const pA: any[] = [sinceDate];
+        const fA = buildEmpFilter('pe', pA);
+        const asgRes = await db.query(
+          `SELECT COUNT(*)::int AS total_asg,
+                  COALESCE(SUM(COALESCE(a.daily_target, 0)), 0)::numeric AS total_target,
+                  COUNT(*) FILTER (WHERE a.status IN ('completed', 'transferred'))::int AS closed_asg,
+                  COUNT(*) FILTER (WHERE a.status IN ('completed', 'transferred') AND (a.end_at IS NULL OR a.updated_at <= a.end_at))::int AS on_time_asg,
+                  COUNT(DISTINCT a.employee_id)::int AS assigned_emp_count
+           FROM employee_operation_assignments a
+           JOIN performance_employees pe ON pe.id = a.employee_id
+           WHERE COALESCE(a.assignment_date, a.start_at::date) >= $1::date ${fA}`,
+          pA
+        ).catch(() => ({ rows: [{}] }));
+
+        const pE: any[] = [sinceDate];
+        const fE = buildEmpFilter('pe', pE);
+        const evRes = await db.query(
+          `SELECT COUNT(*)::int AS event_count, COALESCE(SUM(COALESCE(e.quantity, 1)), 0)::numeric AS total_output
+           FROM hardware_production_events e
+           JOIN performance_employees pe ON pe.id = e.employee_id
+           WHERE e.event_timestamp::date >= $1::date AND COALESCE(e.is_valid, TRUE) = TRUE ${fE}`,
+          pE
+        ).catch(() => ({ rows: [{}] }));
+
+        const pQ: any[] = [sinceDate];
+        const fQ = buildEmpFilter('pe', pQ);
+        const qRes = await db.query(
+          `SELECT COUNT(*)::int AS qc_count,
+                  COALESCE(SUM(qi.inspected_qty), 0)::numeric AS inspected,
+                  COALESCE(SUM(qi.first_pass_accepted_qty + qi.accepted_after_rework_qty), 0)::numeric AS accepted
+           FROM operation_quality_inspections qi
+           JOIN performance_employees pe ON pe.id = qi.employee_id
+           WHERE qi.inspected_at::date >= $1::date ${fQ}`,
+          pQ
+        ).catch(() => ({ rows: [{}] }));
+
+        const pW: any[] = [];
+        const fW = buildEmpFilter('pe', pW);
+        const wRes = await db.query(
+          `SELECT COUNT(*) FILTER (WHERE COALESCE(pe.is_active, TRUE) = TRUE)::int AS active_emp_count FROM performance_employees pe WHERE 1=1 ${fW}`,
+          pW
+        ).catch(() => ({ rows: [{ active_emp_count: 0 }] }));
+
+        const totalAsg = Number(asgRes.rows?.[0]?.total_asg || 0);
+        const eventCount = Number(evRes.rows?.[0]?.event_count || 0);
+        const qcCount = Number(qRes.rows?.[0]?.qc_count || 0);
+        const recordsCount = totalAsg + eventCount + qcCount;
+
+        if (recordsCount === 0) {
+          return res.json({
+            success: true,
+            db_connected: true,
+            data: { weights, can_edit_weights: canEditWeights, period_days: days, has_data: false, overall_score: null, records_count: 0, breakdown: null },
+          });
+        }
+
+        const totalTarget = Number(asgRes.rows?.[0]?.total_target || 0);
+        const totalOutput = Number(evRes.rows?.[0]?.total_output || 0);
+        const closedAsg = Number(asgRes.rows?.[0]?.closed_asg || 0);
+        const onTimeAsg = Number(asgRes.rows?.[0]?.on_time_asg || 0);
+        const inspected = Number(qRes.rows?.[0]?.inspected || 0);
+        const accepted = Number(qRes.rows?.[0]?.accepted || 0);
+        const activeEmpCount = Number(wRes.rows?.[0]?.active_emp_count || 0);
+        const assignedEmpCount = Number(asgRes.rows?.[0]?.assigned_emp_count || 0);
+
+        const clampPct = (v: number | null) => (v === null ? null : round2(Math.min(100, Math.max(0, v))));
+        const prodTargetScore = totalTarget > 0 ? clampPct((totalOutput / totalTarget) * 100) : null;
+        const qualityScore = inspected > 0 ? clampPct((accepted / inspected) * 100) : null;
+        const productivityScore = totalTarget > 0 ? clampPct((totalOutput / totalTarget) * 100) : null;
+        const onTimeScore = closedAsg > 0 ? clampPct((onTimeAsg / closedAsg) * 100) : null;
+        const workforceScore = activeEmpCount > 0 ? clampPct((assignedEmpCount / activeEmpCount) * 100) : null;
+
+        const parts: Array<{ score: number | null; weight: number }> = [
+          { score: prodTargetScore, weight: weights.production_target },
+          { score: qualityScore, weight: weights.stitching_quality },
+          { score: productivityScore, weight: weights.employee_productivity },
+          { score: onTimeScore, weight: weights.on_time_completion },
+          { score: workforceScore, weight: weights.workforce_management },
+        ];
+        const availableWeight = parts.reduce((sum, p) => sum + (p.score !== null ? p.weight : 0), 0);
+        const overallScore =
+          availableWeight > 0
+            ? round2(parts.reduce((sum, p) => sum + (p.score !== null ? p.score * p.weight : 0), 0) / availableWeight)
+            : null;
+
+        return res.json({
+          success: true,
+          db_connected: true,
+          data: {
+            weights,
+            can_edit_weights: canEditWeights,
+            period_days: days,
+            has_data: true,
+            records_count: recordsCount,
+            overall_score: overallScore,
+            breakdown: {
+              production_target: prodTargetScore,
+              stitching_quality: qualityScore,
+              employee_productivity: productivityScore,
+              on_time_completion: onTimeScore,
+              workforce_management: workforceScore,
+            },
+          },
+        });
+      } catch (err: any) {
+        return sendApiError(res, err, 'Failed to calculate supervisor evaluation.');
+      }
+    }
+  );
+
+  router.put(
+    '/supervisor-evaluation/weights',
+    requireAnyPermission(['operations.rewards.manage', 'settings.workforce.edit']),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const access = resolveOperationsAccess(req);
+      if (!access.isSuperAdmin && !access.permissions.has('operations.rewards.manage') && !access.permissions.has('settings.workforce.edit')) {
+        return res.status(403).json({ success: false, message: 'You do not have permission to update evaluation weights.' });
+      }
+      const body = req.body || {};
+      const next: SupervisorEvaluationWeights = {
+        production_target: Number(body.production_target),
+        stitching_quality: Number(body.stitching_quality),
+        employee_productivity: Number(body.employee_productivity),
+        on_time_completion: Number(body.on_time_completion),
+        workforce_management: Number(body.workforce_management),
+      };
+      const vals = Object.values(next);
+      if (vals.some((v) => !Number.isFinite(v) || v < 0 || v > 100)) {
+        return res.status(400).json({ success: false, message: 'All evaluation weights must be numbers between 0 and 100.' });
+      }
+      const total = vals.reduce((a, b) => a + b, 0);
+      if (Math.round(total * 100) !== 10000) {
+        return res.status(400).json({ success: false, message: `Evaluation weights must total 100% (currently ${round2(total)}%).` });
+      }
+      store.updateSetting('supervisor_evaluation_weights', JSON.stringify(next), 'workforce', req.user!.email);
+      return res.json({ success: true, message: 'Supervisor evaluation weights saved.', data: next });
+    }
+  );
+
   // Mount Phase 1 Completion Extensions (Shifts edit, BOM revisions, Bulk/Calendar assignments,
   // Defect Reasons/Pareto/Hold/Attachments, WIP Adjust/Aging/Traveler, Configurable Calendar/What-If/Export,
   // Reward Rules edit/Disbursement/Certificate, Self-Service Scorecard, Production & Scheduled Reporting)
@@ -5568,6 +7897,33 @@ export function createOperationsPerformanceRouter(deps: RouterDeps) {
     processHardwareButtonEvent,
     resolveApplicableStandardTime,
     loadActiveScoringPolicy,
+    resolveOperationsAccess,
+    enforceOperationsScope,
+  });
+
+  // Mount Phase 4 Central Employee Performance Calculation Engine
+  registerOperationsPhase4Routes(router, {
+    requireAnyPermission,
+    sendApiError,
+    logManufacturingAudit,
+    resolveOperationsAccess,
+    enforceOperationsScope,
+  });
+
+  // Mount Phase 5 Employee Performance Dashboard
+  registerOperationsPhase5Routes(router, {
+    requireAnyPermission,
+    sendApiError,
+    logManufacturingAudit,
+    resolveOperationsAccess,
+    enforceOperationsScope,
+  });
+
+  // Mount Phase 6 Granular Permissions & Unified Performance Reporting
+  registerOperationsPhase6Routes(router, {
+    requireAnyPermission,
+    sendApiError,
+    logManufacturingAudit,
     resolveOperationsAccess,
     enforceOperationsScope,
   });

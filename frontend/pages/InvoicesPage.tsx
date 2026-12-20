@@ -19,8 +19,10 @@ import {
 } from 'lucide-react';
 import { Invoice, InventoryItem } from '../types';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 export const InvoicesPage: React.FC = () => {
+  const { notify } = useAuth();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -128,11 +130,11 @@ export const InvoicesPage: React.FC = () => {
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim()) {
-      alert('Customer name is required.');
+      notify('error', 'Customer name is required.');
       return;
     }
     if (lineItems.length === 0) {
-      alert('Please add at least one line item.');
+      notify('error', 'Please add at least one line item.');
       return;
     }
 
@@ -162,7 +164,7 @@ export const InvoicesPage: React.FC = () => {
       await loadData();
       setSelectedInvoice(newInv);
     } catch (err: any) {
-      alert(err.message || 'Failed to create invoice');
+      notify('error', err.message || 'Failed to create invoice.');
     }
   };
 
@@ -189,7 +191,7 @@ export const InvoicesPage: React.FC = () => {
     e.preventDefault();
     if (!selectedInvoice) return;
     if (payAmount <= 0) {
-      alert('Payment amount must be greater than zero.');
+      notify('error', 'Payment amount must be greater than zero.');
       return;
     }
 
@@ -206,7 +208,7 @@ export const InvoicesPage: React.FC = () => {
       setPayNote('');
       await loadData();
     } catch (err: any) {
-      alert(err.message || 'Failed to record payment');
+      notify('error', err.message || 'Failed to record payment.');
     } finally {
       setSubmittingPayment(false);
     }
@@ -214,23 +216,23 @@ export const InvoicesPage: React.FC = () => {
 
   const handleSendEmail = async (inv: Invoice) => {
     if (!inv.customer_email) {
-      alert('This customer does not have an email address specified.');
+      notify('warning', 'This customer does not have an email address specified.');
       return;
     }
     try {
       const res = await api.sendInvoiceEmail(inv.id);
       if (res.success) {
-        alert(`Invoice #${inv.invoice_number} successfully emailed to ${inv.customer_email}!`);
+        notify('success', `Invoice #${inv.invoice_number} emailed to ${inv.customer_email}.`);
         await loadData();
         if (selectedInvoice && selectedInvoice.id === inv.id) {
           const refreshed = await api.getInvoiceById(inv.id);
           setSelectedInvoice(refreshed);
         }
       } else {
-        alert(`Email dispatch error: ${res.error}`);
+        notify('error', `Email dispatch error: ${res.error}`);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to send invoice email');
+      notify('error', err.message || 'Failed to send invoice email.');
     }
   };
 
@@ -832,7 +834,7 @@ export const InvoicesPage: React.FC = () => {
       {/* RECORD PAYMENT MODAL */}
       {showPaymentModal && selectedInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <CreditCard className="w-5 h-5 text-emerald-400" />

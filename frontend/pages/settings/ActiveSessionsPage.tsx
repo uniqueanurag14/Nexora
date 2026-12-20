@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   Smartphone,
   Search,
@@ -22,6 +23,7 @@ interface ActiveSessionsPageProps {
 
 export const ActiveSessionsPage: React.FC<ActiveSessionsPageProps> = ({ onNavigateOverview }) => {
   const { notify } = useAuth();
+  const { confirm } = useConfirm();
   const [sessions, setSessions] = useState<UserSessionItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -72,7 +74,15 @@ export const ActiveSessionsPage: React.FC<ActiveSessionsPageProps> = ({ onNaviga
   };
 
   const handleBatchTerminateOtherSessions = async () => {
-    if (!window.confirm('Terminate all other active user sessions across the system? Affected users will be logged out and required to sign in again.')) {
+    const confirmed = await confirm({
+      title: 'Terminate All Other Sessions?',
+      message: 'Terminate all other active user sessions across the application?',
+      secondaryMessage: 'Affected users will be signed out immediately and required to sign in again.',
+      confirmLabel: 'Yes, Terminate',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -278,7 +288,7 @@ export const ActiveSessionsPage: React.FC<ActiveSessionsPageProps> = ({ onNaviga
       {/* Revoke Single Session Confirmation Modal */}
       {sessionToRevoke && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             <div className="w-12 h-12 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center mb-4">
               <ShieldAlert className="w-6 h-6" />
             </div>

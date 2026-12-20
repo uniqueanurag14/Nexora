@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useConfirm } from '../context/ConfirmDialogContext';
 import {
   Area,
   AreaChart,
@@ -22,6 +23,7 @@ import {
   QualityInspectorQueueSection,
   QuickActionsAndTasksSection,
 } from '../components/dashboard/RoleDashboardPanels';
+import { SupervisorOperationsPanel } from '../components/dashboard/SupervisorOperationsPanel';
 import {
   Activity,
   AlertCircle,
@@ -75,7 +77,8 @@ const GOVERNANCE_ICON_MAP: Record<string, React.ComponentType<{ className?: stri
 };
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
-  const { user, hasPermission } = useAuth();
+  const { user, activeRoles, hasPermission, hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
   const { isDark } = useTheme();
 
   const [widgetsData, setWidgetsData] = useState<any>(null);
@@ -111,10 +114,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [multiPeriodData, setMultiPeriodData] = useState<any | null>(null);
 
   const widgetAccess = config?.widget_access || {};
-  const scope: 'company' | 'department' | 'self' = config?.scope || (user?.role === 'super_admin' || user?.role === 'admin' ? 'company' : 'self');
+  const effectiveRoles = useMemo(
+    () => (activeRoles.length > 0 ? activeRoles : user?.active_roles || []),
+    [activeRoles, user?.active_roles]
+  );
+  const scope: 'company' | 'department' | 'self' =
+    config?.scope || (effectiveRoles.includes('super_admin') || effectiveRoles.includes('admin') ? 'company' : 'self');
   const personaMeta = useMemo(
-    () => widgetsData?.persona || resolveDashboardPersona(user?.role || 'user', user?.roles || []),
-    [widgetsData?.persona, user?.role, user?.roles]
+    () => widgetsData?.persona || resolveDashboardPersona(effectiveRoles[0] || '', effectiveRoles),
+    [widgetsData?.persona, effectiveRoles]
   );
 
   const canViewFairPerformance =
@@ -128,6 +136,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     hasPermission('operations.rewards.manage') ||
     hasPermission('operations.rewards.approve') ||
     hasPermission('dashboard.rewards.view');
+
+  const canViewAssignments = hasAnyPermission([
+    'operations.assignments.view',
+    'operations.assignments.manage',
+    'operations.workforce.view',
+    'operations.engine.view',
+    'operations.view',
+    'performance.view',
+  ]);
+
+  const canViewQuality = hasAnyPermission([
+    'operations.quality.view',
+    'operations.engine.view',
+    'operations.view',
+  ]);
+
+  const canViewReadiness = hasAnyPermission([
+    'operations.readiness.view',
+    'operations.engine.view',
+  ]);
+
+  const canViewForecasting = hasAnyPermission([
+    'operations.forecasts.view',
+    'operations.engine.view',
+  ]);
 
   const navigateSafe = useCallback(
     (route: string) => {
@@ -388,6 +421,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   };
 
   const handleDeletePreset = async (id: number) => {
+    const confirmed = await confirm({
+      title: 'Delete Filter Preset?',
+      message: 'Are you sure you want to delete this saved filter preset?',
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     const res = await api.dashboard.deleteFilterPreset(id);
     if (res.success) {
       if (selectedPresetId === String(id)) setSelectedPresetId('');
@@ -477,7 +519,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         label: 'Accepted Output',
         value: Number(pk?.accepted_output_qty ?? 0).toLocaleString(),
         detail: `${Number(pk?.pending_quality_inspection_qty ?? 0).toLocaleString()} pending QC · ${Number(pk?.active_production_orders ?? 0)} active order(s)`,
-        route: pk?.drilldown_route || '/workforce/operations-engine/quality',
+        route: '/workforce/operations-engine',
         icon: Activity,
         iconWrapClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border-emerald-200/70 dark:border-emerald-800/60',
         delta: pk?.accepted_output_delta_pct ?? null,
@@ -491,7 +533,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         label: 'Finished Readiness',
         value: `${Number(fk?.finished_product_readiness_pct ?? 0).toFixed(1)}%`,
         detail: `${Number(fk?.final_approved_finished_qty ?? 0).toLocaleString()} finished · ${Number(fk?.assembly_ready_sets_qty ?? 0).toLocaleString()} ready sets`,
-        route: fk?.drilldown_route || '/workforce/operations-engine/readiness',
+        route: '/workforce/operations-engine/forecasting',
         icon: PackageCheck,
         iconWrapClass: 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 border-sky-200/70 dark:border-sky-800/60',
       });
@@ -871,7 +913,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="flex items-start sm:items-center gap-2.5 min-w-0">
             <Database className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              <strong>PostgreSQL Analytics Offline:</strong> Live PostgreSQL manufacturing analytics are awaiting a database connection. Platform &amp; RBAC metrics below reflect current operational records.
+              <strong>Live Analytics Offline:</strong> Live manufacturing analytics are awaiting a database connection. Platform overview metrics below reflect currently available records.
             </span>
           </div>
           <button
@@ -1117,6 +1159,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         onNavigate={navigateSafe}
       />
 
+      {/* Supervisor Operations & Weighted Evaluation (Permission-Gated, Scope-Filtered) */}
+      {(personaMeta.persona === 'supervisor' || isSupervisorOrAdmin) && (
+        <SupervisorOperationsPanel onNavigate={navigateSafe} />
+      )}
+
       {/* Quality Inspector Dedicated Queue & Recent Inspection History */}
       {!pgUnavailable && personaMeta.persona === 'quality_inspector' && (
         <QualityInspectorQueueSection
@@ -1156,7 +1203,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {chartMode === 'trend'
-                        ? 'Daily submitted vs. quality-accepted units from verified PostgreSQL records'
+                        ? 'Daily submitted vs. quality-accepted units from verified records'
                         : 'Output, quality, and final score across Today, This Week, Last Week, and This Month'}
                     </p>
                   </div>
@@ -1258,9 +1305,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       No production output logged for this period
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm leading-relaxed">
-                      Once production events or shift assignments record output in PostgreSQL, daily submitted and accepted curves will plot here automatically.
+                      Once production events or shift assignments record output, daily submitted and accepted curves will plot here automatically.
                     </p>
-                    {onNavigate && (
+                    {onNavigate && canViewAssignments && (
                       <button
                         type="button"
                         onClick={() => navigateSafe('/workforce/operations-engine/assignments')}
@@ -1415,13 +1462,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   <span className="text-xs text-slate-500 dark:text-slate-400">
                     {inspectedTotal === 0 ? 'No inspections recorded yet' : `${inspectedTotal.toLocaleString()} units audited`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => navigateSafe('/workforce/operations-engine/quality')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
-                  >
-                    Quality Queue <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+                  {canViewQuality && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSafe('/workforce/operations-engine')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      Quality Queue <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1532,10 +1581,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       Operation Inspection Breakdown
                     </h2>
                   </div>
-                  {onNavigate && (
+                  {onNavigate && canViewQuality && (
                     <button
                       type="button"
-                      onClick={() => navigateSafe('/workforce/operations-engine/quality')}
+                      onClick={() => navigateSafe('/workforce/operations-engine')}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
                     >
                       Inspect Batch <ArrowUpRight className="w-3.5 h-3.5" />
@@ -1596,15 +1645,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       Order Readiness &amp; Bottleneck Forecast
                     </h2>
                   </div>
-                  {onNavigate && (
+                  {onNavigate &&
+                    ((widgetAccess.product_readiness && canViewReadiness) ||
+                      (!widgetAccess.product_readiness && canViewForecasting)) && (
                     <button
                       type="button"
                       onClick={() =>
-                        navigateSafe(
-                          widgetAccess.product_readiness
-                            ? '/workforce/operations-engine/readiness'
-                            : '/workforce/operations-engine/forecasting'
-                        )
+                        navigateSafe('/workforce/operations-engine/forecasting')
                       }
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
                     >

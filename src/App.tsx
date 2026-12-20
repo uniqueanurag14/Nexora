@@ -3,13 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AuthProvider, useAuth } from '../frontend/context/AuthContext';
+import { ConfirmDialogProvider } from '../frontend/context/ConfirmDialogContext';
+import { GlobalModalScrollLock } from '../frontend/hooks/useBodyScrollLock';
+import { getAuthToken } from '../frontend/services/api';
 import { ThemeProvider } from '../frontend/context/ThemeContext';
 import { apiConfig } from '../frontend/config/apiConfig';
 import { Sidebar } from '../frontend/components/Sidebar';
 import { Header } from '../frontend/components/Header';
 import { NotificationBanner } from '../frontend/components/NotificationBanner';
+import { AuthLayout } from '../frontend/components/AuthLayout';
 import { LoginPage } from '../frontend/pages/LoginPage';
 import { ForgotPasswordPage } from '../frontend/pages/ForgotPasswordPage';
 import { ResetPasswordPage } from '../frontend/pages/ResetPasswordPage';
@@ -33,15 +37,17 @@ import { WarehouseManagementPage } from '../frontend/pages/WarehouseManagementPa
 import { SecurityCenterPage } from '../frontend/pages/SecurityCenterPage';
 import { PurchasingPage } from '../frontend/pages/PurchasingPage';
 import { GoodsReceivingPage } from '../frontend/pages/GoodsReceivingPage';
-import { ProductManagementPage } from '../frontend/pages/ProductManagementPage';
-import { ProductionManagementPage } from '../frontend/pages/ProductionManagementPage';
-import { ProductReadinessPage } from '../frontend/pages/ProductReadinessPage';
 import { ReportsAnalyticsPage } from '../frontend/pages/ReportsAnalyticsPage';
 import {
   OperationPerformanceEnginePage,
   OperationsEngineTab,
 } from '../frontend/pages/OperationPerformanceEnginePage';
-import { isRouteAuthorizedForPermissions } from '../shared/rbacNavigation';
+import { EmployeePerformanceDashboardPage } from '../frontend/pages/EmployeePerformanceDashboardPage';
+import {
+  buildPrioritizedNavigationTree,
+  findFirstPermittedRoute,
+  isRouteAuthorizedForPermissions,
+} from '../shared/rbacNavigation';
 import { AccessDeniedView } from '../frontend/components/AccessDeniedView';
 
 /**
@@ -69,8 +75,6 @@ function resolveTargetRoute(raw: string, rawSearch?: string): string {
     const q = new URLSearchParams(effectiveSearch);
     const tab = q.get('tab');
     if (tab === 'assignments') target = '/workforce/operations-engine/assignments';
-    else if (tab === 'quality') target = '/workforce/operations-engine/quality';
-    else if (tab === 'readiness') target = '/workforce/operations-engine/readiness';
     else if (tab === 'forecasting') target = '/workforce/operations-engine/forecasting';
     else if (tab === 'rewards') target = '/workforce/operations-engine/rewards';
     else if (tab === 'operations') target = '/workforce/operations-engine/operations';
@@ -80,18 +84,42 @@ function resolveTargetRoute(raw: string, rawSearch?: string): string {
 }
 
 const AppContent: React.FC = () => {
-  const { user, isAuthenticated, isLoading, logout, branding, hasPermission } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isLoading,
+    activeRoles,
+    hasActiveRole,
+    isSuperAdmin,
+    logout,
+    branding,
+    hasAnyPermission,
+  } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>('/dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [resetToken, setResetToken] = useState<string>('');
   const [supplierToken, setSupplierToken] = useState<string>('');
 
-  const hasAnyPermission = (codes: string[]) => codes.some((code) => hasPermission(code));
-
   const isRouteAuthorized = (route: string): boolean => {
-    return isRouteAuthorizedForPermissions(route, hasAnyPermission);
+    if (!user) return false;
+    return isRouteAuthorizedForPermissions(route, hasAnyPermission, {
+      assignedMenuKeys: isSuperAdmin ? null : Array.isArray(user.menus) ? user.menus : [],
+      hasActiveRole,
+      isSuperAdmin,
+    });
   };
+
+  const canAccessDashboard = isRouteAuthorized('/dashboard');
+
+  const firstPermittedRoute = useMemo<string | null>(() => {
+    if (!user) return null;
+    const tree = buildPrioritizedNavigationTree([], user.permissions || [], isSuperAdmin, {
+      assignedMenuKeys: isSuperAdmin ? null : Array.isArray(user.menus) ? user.menus : [],
+      hasActiveRole,
+    });
+    return findFirstPermittedRoute(tree);
+  }, [user, isSuperAdmin, hasActiveRole]);
 
   // Handle URL parameters or initial route
   useEffect(() => {
@@ -110,7 +138,12 @@ const AppContent: React.FC = () => {
     } else if (supplierParam) {
       setSupplierToken(supplierParam);
       setCurrentRoute('/supplier-portal');
-    } else if (pathname === '/reset-password' || (tokenParam && (!routeParam || routeParam === '/reset-password'))) {
+    } else if (
+      pathname === '/reset-password' ||
+      pathname === '/setup-password' ||
+      pathname === '/activate-account' ||
+      (tokenParam && (!routeParam || routeParam === '/reset-password' || routeParam === '/setup-password' || routeParam === '/activate-account'))
+    ) {
       if (tokenParam) setResetToken(tokenParam);
       setCurrentRoute('/reset-password');
     } else if (pathname === '/forgot-password' || routeParam === 'forgot-password' || routeParam === '/forgot-password') {
@@ -131,12 +164,33 @@ const AppContent: React.FC = () => {
       const rawSearch = window.location.search;
       const params = new URLSearchParams(rawSearch);
       const routeParam = params.get('route') || params.get('view');
+      if (pathname === '/reset-password' || pathname === '/setup-password' || pathname === '/activate-account') {
+        const tok = params.get('token');
+        if (tok) setResetToken(tok);
+        setCurrentRoute('/reset-password');
+        return;
+      }
       const rawTarget = routeParam || (pathname !== '/' && pathname !== '/index.html' ? pathname : '/dashboard');
       setCurrentRoute(resolveTargetRoute(rawTarget, rawSearch));
     };
 
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && !getAuthToken()) {
+        setCurrentRoute('/login');
+        try {
+          window.history.replaceState({}, '', '/login');
+        } catch {
+          // Ignore sandboxed origin errors
+        }
+      }
+    };
+
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   // Sync route with URL cleanly (preserving query params separately without mangling pathname)
@@ -173,15 +227,20 @@ const AppContent: React.FC = () => {
   // Auth routing protection
   useEffect(() => {
     if (!isLoading) {
-      const publicRoutes = ['/login', '/forgot-password', '/reset-password', '/status', '/supplier-portal'];
+      const publicRoutes = ['/login', '/forgot-password', '/reset-password', '/setup-password', '/activate-account', '/status', '/supplier-portal'];
       const isPublic = publicRoutes.some((p) => currentRoute.startsWith(p));
       if (!isAuthenticated && !isPublic) {
         setCurrentRoute('/login');
+        try {
+          window.history.replaceState({}, '', '/login');
+        } catch {
+          // Ignore sandboxed origin errors
+        }
       } else if (isAuthenticated && (currentRoute === '/login' || currentRoute === '/' || currentRoute === '')) {
-        navigate('/dashboard');
+        navigate(canAccessDashboard ? '/dashboard' : (firstPermittedRoute || '/profile'));
       }
     }
-  }, [isAuthenticated, isLoading, currentRoute]);
+  }, [isAuthenticated, isLoading, currentRoute, canAccessDashboard, firstPermittedRoute]);
 
   if (isLoading) {
     return (
@@ -210,7 +269,9 @@ const AppContent: React.FC = () => {
   const renderView = () => {
     if (!isAuthenticated) {
       if (currentRoute === '/forgot-password') return <ForgotPasswordPage onNavigate={navigate} />;
-      if (currentRoute === '/reset-password') return <ResetPasswordPage onNavigate={navigate} initialToken={resetToken} />;
+      if (currentRoute === '/reset-password' || currentRoute === '/setup-password' || currentRoute === '/activate-account') {
+        return <ResetPasswordPage onNavigate={navigate} initialToken={resetToken} />;
+      }
       if (currentRoute === '/status') return <SystemStatusPage />;
       return <LoginPage onNavigate={navigate} />;
     }
@@ -221,8 +282,12 @@ const AppContent: React.FC = () => {
         <AccessDeniedView
           attemptedRoute={currentRoute}
           userRole={user?.role}
+          activeRoles={activeRoles}
+          hasActiveRole={hasActiveRole}
+          canReturnDashboard={canAccessDashboard}
           onReturnDashboard={() => navigate('/dashboard')}
-          onOpenProfile={hasPermission('profile.view') || hasPermission('menu.profile') ? () => navigate('/profile') : undefined}
+          onOpenProfile={() => navigate('/profile')}
+          onSignOut={!hasActiveRole ? () => void logout() : undefined}
         />
       );
     }
@@ -232,7 +297,21 @@ const AppContent: React.FC = () => {
       return <DashboardPage onNavigate={navigate} />;
     }
     if (currentRoute === '/profile') {
-      return <ProfilePage onNavigate={navigate} />;
+      return (
+        <>
+          {!canAccessDashboard && !firstPermittedRoute && (
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5">
+              <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">Workspace access pending</p>
+                <p className="text-xs mt-0.5 text-amber-800 dark:text-amber-300">
+                  Your account is active, but no role or workspace pages have been assigned yet. Please contact your administrator to grant access.
+                </p>
+              </div>
+            </div>
+          )}
+          <ProfilePage onNavigate={navigate} />
+        </>
+      );
     }
     if (currentRoute === '/change-password') {
       return <ChangePasswordPage />;
@@ -290,12 +369,18 @@ const AppContent: React.FC = () => {
     ) {
       return <WorkforceRosterFullScreenPage onNavigate={navigate} />;
     }
+    if (
+      currentRoute === '/workforce/performance/dashboard' ||
+      currentRoute.startsWith('/workforce/performance/dashboard/') ||
+      currentRoute === '/workforce/performance/employee-dashboard' ||
+      currentRoute === '/workforce/operations-engine/employee-performance'
+    ) {
+      return <EmployeePerformanceDashboardPage onNavigate={navigate} />;
+    }
     if (currentRoute.startsWith('/workforce/operations-engine')) {
       let tab: OperationsEngineTab = 'performance';
       if (currentRoute.startsWith('/workforce/operations-engine/operations')) tab = 'operations';
       else if (currentRoute.startsWith('/workforce/operations-engine/assignments')) tab = 'assignments';
-      else if (currentRoute.startsWith('/workforce/operations-engine/quality')) tab = 'quality';
-      else if (currentRoute.startsWith('/workforce/operations-engine/readiness')) tab = 'readiness';
       else if (currentRoute.startsWith('/workforce/operations-engine/forecasting')) tab = 'forecasting';
       else if (currentRoute.startsWith('/workforce/operations-engine/rewards')) tab = 'rewards';
       return <OperationPerformanceEnginePage initialTab={tab} onNavigate={navigate} />;
@@ -332,18 +417,6 @@ const AppContent: React.FC = () => {
       return <GoodsReceivingPage onNavigate={navigate} />;
     }
 
-    if (currentRoute.startsWith('/products')) {
-      return <ProductManagementPage />;
-    }
-
-    if (currentRoute.startsWith('/production/readiness')) {
-      return <ProductReadinessPage onNavigate={navigate} />;
-    }
-
-    if (currentRoute.startsWith('/production')) {
-      return <ProductionManagementPage onNavigate={navigate} />;
-    }
-
     // Module 8: Warehouse Management (Fully Implemented)
     if (currentRoute.startsWith('/warehouses')) {
       let tab: 'dashboard' | 'directory' | 'stock' | 'transfers' | 'stock-verification' = 'dashboard';
@@ -358,8 +431,19 @@ const AppContent: React.FC = () => {
       return <ReportsAnalyticsPage onNavigate={navigate} />;
     }
 
-    // Default Fallback
-    return <DashboardPage onNavigate={navigate} />;
+    // Fail-closed default fallback
+    return (
+      <AccessDeniedView
+        attemptedRoute={currentRoute}
+        userRole={user?.role}
+        activeRoles={activeRoles}
+        hasActiveRole={hasActiveRole}
+        canReturnDashboard={canAccessDashboard}
+        onReturnDashboard={() => navigate('/dashboard')}
+        onOpenProfile={() => navigate('/profile')}
+        onSignOut={!hasActiveRole ? () => void logout() : undefined}
+      />
+    );
   };
 
   const isFullScreenRoute =
@@ -375,6 +459,22 @@ const AppContent: React.FC = () => {
       <div className="h-screen w-screen bg-slate-900 overflow-hidden">
         <WorkforceRosterFullScreenPage onNavigate={navigate} />
       </div>
+    );
+  }
+
+  // Standalone Auth Shell: Login, Forgot Password, Reset Password & Activation never render Header, Sidebar, or App Footer.
+  // AuthLayout stays continuously mounted across auth route changes so background animations never restart.
+  const isStandaloneAuthRoute = !isAuthenticated && currentRoute !== '/status';
+  if (isStandaloneAuthRoute) {
+    return (
+      <>
+        <AuthLayout>
+          <main id="main-content" tabIndex={-1} className="focus:outline-none">
+            {renderView()}
+          </main>
+        </AuthLayout>
+        <NotificationBanner />
+      </>
     );
   }
 
@@ -440,8 +540,8 @@ const AppContent: React.FC = () => {
             <span>•</span>
             <span>Performance &amp; Workforce Intelligence</span>
           </div>
-          <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-            Granular RBAC • PostgreSQL Single Source of Truth
+          <div className="text-[11px] text-slate-400 dark:text-slate-500">
+            Enterprise Operations &amp; Workforce Platform
           </div>
         </footer>
       </div>
@@ -455,7 +555,10 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <AppContent />
+        <ConfirmDialogProvider>
+          <GlobalModalScrollLock />
+          <AppContent />
+        </ConfirmDialogProvider>
       </AuthProvider>
     </ThemeProvider>
   );

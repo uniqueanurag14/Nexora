@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { GrnRecord, PurchaseOrderRecord, Supplier, Warehouse } from '../types';
 import {
   ClipboardCheck,
@@ -17,6 +18,10 @@ interface GoodsReceivingPageProps {
 }
 
 export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const canCreate = hasPermission('goods_receipt.create');
+  const canQc = hasPermission('goods_receipt.qc');
+  const canPostStock = hasAnyPermission(['goods_receipt.approve', 'inventory.receive']);
   const [grns, setGrns] = useState<GrnRecord[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -224,13 +229,15 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          <button
-            onClick={() => setIsGrnModalOpen(true)}
-            className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            Create GRN
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setIsGrnModalOpen(true)}
+              className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              Create GRN
+            </button>
+          )}
         </div>
       </div>
 
@@ -290,27 +297,29 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      setQcTargetGrn(grn);
-                      setQcForm({
-                        grn_item_id: grn.items[0] ? String(grn.items[0].id) : '',
-                        parameter_name: 'Visual & Quantity Verification',
-                        expected_spec: '',
-                        observed_value: '',
-                        sample_size: '5',
-                        passed_qty: grn.items[0] ? String(grn.items[0].received_quantity) : '0',
-                        failed_qty: '0',
-                        result: 'pass',
-                        remarks: '',
-                      });
-                    }}
-                    className="px-3 py-1.5 text-xs font-semibold border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-1.5"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-[#0084CC] dark:text-sky-400" />
-                    Add Quality Check
-                  </button>
-                  {!grn.stock_posted && (
+                  {canQc && (
+                    <button
+                      onClick={() => {
+                        setQcTargetGrn(grn);
+                        setQcForm({
+                          grn_item_id: grn.items[0] ? String(grn.items[0].id) : '',
+                          parameter_name: 'Visual & Quantity Verification',
+                          expected_spec: '',
+                          observed_value: '',
+                          sample_size: '5',
+                          passed_qty: grn.items[0] ? String(grn.items[0].received_quantity) : '0',
+                          failed_qty: '0',
+                          result: 'pass',
+                          remarks: '',
+                        });
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#0084CC] dark:text-sky-400" />
+                      Add Quality Check
+                    </button>
+                  )}
+                  {!grn.stock_posted && canPostStock && (
                     <button
                       onClick={() => void handlePostStock(grn)}
                       className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center gap-1.5"
@@ -373,7 +382,7 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
       )}
 
       {/* Create GRN Modal */}
-      {isGrnModalOpen && (
+      {isGrnModalOpen && canCreate && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -558,9 +567,9 @@ export const GoodsReceivingPage: React.FC<GoodsReceivingPageProps> = () => {
       )}
 
       {/* Quality Check Modal */}
-      {qcTargetGrn && (
+      {qcTargetGrn && canQc && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Quality Check — {qcTargetGrn.grn_number}</h2>
               <button onClick={() => setQcTargetGrn(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">

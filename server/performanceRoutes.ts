@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { getDb } from './db';
 import { store } from './store';
@@ -8,7 +8,7 @@ import { securityConfig } from './security/config';
 import { processHardwareButtonEvent } from './operationsPerformanceRoutes';
 import { isValidIsoDate } from './security/redaction';
 import { computeNextEmployeeId } from './utils/employeeId';
-import { AuthenticatedRequest } from '../server';
+import type { AuthenticatedRequest } from '../server';
 
 const router = express.Router();
 
@@ -65,21 +65,169 @@ async function resolvePerfDb(): Promise<any> {
   return performanceDbOverride ? performanceDbOverride() : getDb();
 }
 
-function resolveUserDepartmentScope(req: AuthenticatedRequest): { restricted: boolean; departmentName: string | null } {
+function resolveUserDepartmentScope(req: AuthenticatedRequest): {
+  restricted: boolean;
+  departmentName: string | null;
+  hasActiveRole: boolean;
+  isSelfOnly: boolean;
+  employeeId: string | null;
+} {
   const reqUser = req.user;
-  if (!reqUser) return { restricted: false, departmentName: null };
-  const storeUser = store.findUserById(reqUser.id);
-  const roleList = [reqUser.role, ...(storeUser?.roles || [])].map((r) => String(r || '').toLowerCase());
-  const isGlobalRole = roleList.includes('super_admin') || roleList.includes('admin');
-  if (isGlobalRole) return { restricted: false, departmentName: null };
-
-  const perms = storeUser ? store.getUserEffectivePermissions(storeUser) : store.getRolePermissions(reqUser.role);
-  const hasGlobalScope = perms.includes('*') || perms.includes('users.view') || perms.includes('departments.view');
-  const dept = (storeUser?.department || (reqUser as any).department || '').trim();
-  if (!hasGlobalScope && dept) {
-    return { restricted: true, departmentName: dept };
+  if (!reqUser) {
+    return { restricted: true, departmentName: null, hasActiveRole: false, isSelfOnly: false, employeeId: null };
   }
-  return { restricted: false, departmentName: null };
+  const storeUser = store.findUserById(reqUser.id);
+  const activeRoles = storeUser
+    ? store.getUserActiveRoles(storeUser)
+    : (reqUser.role && store.getRoleByCode(reqUser.role)?.is_active ? [reqUser.role] : []);
+  if (activeRoles.length === 0) {
+    return { restricted: true, departmentName: null, hasActiveRole: false, isSelfOnly: false, employeeId: null };
+  }
+
+  const isSuper = activeRoles.includes('super_admin');
+  if (isSuper) {
+    return { restricted: false, departmentName: null, hasActiveRole: true, isSelfOnly: false, employeeId: null };
+  }
+
+  const perms = storeUser
+    ? store.getUserEffectivePermissions(storeUser)
+    : store.getRolePermissions(activeRoles[0]);
+
+  const isSelfOnly =
+    perms.includes('performance.view_self') &&
+    !perms.includes('*') &&
+    !perms.includes('performance.view') &&
+    !perms.includes('performance.view_department');
+
+  const hasGlobalScope =
+    isSuper ||
+    perms.includes('*') ||
+    perms.includes('users.view') ||
+    perms.includes('users.manage') ||
+    perms.includes('departments.view') ||
+    perms.includes('departments.manage') ||
+    activeRoles.includes('admin') ||
+    activeRoles.includes('auditor') ||
+    activeRoles.includes('production_manager') ||
+    activeRoles.includes('management');
+
+  const dept = (storeUser?.department || (reqUser as any).department || '').trim();
+  const employeeId = String((storeUser as any)?.employee_id || '').trim() || null;
+  const userDataScope = storeUser ? store.getUserDataScope(storeUser.id) : null;
+
+  if (userDataScope) {
+    if (userDataScope.scope_mode === 'company') {
+      return { restricted: false, departmentName: null, hasActiveRole: true, isSelfOnly: false, employeeId };
+    }
+    if (userDataScope.scope_mode === 'self') {
+      return { restricted: true, departmentName: null, hasActiveRole: true, isSelfOnly: true, employeeId };
+    }
+    const scopedDept = userDataScope.department_names?.[0] || dept || null;
+    return { restricted: true, departmentName: scopedDept, hasActiveRole: true, isSelfOnly: false, employeeId };
+  }
+
+  if (!hasGlobalScope) {
+    return {
+      restricted: true,
+      departmentName: dept || null,
+      hasActiveRole: true,
+      isSelfOnly,
+      employeeId,
+    };
+  }
+  return { restricted: false, departmentName: null, hasActiveRole: true, isSelfOnly: false, employeeId };
+}
+
+function requirePerfAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.user?.id && !req.headers['authorization']) {
+    const existing = store.findUserById(req.user.id);
+    if (existing && !existing.is_active) {
+      return res.status(401).json({ success: false, message: 'Account has been deactivated.' });
+    }
+    return next();
+  }
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'Authentication required. No access token provided.' });
+  }
+  try {
+    const decoded = authService.verifyAccessToken(token);
+    const uid = decoded.uid || decoded.id;
+    if (decoded.jti && store.isTokenRevoked(decoded.jti)) {
+      return res.status(401).json({ success: false, message: 'Session token has been revoked. Please sign in again.' });
+    }
+    const existingAccount = store.findUserById(uid);
+    if (existingAccount) {
+      if (!existingAccount.is_active) {
+        return res.status(401).json({ success: false, message: 'Account has been deactivated. Please sign in again.' });
+      }
+      if (
+        existingAccount.is_locked &&
+        (!existingAccount.locked_until || new Date(existingAccount.locked_until).getTime() > Date.now())
+      ) {
+        return res.status(401).json({ success: false, message: 'Account is locked. Please contact your administrator.' });
+      }
+    }
+    if (decoded.jti) {
+      const sessState = securityStore.isSessionActive(decoded.jti);
+      if (!sessState.active) {
+        return res.status(401).json({ success: false, message: sessState.reason || 'Session is no longer active. Please sign in again.' });
+      }
+      securityStore.touchSessionActivity(decoded.jti);
+      req.user = {
+        id: uid,
+        email: decoded.sub,
+        username: decoded.username,
+        role: existingAccount ? existingAccount.role : decoded.role,
+        jti: decoded.jti,
+        session_id: sessState.session?.session_id,
+      };
+    } else {
+      req.user = {
+        id: uid,
+        email: decoded.sub,
+        username: decoded.username,
+        role: existingAccount ? existingAccount.role : decoded.role,
+        jti: decoded.jti,
+      };
+    }
+    return next();
+  } catch (err: any) {
+    const msg = err?.name === 'TokenExpiredError'
+      ? 'Your session has expired. Please log in again.'
+      : 'Invalid or expired authentication token.';
+    return res.status(401).json({ success: false, message: msg });
+  }
+}
+
+function requirePerfAnyPerm(allowedPerms: string[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized: Authentication required.' });
+    }
+    const storeUser = store.findUserById(req.user.id);
+    const activeRoles = storeUser
+      ? store.getUserActiveRoles(storeUser)
+      : (req.user.role && store.getRoleByCode(req.user.role)?.is_active ? [req.user.role] : []);
+    if (activeRoles.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No active role assigned. Contact your administrator.',
+      });
+    }
+    if (activeRoles.includes('super_admin')) {
+      return next();
+    }
+    const perms = storeUser ? store.getUserEffectivePermissions(storeUser) : store.getRolePermissions(activeRoles[0]);
+    if (perms.includes('*') || allowedPerms.some((p) => perms.includes(p))) {
+      return next();
+    }
+    return res.status(403).json({
+      success: false,
+      message: `Forbidden: Missing required authorization [${allowedPerms[0]}].`,
+    });
+  };
 }
 
 async function fetchActiveDepartments(db: any): Promise<Array<{ id: number; code: string; name: string }>> {
@@ -263,7 +411,7 @@ async function resolveAndSyncActiveDepartment(
     const synced = await client.query(
       `INSERT INTO departments (id, code, name, description, status, is_active, created_at, updated_at)
        VALUES ($1, $2, $3, $4, 'active', TRUE, NOW(), NOW())
-       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, code = EXCLUDED.code, status = 'active', is_active = TRUE, updated_at = NOW()
+       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, code = CASE WHEN departments.code IS NULL OR TRIM(departments.code) = '' THEN EXCLUDED.code ELSE departments.code END, status = 'active', is_active = TRUE, updated_at = NOW()
        RETURNING id, code, name`,
       [storeDept.id, storeDept.code, storeDept.name, storeDept.description || '']
     );
@@ -278,7 +426,7 @@ async function resolveAndSyncActiveDepartment(
         const legacyInsert = await client.query(
           `INSERT INTO departments (id, code, name, description, created_at, updated_at)
            VALUES ($1, $2, $3, $4, NOW(), NOW())
-           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, code = EXCLUDED.code, updated_at = NOW()
+           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, code = CASE WHEN departments.code IS NULL OR TRIM(departments.code) = '' THEN EXCLUDED.code ELSE departments.code END, updated_at = NOW()
            RETURNING id, code, name`,
           [storeDept.id, storeDept.code, storeDept.name, storeDept.description || '']
         );
@@ -468,8 +616,9 @@ function sendRouteError(res: Response, err: any, fallbackMessage: string) {
   });
 }
 
-// SSE Clients Registry
+// SSE Clients Registry with per-client authorization metadata
 const sseClients = new Set<Response>();
+const sseClientsMeta = new Map<Response, { userId: number; canViewWorkEvents: boolean }>();
 
 export function broadcastWorkEvent(event: any, employee: any) {
   const displayName = employee.display_name ||
@@ -491,6 +640,7 @@ export function broadcastWorkEvent(event: any, employee: any) {
       id: employee.id,
       emp_id: empIdStr,
       employee_id: empIdStr,
+      hardware_id: employee.hardware_id || event.hardware_id || null,
       first_name: employee.first_name || '',
       last_name: employee.last_name || '',
       display_name: displayName,
@@ -501,10 +651,49 @@ export function broadcastWorkEvent(event: any, employee: any) {
   });
 
   for (const client of sseClients) {
+    const meta = sseClientsMeta.get(client);
+    if (meta && !meta.canViewWorkEvents) continue;
     try {
       client.write(`data: ${payload}\n\n`);
     } catch {
       sseClients.delete(client);
+      sseClientsMeta.delete(client);
+    }
+  }
+}
+
+export function broadcastRbacUpdate(info: { userId?: number; roleCode?: string; reason: string }) {
+  const payload = JSON.stringify({
+    type: 'RBAC_UPDATED',
+    timestamp: new Date().toISOString(),
+    user_id: info.userId ?? null,
+    role_code: info.roleCode ?? null,
+    reason: info.reason,
+  });
+
+  for (const client of sseClients) {
+    const meta = sseClientsMeta.get(client);
+    if (info.userId && meta && meta.userId !== info.userId) {
+      continue;
+    }
+    try {
+      // Refresh live work event visibility for connected client
+      if (meta?.userId) {
+        const liveUser = store.findUserById(meta.userId);
+        const activeRoles = liveUser ? store.getUserActiveRoles(liveUser) : [];
+        const perms = liveUser ? store.getUserEffectivePermissions(liveUser) : [];
+        meta.canViewWorkEvents =
+          activeRoles.length > 0 &&
+          (activeRoles.includes('super_admin') ||
+            perms.includes('*') ||
+            perms.some((p) =>
+              ['performance.view', 'performance.view_department', 'performance.view_self', 'operations.performance.view', 'operations.view', 'menu.workforce'].includes(p)
+            ));
+      }
+      client.write(`data: ${payload}\n\n`);
+    } catch {
+      sseClients.delete(client);
+      sseClientsMeta.delete(client);
     }
   }
 }
@@ -516,6 +705,7 @@ const sseKeepaliveTimer = setInterval(() => {
       client.write(`: ping\n\n`);
     } catch {
       sseClients.delete(client);
+      sseClientsMeta.delete(client);
     }
   }
 }, 25000);
@@ -537,6 +727,7 @@ export function closeAllSseClients(): void {
     }
   }
   sseClients.clear();
+  sseClientsMeta.clear();
 }
 
 // ==========================================
@@ -553,6 +744,8 @@ export function handleSseStream(req: Request, res: Response) {
     return res.status(401).json({ success: false, message: 'Authentication required for live performance SSE stream.' });
   }
 
+  let sseUserId = 0;
+  let canViewWorkEvents = false;
   try {
     const decoded = authService.verifyAccessToken(token);
     if (decoded.jti && store.isTokenRevoked(decoded.jti)) {
@@ -564,6 +757,20 @@ export function handleSseStream(req: Request, res: Response) {
         return res.status(401).json({ success: false, message: sessState.reason || 'Session is no longer active.' });
       }
     }
+    sseUserId = Number(decoded.uid || decoded.id || 0);
+    const liveUser = sseUserId ? store.findUserById(sseUserId) : undefined;
+    if (liveUser && !liveUser.is_active) {
+      return res.status(401).json({ success: false, message: 'Account has been deactivated.' });
+    }
+    const activeRoles = liveUser ? store.getUserActiveRoles(liveUser) : [];
+    const perms = liveUser ? store.getUserEffectivePermissions(liveUser) : [];
+    canViewWorkEvents =
+      activeRoles.length > 0 &&
+      (activeRoles.includes('super_admin') ||
+        perms.includes('*') ||
+        perms.some((p) =>
+          ['performance.view', 'performance.view_department', 'performance.view_self', 'operations.performance.view', 'operations.view', 'menu.workforce'].includes(p)
+        ));
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired authentication token.' });
   }
@@ -590,9 +797,11 @@ export function handleSseStream(req: Request, res: Response) {
   res.write(`retry: 5000\n`);
   res.write(`data: ${JSON.stringify({ type: 'CONNECTED', message: 'Authenticated SSE connection established', timestamp: new Date().toISOString() })}\n\n`);
   sseClients.add(res);
+  sseClientsMeta.set(res, { userId: sseUserId, canViewWorkEvents });
 
   req.on('close', () => {
     sseClients.delete(res);
+    sseClientsMeta.delete(res);
   });
 }
 
@@ -606,7 +815,7 @@ router.get('/live/stream', handleSseStream);
 // ==========================================
 
 // GET /api/performance/options - Active Departments & Roles + Employee Type enum + Latest saved defaults from PostgreSQL
-router.get('/options', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/options', requirePerfAuth, requirePerfAnyPerm(['performance.manage', 'performance.view', 'performance.live.view', 'operations.view', 'operations.assignments.view', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await resolvePerfDb();
     const deptScope = resolveUserDepartmentScope(req);
@@ -687,7 +896,7 @@ router.get('/options', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // GET /api/performance/roster/next-id - Read-only preview of next system-generated Employee ID
-router.get('/roster/next-id', async (_req: Request, res: Response) => {
+router.get('/roster/next-id', requirePerfAuth, requirePerfAnyPerm(['performance.manage', 'performance.view']), async (_req: Request, res: Response) => {
   try {
     const db = await resolvePerfDb();
     const existingIds: string[] = [];
@@ -714,7 +923,7 @@ router.get('/roster/next-id', async (_req: Request, res: Response) => {
 });
 
 // GET /api/performance/roster
-router.get('/roster', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/roster', requirePerfAuth, requirePerfAnyPerm(['performance.manage', 'performance.view', 'operations.view', 'operations.assignments.manage']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await resolvePerfDb();
     const { search, status, department, department_id, role_id, employee_type, page, limit } = req.query;
@@ -902,7 +1111,7 @@ router.get('/roster', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // POST /api/performance/roster - Register new employee (backend auto-generates Employee ID)
-router.post('/roster', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/roster', requirePerfAuth, requirePerfAnyPerm(['performance.manage']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({
@@ -1160,7 +1369,7 @@ router.post('/roster', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // PUT /api/performance/roster/:id - Update employee details or status (emp_id is strictly immutable)
-router.put('/roster/:id', async (req: AuthenticatedRequest, res: Response) => {
+router.put('/roster/:id', requirePerfAuth, requirePerfAnyPerm(['performance.manage']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const idParam = req.params.id;
     const {
@@ -1458,7 +1667,7 @@ router.put('/roster/:id', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // GET /api/performance/roster/:id/history - Employee edit history & operation assignment history
-router.get('/roster/:id/history', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/roster/:id/history', requirePerfAuth, requirePerfAnyPerm(['performance.manage', 'performance.view']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await resolvePerfDb();
     const idParam = req.params.id;
@@ -1594,7 +1803,7 @@ function parseCsvRows(csvText: string): Array<Record<string, string>> {
 }
 
 // POST /api/performance/roster/bulk-import - Bulk import & bulk update employees with per-row validation
-router.post('/roster/bulk-import', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/roster/bulk-import', requirePerfAuth, requirePerfAnyPerm(['performance.manage']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body || {};
     const mode: 'create_only' | 'upsert' = body.mode === 'upsert' ? 'upsert' : 'create_only';
@@ -1874,26 +2083,42 @@ router.post('/roster/bulk-import', async (req: AuthenticatedRequest, res: Respon
 // Used by Live Performance Page
 // (Strictly NO fake or dummy employees)
 // ==========================================
-router.get(['/employees', '/live'], async (req: Request, res: Response) => {
+router.get(['/employees', '/live'], requirePerfAuth, requirePerfAnyPerm(['performance.live.view', 'performance.view', 'performance.view_department', 'performance.view_self', 'menu.workforce']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await getDb();
     const period = (req.query.period as string) || 'today';
+    const deptScope = resolveUserDepartmentScope(req);
 
-    // 1. Fetch active employees from performance_employees roster
+    // 1. Fetch active employees from performance_employees roster (scoped by role)
+    const empParams: any[] = [];
+    let empWhere = `WHERE is_active = TRUE`;
+    if (deptScope.restricted) {
+      if (deptScope.isSelfOnly && deptScope.employeeId) {
+        empParams.push(deptScope.employeeId);
+        empWhere += ` AND UPPER(TRIM(emp_id)) = UPPER(TRIM($${empParams.length}))`;
+      } else if (deptScope.departmentName) {
+        empParams.push(deptScope.departmentName);
+        empWhere += ` AND LOWER(TRIM(COALESCE(department, ''))) = LOWER(TRIM($${empParams.length}))`;
+      } else {
+        empWhere += ` AND 1=0`;
+      }
+    }
+
     let employeesRes = await db.query(`
       SELECT
         id,
         emp_id,
         first_name,
         last_name,
+        hardware_id,
         department,
         designation,
         is_active,
         created_at
       FROM performance_employees
-      WHERE is_active = TRUE
+      ${empWhere}
       ORDER BY id ASC
-    `);
+    `, empParams);
 
     let activeEmployees = employeesRes.rows || [];
 
@@ -1910,15 +2135,15 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
       });
     }
 
-    // 2. Aggregate stats from employee_performance_events (and work_completion_events)
+    // 2. Aggregate stats from employee_performance_events (excluding isolated test-mode pings)
     const statsQuery = `
       SELECT
         emp_id,
-        COUNT(*)::int AS total_count,
-        COUNT(*) FILTER (WHERE event_timestamp >= CURRENT_DATE)::int AS today_count,
-        COUNT(*) FILTER (WHERE event_timestamp >= DATE_TRUNC('week', CURRENT_DATE))::int AS week_count,
-        COUNT(*) FILTER (WHERE event_timestamp >= DATE_TRUNC('month', CURRENT_DATE))::int AS month_count,
-        MAX(event_timestamp) AS last_event_timestamp
+        COUNT(*) FILTER (WHERE UPPER(COALESCE(source, '')) <> 'TEST_MODE')::int AS total_count,
+        COUNT(*) FILTER (WHERE event_timestamp >= CURRENT_DATE AND UPPER(COALESCE(source, '')) <> 'TEST_MODE')::int AS today_count,
+        COUNT(*) FILTER (WHERE event_timestamp >= DATE_TRUNC('week', CURRENT_DATE) AND UPPER(COALESCE(source, '')) <> 'TEST_MODE')::int AS week_count,
+        COUNT(*) FILTER (WHERE event_timestamp >= DATE_TRUNC('month', CURRENT_DATE) AND UPPER(COALESCE(source, '')) <> 'TEST_MODE')::int AS month_count,
+        MAX(event_timestamp) FILTER (WHERE UPPER(COALESCE(source, '')) <> 'TEST_MODE') AS last_event_timestamp
       FROM employee_performance_events
       GROUP BY emp_id
     `;
@@ -1938,6 +2163,7 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
         device_id AS last_device_id,
         event_timestamp
       FROM employee_performance_events
+      WHERE UPPER(COALESCE(source, '')) <> 'TEST_MODE'
       ORDER BY emp_id, event_timestamp DESC
     `;
     let latestSourceMap = new Map<string, any>();
@@ -1948,9 +2174,73 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
       }
     } catch {}
 
+    // 2b. Phase 3: Active assignment, work-cycle status, & latest cycle duration per employee (fail-safe for minimal mocks)
+    const activeAssignMap = new Map<number, any>();
+    const workSessionMap = new Map<number, any>();
+    const latestHwEventMap = new Map<number, any>();
+    try {
+      const empDbIds = activeEmployees.map((u: any) => Number(u.id)).filter((n: number) => Number.isInteger(n) && n > 0);
+      if (empDbIds.length > 0) {
+        const assignRes = await db.query(
+          `SELECT a.*, mo.operation_code, mo.name AS operation_name
+           FROM employee_operation_assignments a
+           LEFT JOIN manufacturing_operations mo ON mo.id = a.operation_id
+           WHERE a.employee_id = ANY($1::int[])
+             AND a.status IN ('active', 'completed')
+           ORDER BY CASE WHEN a.status = 'active' THEN 0 ELSE 1 END, a.start_at DESC, a.id DESC`,
+          [empDbIds]
+        );
+        for (const row of assignRes.rows || []) {
+          const eid = Number(row.employee_id);
+          if (!eid || (!row.operation_id && !row.assignment_code)) continue;
+          if (!activeAssignMap.has(eid)) {
+            activeAssignMap.set(eid, row);
+          }
+        }
+
+        const sessRes = await db.query(
+          `SELECT *
+           FROM task_time_sessions
+           WHERE employee_id = ANY($1::int[])
+           ORDER BY CASE WHEN status = 'running' THEN 0 WHEN status = 'paused' THEN 1 ELSE 2 END, id DESC`,
+          [empDbIds]
+        ).catch(() => ({ rows: [] }));
+        const sessionsByEmp = new Map<number, any[]>();
+        for (const s of sessRes.rows || []) {
+          const eid = Number(s.employee_id);
+          if (!sessionsByEmp.has(eid)) sessionsByEmp.set(eid, []);
+          sessionsByEmp.get(eid)!.push(s);
+        }
+        for (const [eid, list] of sessionsByEmp.entries()) {
+          const assign = activeAssignMap.get(eid);
+          const relevant = assign ? list.filter((s) => !s.assignment_id || Number(s.assignment_id) === Number(assign.id)) : list;
+          const activeOrLatest = relevant.find((s) => s.status === 'running' || s.status === 'paused') || relevant[0] || null;
+          const latestDone = relevant.find((s) => s.status === 'completed') || null;
+          workSessionMap.set(eid, { activeOrLatest, latestDone });
+        }
+
+        const hwEvRes = await db.query(
+          `SELECT DISTINCT ON (employee_id)
+             employee_id, event_timestamp, actual_duration_seconds, led_indicator, source, device_id, hardware_id
+           FROM hardware_production_events
+           WHERE employee_id = ANY($1::int[])
+             AND processing_status IN ('accepted', 'resolved_accepted')
+             AND COALESCE(is_test_event, FALSE) = FALSE
+           ORDER BY employee_id, event_timestamp DESC, id DESC`,
+          [empDbIds]
+        ).catch(() => ({ rows: [] }));
+        for (const h of hwEvRes.rows || []) {
+          if (h.employee_id) latestHwEventMap.set(Number(h.employee_id), h);
+        }
+      }
+    } catch {}
+
     const enriched = activeEmployees.map((u: any) => {
       const stats = statsMap.get(u.emp_id);
       const latest = latestSourceMap.get(u.emp_id);
+      const assign = activeAssignMap.get(Number(u.id)) || null;
+      const sessInfo = workSessionMap.get(Number(u.id)) || { activeOrLatest: null, latestDone: null };
+      const latestHw = latestHwEventMap.get(Number(u.id)) || null;
 
       const todayCount = stats ? Number(stats.today_count) : 0;
       const weekCount = stats ? Number(stats.week_count) : 0;
@@ -1962,13 +2252,55 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
       if (period === 'month') periodCount = monthCount;
       if (period === 'all') periodCount = totalCount;
 
-      const lastTimestamp = stats?.last_event_timestamp ? new Date(stats.last_event_timestamp).toISOString() : null;
+      const lastHwTs = latestHw?.event_timestamp ? new Date(latestHw.event_timestamp).toISOString() : null;
+      const lastStatsTs = stats?.last_event_timestamp ? new Date(stats.last_event_timestamp).toISOString() : null;
+      const lastTimestamp =
+        lastHwTs && lastStatsTs
+          ? new Date(lastHwTs).getTime() >= new Date(lastStatsTs).getTime()
+            ? lastHwTs
+            : lastStatsTs
+          : lastHwTs || lastStatsTs;
       const displayName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || `Employee #${u.emp_id}`;
+
+      const assignedQty = assign
+        ? assign.assigned_qty !== undefined && assign.assigned_qty !== null
+          ? Number(assign.assigned_qty)
+          : assign.daily_target !== undefined && assign.daily_target !== null
+          ? Number(assign.daily_target)
+          : null
+        : null;
+      const completedQty = assign ? Number(assign.completed_qty || 0) : null;
+      const remainingQty = assign
+        ? assign.remaining_qty !== undefined && assign.remaining_qty !== null
+          ? Number(assign.remaining_qty)
+          : assignedQty !== null
+          ? Math.max(0, Number((assignedQty - (completedQty || 0)).toFixed(4)))
+          : null
+        : null;
+
+      let workStatus: string = 'unassigned';
+      if (assign) {
+        if (assign.status === 'completed') {
+          workStatus = 'completed';
+        } else if (sessInfo.activeOrLatest?.status) {
+          workStatus = sessInfo.activeOrLatest.status;
+        } else {
+          workStatus = 'not_started';
+        }
+      }
+
+      const latestCycleDurationSeconds =
+        latestHw?.actual_duration_seconds !== undefined && latestHw?.actual_duration_seconds !== null
+          ? Number(latestHw.actual_duration_seconds)
+          : sessInfo.latestDone
+          ? Number(sessInfo.latestDone.actual_productive_seconds ?? sessInfo.latestDone.accumulated_active_seconds ?? 0)
+          : null;
 
       return {
         id: u.id,
         emp_id: u.emp_id,
         employee_id: u.emp_id,
+        hardware_id: u.hardware_id || assign?.hardware_id || null,
         first_name: u.first_name || '',
         last_name: u.last_name || '',
         name: displayName,
@@ -1982,8 +2314,18 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
         total_count: totalCount,
         period_count: periodCount,
         last_event_timestamp: lastTimestamp,
-        last_event_source: latest?.last_event_source || null,
-        last_device_id: latest?.last_device_id || null,
+        last_event_source: latestHw?.source || latest?.last_event_source || null,
+        last_device_id: latestHw?.device_id || latestHw?.hardware_id || latest?.last_device_id || null,
+        assignment_id: assign ? Number(assign.id) : null,
+        assignment_code: assign?.assignment_code || null,
+        assignment_status: assign?.status || null,
+        assigned_operation_code: assign?.operation_code || null,
+        assigned_operation_name: assign?.operation_name || null,
+        assigned_qty: assignedQty,
+        completed_qty: completedQty !== null ? completedQty : periodCount,
+        remaining_qty: remainingQty,
+        work_status: workStatus,
+        latest_cycle_duration_seconds: latestCycleDurationSeconds,
       };
     });
 
@@ -2024,13 +2366,30 @@ router.get(['/employees', '/live'], async (req: Request, res: Response) => {
 // ==========================================
 // 4. SUMMARY STATS FOR DASHBOARD / LIVE
 // ==========================================
-router.get('/summary', async (req: Request, res: Response) => {
+router.get('/summary', requirePerfAuth, requirePerfAnyPerm(['performance.live.view', 'performance.view', 'performance.view_department', 'performance.view_self', 'menu.workforce']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await getDb();
+    const deptScope = resolveUserDepartmentScope(req);
+    const scopeParams: any[] = [];
+    let empScopeCond = '1=1';
+    if (deptScope.restricted) {
+      if (deptScope.isSelfOnly && deptScope.employeeId) {
+        scopeParams.push(deptScope.employeeId);
+        empScopeCond = `UPPER(TRIM(p.emp_id)) = UPPER(TRIM($${scopeParams.length}))`;
+      } else if (deptScope.departmentName) {
+        scopeParams.push(deptScope.departmentName);
+        empScopeCond = `LOWER(TRIM(COALESCE(p.department, ''))) = LOWER(TRIM($${scopeParams.length}))`;
+      } else {
+        empScopeCond = '1=0';
+      }
+    }
 
     let totalRoster = 0;
     try {
-      const rosterCount = await db.query('SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE is_active = TRUE');
+      const rosterCount = await db.query(
+        `SELECT COUNT(*)::int AS cnt FROM performance_employees p WHERE p.is_active = TRUE AND ${empScopeCond}`,
+        scopeParams
+      );
       totalRoster = Number(rosterCount.rows[0]?.cnt || 0);
     } catch {}
 
@@ -2039,12 +2398,15 @@ router.get('/summary', async (req: Request, res: Response) => {
       const statsRes = await db.query(`
         SELECT
           COUNT(*)::int AS today_events,
-          COUNT(*) FILTER (WHERE source = 'HARDWARE')::int AS today_hardware_events,
-          COUNT(*) FILTER (WHERE source = 'SIMULATED')::int AS today_simulated_events,
-          COUNT(DISTINCT emp_id) FILTER (WHERE event_timestamp >= CURRENT_DATE)::int AS active_today_employees
-        FROM employee_performance_events
-        WHERE event_timestamp >= CURRENT_DATE
-      `);
+          COUNT(*) FILTER (WHERE e.source = 'HARDWARE')::int AS today_hardware_events,
+          COUNT(*) FILTER (WHERE e.source = 'SIMULATED')::int AS today_simulated_events,
+          COUNT(DISTINCT e.emp_id) FILTER (WHERE e.event_timestamp >= CURRENT_DATE)::int AS active_today_employees
+        FROM employee_performance_events e
+        LEFT JOIN performance_employees p ON e.emp_id = p.emp_id
+        WHERE e.event_timestamp >= CURRENT_DATE
+          AND COALESCE(e.source, '') <> 'TEST_MODE'
+          AND ${empScopeCond}
+      `, scopeParams);
       statsRow = statsRes.rows[0] || {};
     } catch {}
 
@@ -2054,9 +2416,10 @@ router.get('/summary', async (req: Request, res: Response) => {
         SELECT e.*, p.first_name, p.last_name, p.department
         FROM employee_performance_events e
         LEFT JOIN performance_employees p ON e.emp_id = p.emp_id
+        WHERE COALESCE(e.source, '') <> 'TEST_MODE' AND ${empScopeCond}
         ORDER BY e.event_timestamp DESC
         LIMIT 1
-      `);
+      `, scopeParams);
 
       const latest = (latestRes.rows[0] || null) as any;
       if (latest) {
@@ -2091,16 +2454,20 @@ router.get('/summary', async (req: Request, res: Response) => {
 
 // ==========================================
 // 5. SIMULATE HARDWARE TEST EVENT (POPUP ONLY)
-// Records exactly one SIMULATED event
+// Records isolated TEST_MODE (when test_mode: true) or SIMULATED event
 // ==========================================
-router.post(['/events/simulate', '/simulate', '/work-completion/simulate'], async (req: AuthenticatedRequest, res: Response) => {
+router.post(['/events/simulate', '/simulate', '/work-completion/simulate'], requirePerfAuth, requirePerfAnyPerm(['performance.hardware_test', 'performance.simulate']), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { employee_id, emp_id, idempotency_key, notes } = req.body;
+    const { employee_id, emp_id, idempotency_key, notes, test_mode } = req.body;
+    const isTestMode = Boolean(test_mode);
     const targetEmpId = emp_id || employee_id;
 
     if (!targetEmpId) {
       return res.status(400).json({
         success: false,
+        led_indicator: 'red',
+        led_reason: 'employee_id or emp_id is required to record a work completion event.',
+        db_committed: false,
         message: 'employee_id or emp_id is required to record a work completion event.',
       });
     }
@@ -2116,15 +2483,42 @@ router.post(['/events/simulate', '/simulate', '/work-completion/simulate'], asyn
     if (!empRes.rows || empRes.rows.length === 0) {
       return res.status(404).json({
         success: false,
+        led_indicator: 'red',
+        led_reason: `Employee with ID "${targetEmpId}" not found in performance roster.`,
+        db_committed: false,
         message: `Employee with ID "${targetEmpId}" not found in performance roster.`,
       });
     }
 
     const employee = empRes.rows[0];
+    const deptScope = resolveUserDepartmentScope(req);
+    if (deptScope.restricted) {
+      if (deptScope.isSelfOnly && (!deptScope.employeeId || String(employee.emp_id).toUpperCase() !== deptScope.employeeId.toUpperCase())) {
+        return res.status(403).json({
+          success: false,
+          led_indicator: 'red',
+          led_reason: 'Forbidden: You are not authorized to simulate hardware events for another employee.',
+          db_committed: false,
+          message: 'Forbidden: You are not authorized to simulate hardware events for another employee.',
+        });
+      }
+      if (!deptScope.isSelfOnly && (!deptScope.departmentName || String(employee.department || '').trim().toLowerCase() !== deptScope.departmentName.toLowerCase())) {
+        return res.status(403).json({
+          success: false,
+          led_indicator: 'red',
+          led_reason: 'Forbidden: You are only authorized to test hardware for employees in your assigned department.',
+          db_committed: false,
+          message: 'Forbidden: You are only authorized to test hardware for employees in your assigned department.',
+        });
+      }
+    }
 
     if (!employee.is_active) {
       return res.status(400).json({
         success: false,
+        led_indicator: 'red',
+        led_reason: `Employee "${employee.emp_id}" is currently inactive.`,
+        db_committed: false,
         message: `Employee "${employee.emp_id}" is currently inactive. Please reactivate them in Employee Registration before recording work events.`,
       });
     }
@@ -2141,61 +2535,86 @@ router.post(['/events/simulate', '/simulate', '/work-completion/simulate'], asyn
           message: 'Event already recorded (idempotent duplicate recognized)',
           data: existing.rows[0],
           is_duplicate: true,
+          is_test_event: isTestMode || existing.rows[0].source === 'TEST_MODE',
+          led_indicator: 'green',
+          led_reason: 'Idempotent replay confirmed.',
+          db_committed: true,
         });
       }
     }
 
-    // Cooldown check (configurable via WORK_EVENT_COOLDOWN_SECONDS)
-    const cooldownSecs = parseInt(process.env.WORK_EVENT_COOLDOWN_SECONDS || '0', 10);
+    // Cooldown check (configurable via WORK_EVENT_COOLDOWN_SECONDS) — skipped for isolated hardware test diagnostics
+    const cooldownSecs = isTestMode ? 0 : parseInt(process.env.WORK_EVENT_COOLDOWN_SECONDS || '0', 10);
     if (cooldownSecs > 0) {
       const recent = await db.query(
         `SELECT event_timestamp FROM employee_performance_events
-         WHERE emp_id = $1 AND event_timestamp >= NOW() - INTERVAL '${cooldownSecs} seconds'
+         WHERE emp_id = $1 AND COALESCE(source, '') <> 'TEST_MODE' AND event_timestamp >= NOW() - INTERVAL '${cooldownSecs} seconds'
          ORDER BY event_timestamp DESC LIMIT 1`,
         [employee.emp_id]
       );
       if (recent.rows && recent.rows.length > 0) {
         return res.status(429).json({
           success: false,
+          led_indicator: 'red',
+          led_reason: `Event cooldown active (${cooldownSecs}s).`,
+          db_committed: false,
           message: `Event cooldown active. Please wait ${cooldownSecs} seconds between consecutive work-completion events for this employee.`,
         });
       }
     }
 
     const recordedBy = req.user?.id || null;
-    const finalKey = idempotency_key || `sim_${employee.emp_id}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const finalKey = idempotency_key || `${isTestMode ? 'test' : 'sim'}_${employee.emp_id}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const sourceVal = isTestMode ? 'TEST_MODE' : 'SIMULATED';
+    const deviceLabel = isTestMode ? (employee.hardware_id || 'TEST-TERMINAL') : 'SIMULATOR-MODAL';
+    const defaultNote = isTestMode
+      ? 'Isolated hardware test trigger (official production & completed_qty untouched)'
+      : 'Simulated via Test Hardware Modal';
 
     // Insert into employee_performance_events
     const insertRes = await db.query(
       `INSERT INTO employee_performance_events
        (emp_id, event_timestamp, created_at, source, device_id, idempotency_key, recorded_by_user_id, notes)
-       VALUES ($1, NOW(), NOW(), 'SIMULATED', 'SIMULATOR-MODAL', $2, $3, $4)
+       VALUES ($1, NOW(), NOW(), $2, $3, $4, $5, $6)
        RETURNING *`,
-      [employee.emp_id, finalKey, recordedBy, notes || 'Simulated via Test Hardware Modal']
+      [employee.emp_id, sourceVal, deviceLabel, finalKey, recordedBy, notes || defaultNote]
     );
 
     const newEvent = insertRes.rows[0];
 
-    // Maintain legacy sync to work_completion_events if table exists
-    try {
-      await db.query(
-        `INSERT INTO work_completion_events
-         (employee_id, event_timestamp, created_at, source, device_id, idempotency_key, recorded_by_user_id, notes)
-         VALUES ($1, NOW(), NOW(), 'SIMULATED', 'SIMULATOR-MODAL', $2, $3, $4)
-         ON CONFLICT (idempotency_key) DO NOTHING`,
-        [employee.id, finalKey, recordedBy, notes || 'Simulated via Test Hardware Modal']
-      );
-    } catch {}
+    // Maintain legacy sync to work_completion_events ONLY when not isolated test mode
+    if (!isTestMode) {
+      try {
+        await db.query(
+          `INSERT INTO work_completion_events
+           (employee_id, event_timestamp, created_at, source, device_id, idempotency_key, recorded_by_user_id, notes)
+           VALUES ($1, NOW(), NOW(), 'SIMULATED', 'SIMULATOR-MODAL', $2, $3, $4)
+           ON CONFLICT (idempotency_key) DO NOTHING`,
+          [employee.id, finalKey, recordedBy, notes || defaultNote]
+        );
+      } catch {}
+    }
 
-    // Broadcast SSE in real-time to all live clients
-    broadcastWorkEvent(newEvent, employee);
+    // Broadcast SSE in real-time to all live clients (tagged with is_test_event when test_mode is true)
+    broadcastWorkEvent(
+      { ...newEvent, is_test_event: isTestMode, hardware_id: employee.hardware_id || deviceLabel },
+      employee
+    );
 
     const empDisplayName = `${employee.first_name} ${employee.last_name}`.trim();
 
     res.status(201).json({
       success: true,
-      message: `Work-completion event successfully recorded for ${empDisplayName}.`,
-      data: newEvent,
+      is_test_event: isTestMode,
+      led_indicator: 'green',
+      led_reason: isTestMode
+        ? `Hardware connection verified in Test Mode for ${empDisplayName} (${employee.hardware_id || deviceLabel}). Official production counts unchanged.`
+        : `Simulated event committed for ${empDisplayName}.`,
+      db_committed: true,
+      message: isTestMode
+        ? `Hardware connection test passed for ${empDisplayName} (isolated TEST_MODE — real completed_qty & work cycles untouched).`
+        : `Work-completion event successfully recorded for ${empDisplayName}.`,
+      data: { ...newEvent, is_test_event: isTestMode, hardware_id: employee.hardware_id || deviceLabel },
     });
   } catch (err: any) {
     console.error('Error recording simulated work event:', err);
@@ -2221,6 +2640,9 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
     if (!tokenValid) {
       return res.status(401).json({
         success: false,
+        led_indicator: 'red',
+        led_reason: 'Unauthorized hardware device. Invalid or missing x-device-token.',
+        db_committed: false,
         message: 'Unauthorized hardware device. Invalid or missing x-device-token.',
       });
     }
@@ -2237,9 +2659,11 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
       production_order_id,
       workstation,
       quantity,
+      sequence_number,
       timestamp,
       idempotency_key,
       notes,
+      test_mode,
     } = req.body;
     const targetEmpId = emp_id || employee_id;
     const targetHardwareId = (hardware_id || (!targetEmpId ? device_id : '') || '').toString().trim();
@@ -2247,12 +2671,15 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
     if (!targetEmpId && !targetHardwareId) {
       return res.status(400).json({
         success: false,
+        led_indicator: 'red',
+        led_reason: 'hardware_id, device_id, emp_id, or employee_id is required.',
+        db_committed: false,
         message: 'hardware_id, device_id, emp_id, or employee_id is required.',
       });
     }
 
-    // Attempt full Operation-Based Hardware Ingestion pipeline (idempotency, debounce, active assignment,
-    // historical standard snapshot, supervisor exception queue, and atomic WIP update).
+    // Attempt full Operation-Based Hardware Ingestion pipeline (idempotency, double-touch bounce protection,
+    // strict Phase 2 active-work gating, cycle duration calculation, atomic +1 unit, next-cycle auto-start, and WIP update).
     // Falls back cleanly to legacy flow if migration 004 has not yet been applied.
     try {
       const opResult = await processHardwareButtonEvent({
@@ -2267,9 +2694,11 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
         operation_id: operation_id ? Number(operation_id) : undefined,
         production_order_id: production_order_id ? Number(production_order_id) : undefined,
         workstation,
-        quantity: quantity ? Number(quantity) : 1,
+        quantity: quantity !== undefined && quantity !== null ? Number(quantity) : 1,
+        sequence_number: sequence_number !== undefined && sequence_number !== null ? Number(sequence_number) : undefined,
         timestamp,
-        source: 'HARDWARE',
+        source: test_mode ? 'TEST_MODE' : 'HARDWARE',
+        test_mode: Boolean(test_mode),
         notes,
       });
       return res.status(opResult.httpStatus).json({
@@ -2278,10 +2707,19 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
         data: opResult.data,
         is_duplicate: opResult.is_duplicate,
         exception_queued: opResult.exception_queued,
+        led_indicator: opResult.led_indicator,
+        led_reason: opResult.led_reason,
+        db_committed: opResult.db_committed,
       });
     } catch (opErr: any) {
       if (opErr?.code !== '42P01') {
-        throw opErr;
+        return res.status(500).json({
+          success: false,
+          led_indicator: 'red',
+          led_reason: opErr?.message || 'Failed to commit hardware event.',
+          db_committed: false,
+          message: 'Failed to process hardware event.',
+        });
       }
       // Migration 004 tables not created yet -> continue with legacy handler below
     }
@@ -2377,7 +2815,7 @@ router.post('/events/hardware', async (req: Request, res: Response) => {
 // ==========================================
 // 7. PERFORMANCE REPORTS AGGREGATION
 // ==========================================
-router.get('/reports', async (req: Request, res: Response) => {
+router.get('/reports', requirePerfAuth, requirePerfAnyPerm(['performance.reports.view', 'performance.view', 'performance.view_department', 'operations.performance.view', 'reports.employee_performance.view', 'dashboard.employee_performance.view', 'menu.reports']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const {
       period = 'daily',
@@ -2392,6 +2830,14 @@ router.get('/reports', async (req: Request, res: Response) => {
     const db = await getDb();
     const shouldIncludeSimulated = include_simulated === 'true';
     const filterEmp = (emp_id || employee_id) as string;
+    const deptScope = resolveUserDepartmentScope(req);
+    if (deptScope.restricted && deptScope.departmentName && department && department !== 'all' && String(department).trim().toLowerCase() !== deptScope.departmentName.toLowerCase()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You are only authorized to view reports for your assigned department.',
+      });
+    }
+    const effectiveDept = deptScope.restricted ? deptScope.departmentName : (department && department !== 'all' ? String(department).trim() : null);
 
     // Date boundary
     let dateFilter = `e.event_timestamp >= CURRENT_DATE`;
@@ -2442,7 +2888,7 @@ router.get('/reports', async (req: Request, res: Response) => {
     // Source filtering: by default, official reports exclude simulated events
     const sourceFilter = shouldIncludeSimulated ? '1=1' : `e.source = 'HARDWARE'`;
 
-    // Strictly parameterized employee filter (eliminates SQL injection)
+    // Strictly parameterized employee + department scope filter (eliminates SQL injection)
     const breakdownParams = [...currParams];
     let employeeFilterCurr = '1=1';
     let employeeFilterPrev = '1=1';
@@ -2453,11 +2899,40 @@ router.get('/reports', async (req: Request, res: Response) => {
       prevParams.push(cleanEmp);
       employeeFilterPrev = `e.emp_id = $${prevParams.length}`;
     }
+    if (deptScope.restricted) {
+      if (deptScope.isSelfOnly && deptScope.employeeId) {
+        currParams.push(deptScope.employeeId);
+        employeeFilterCurr += ` AND UPPER(TRIM(e.emp_id)) = UPPER(TRIM($${currParams.length}))`;
+        prevParams.push(deptScope.employeeId);
+        employeeFilterPrev += ` AND UPPER(TRIM(e.emp_id)) = UPPER(TRIM($${prevParams.length}))`;
+      } else if (effectiveDept) {
+        currParams.push(effectiveDept);
+        employeeFilterCurr += ` AND EXISTS (SELECT 1 FROM performance_employees pe WHERE pe.emp_id = e.emp_id AND LOWER(TRIM(COALESCE(pe.department, ''))) = LOWER(TRIM($${currParams.length})))`;
+        prevParams.push(effectiveDept);
+        employeeFilterPrev += ` AND EXISTS (SELECT 1 FROM performance_employees pe WHERE pe.emp_id = e.emp_id AND LOWER(TRIM(COALESCE(pe.department, ''))) = LOWER(TRIM($${prevParams.length})))`;
+      } else {
+        employeeFilterCurr += ` AND 1=0`;
+        employeeFilterPrev += ` AND 1=0`;
+      }
+    } else if (effectiveDept) {
+      currParams.push(effectiveDept);
+      employeeFilterCurr += ` AND EXISTS (SELECT 1 FROM performance_employees pe WHERE pe.emp_id = e.emp_id AND LOWER(TRIM(COALESCE(pe.department, ''))) = LOWER(TRIM($${currParams.length})))`;
+      prevParams.push(effectiveDept);
+      employeeFilterPrev += ` AND EXISTS (SELECT 1 FROM performance_employees pe WHERE pe.emp_id = e.emp_id AND LOWER(TRIM(COALESCE(pe.department, ''))) = LOWER(TRIM($${prevParams.length})))`;
+    }
 
     // Total registered employees count
     let totalRegistered = 0;
     try {
-      const regRes = await db.query(`SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE is_active = TRUE`);
+      const regParams: any[] = [];
+      let regSql = `SELECT COUNT(*)::int AS cnt FROM performance_employees WHERE is_active = TRUE`;
+      if (deptScope.restricted && !effectiveDept && !deptScope.isSelfOnly) {
+        regSql += ` AND 1=0`;
+      } else if (effectiveDept) {
+        regParams.push(effectiveDept);
+        regSql += ` AND LOWER(TRIM(COALESCE(department, ''))) = LOWER(TRIM($${regParams.length}))`;
+      }
+      const regRes = await db.query(regSql, regParams);
       totalRegistered = Number(regRes.rows[0]?.cnt || 0);
     } catch {}
 
@@ -2567,9 +3042,19 @@ router.get('/reports', async (req: Request, res: Response) => {
         rosterParams.push(String(filterEmp).trim());
         rosterQuery += ` AND emp_id = $${rosterParams.length}`;
       }
-      if (department && department !== 'all') {
-        rosterParams.push(String(department).trim());
-        rosterQuery += ` AND LOWER(department) = LOWER($${rosterParams.length})`;
+      if (deptScope.restricted) {
+        if (deptScope.isSelfOnly && deptScope.employeeId) {
+          rosterParams.push(deptScope.employeeId);
+          rosterQuery += ` AND UPPER(TRIM(emp_id)) = UPPER(TRIM($${rosterParams.length}))`;
+        } else if (effectiveDept) {
+          rosterParams.push(effectiveDept);
+          rosterQuery += ` AND LOWER(TRIM(COALESCE(department, ''))) = LOWER(TRIM($${rosterParams.length}))`;
+        } else {
+          rosterQuery += ` AND 1=0`;
+        }
+      } else if (effectiveDept) {
+        rosterParams.push(effectiveDept);
+        rosterQuery += ` AND LOWER(TRIM(COALESCE(department, ''))) = LOWER(TRIM($${rosterParams.length}))`;
       }
       rosterQuery += ` ORDER BY emp_id ASC`;
       const rRes = await db.query(rosterQuery, rosterParams);
@@ -2704,7 +3189,7 @@ router.get('/reports', async (req: Request, res: Response) => {
 // ==========================================
 // 8. CSV EXPORT FOR PERFORMANCE REPORTS
 // ==========================================
-router.get('/reports/export', async (req: Request, res: Response) => {
+router.get('/reports/export', requirePerfAuth, requirePerfAnyPerm(['performance.export', 'reports.export.excel', 'operations.reports.export']), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const {
       period = 'daily',
@@ -2718,6 +3203,7 @@ router.get('/reports/export', async (req: Request, res: Response) => {
     const db = await getDb();
     const shouldIncludeSimulated = include_simulated === 'true';
     const filterEmp = (emp_id || employee_id) as string;
+    const deptScope = resolveUserDepartmentScope(req);
 
     const exportParams: any[] = [];
     let dateFilter = `e.event_timestamp >= CURRENT_DATE`;
@@ -2749,6 +3235,17 @@ router.get('/reports/export', async (req: Request, res: Response) => {
     if (filterEmp && filterEmp !== 'all') {
       exportParams.push(String(filterEmp).trim().slice(0, 64));
       empFilter = `e.emp_id = $${exportParams.length}`;
+    }
+    if (deptScope.restricted) {
+      if (deptScope.isSelfOnly && deptScope.employeeId) {
+        exportParams.push(deptScope.employeeId);
+        empFilter += ` AND UPPER(TRIM(e.emp_id)) = UPPER(TRIM($${exportParams.length}))`;
+      } else if (deptScope.departmentName) {
+        exportParams.push(deptScope.departmentName);
+        empFilter += ` AND LOWER(TRIM(COALESCE(p.department, ''))) = LOWER(TRIM($${exportParams.length}))`;
+      } else {
+        empFilter += ` AND 1=0`;
+      }
     }
 
     const rawRows = await db.query(`

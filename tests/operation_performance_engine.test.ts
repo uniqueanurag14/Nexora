@@ -274,6 +274,7 @@ test('Test 9: RBAC Scope Isolation (Company / Department / Self) & Zero-Seed Gua
     email: 'sup@nexora.local',
     role: 'department_supervisor',
     roles: ['department_supervisor'],
+    hasActiveRole: true,
     department: 'Stitching',
     employeeId: null,
     isSuperAdmin: false,
@@ -296,6 +297,7 @@ test('Test 9: RBAC Scope Isolation (Company / Department / Self) & Zero-Seed Gua
     email: 'emp42@nexora.local',
     role: 'employee',
     roles: ['employee'],
+    hasActiveRole: true,
     department: 'Stitching',
     employeeId: 'EMP-0042',
     isSuperAdmin: false,
@@ -308,6 +310,16 @@ test('Test 9: RBAC Scope Isolation (Company / Department / Self) & Zero-Seed Gua
   const ownSelf = await enforceOperationsScope(mockDb, selfAccess, undefined, 42);
   assert.equal(ownSelf.allowed, true);
   assert.equal(ownSelf.employeeId, 42);
+
+  // User with no active role assigned => DENIED even with own employeeId
+  const noRoleAccess: OperationsAccessContext = {
+    ...selfAccess,
+    role: '',
+    roles: [],
+    hasActiveRole: false,
+  };
+  const noRoleRes = await enforceOperationsScope(mockDb, noRoleAccess, undefined, 42);
+  assert.equal(noRoleRes.allowed, false);
 
   // Zero-Seed Migration Guard for Migrations 004, 005, and 006
   const m004 = NEXORA_MIGRATIONS.find((m) => m.version === '004_operation_performance_and_production_readiness');

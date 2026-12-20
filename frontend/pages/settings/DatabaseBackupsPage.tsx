@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   Database,
   Plus,
@@ -74,6 +75,7 @@ function formatScheduleSummary(s: any): string {
 
 export const DatabaseBackupsPage: React.FC<DatabaseBackupsPageProps> = () => {
   const { notify, user, hasPermission } = useAuth();
+  const { confirm } = useConfirm();
   const [activeTab, setActiveTab] = useState<BackupTab>('schedulers');
 
   const canManage = hasPermission('settings.backups.manage') || hasPermission('settings.backup') || user?.role === 'super_admin';
@@ -257,6 +259,17 @@ export const DatabaseBackupsPage: React.FC<DatabaseBackupsPageProps> = () => {
   };
 
   const handleToggleScheduler = async (s: any) => {
+    if (s.is_enabled) {
+      const confirmed = await confirm({
+        title: 'Disable Backup Schedule?',
+        message: `Are you sure you want to disable schedule "${s.name || s.id}"?`,
+        secondaryMessage: 'Automatic backups for this schedule will pause until you enable it again.',
+        confirmLabel: 'Yes, Disable',
+        cancelLabel: 'Cancel',
+        variant: 'warning',
+      });
+      if (!confirmed) return;
+    }
     const res = await api.backupAdmin.toggleScheduler(s.id, !s.is_enabled);
     if (res.success) {
       notify('success', res.message || 'Scheduler status updated.');
@@ -1246,7 +1259,7 @@ export const DatabaseBackupsPage: React.FC<DatabaseBackupsPageProps> = () => {
       {/* ================================================= */}
       {schedToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-2">Delete Backup Scheduler?</h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
               Removing scheduler <span className="font-bold text-slate-900 dark:text-slate-100">&ldquo;{schedToDelete.name}&rdquo;</span> will stop future scheduled runs. Previously created PostgreSQL backup archives, execution history, and audit logs will remain completely intact.
@@ -1265,7 +1278,7 @@ export const DatabaseBackupsPage: React.FC<DatabaseBackupsPageProps> = () => {
                 onClick={handleConfirmDeleteScheduler}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
               >
-                {isDeletingSched ? 'Deleting...' : 'Confirm Delete'}
+                {isDeletingSched ? 'Deleting...' : 'Yes, Delete'}
               </button>
             </div>
           </div>
@@ -1277,7 +1290,7 @@ export const DatabaseBackupsPage: React.FC<DatabaseBackupsPageProps> = () => {
       {/* ================================================= */}
       {showManualModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Run On-Demand PostgreSQL Backup</h3>
               <button onClick={() => setShowManualModal(false)} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">

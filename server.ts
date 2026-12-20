@@ -8,8 +8,8 @@ import fs from 'fs';
 import pg from 'pg';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
-import { store } from './server/store';
-import { emailService } from './server/emailService';
+import { store, deriveAccountStatus, SUPER_ADMIN_ONLY_PERMISSIONS, formatDepartmentCode } from './server/store';
+import { emailService, resolveConfiguredAppUrl } from './server/emailService';
 import { authService } from './server/authService';
 import {
   getActivePgPool,
@@ -34,6 +34,7 @@ import performanceRouter, {
   handleSseStream,
   getActiveSseClientCount,
   closeAllSseClients,
+  broadcastRbacUpdate,
 } from './server/performanceRoutes';
 import { healthMonitor } from './server/healthMonitor';
 import {
@@ -57,8 +58,10 @@ import { createErpRouter } from './server/erpRoutes';
 import { createOperationsPerformanceRouter } from './server/operationsPerformanceRoutes';
 import { createDashboardRouter } from './server/dashboardRoutes';
 import {
+  PRIORITY_MENU_SPECS,
   buildPrioritizedNavigationTree,
   buildFlattenedMenuCatalog,
+  getAllMenuCatalogEntries,
   resolveDashboardPersona,
 } from './shared/rbacNavigation';
 import {
@@ -143,6 +146,12 @@ const authEndpointLimiter = createRateLimiter({
   keyPrefix: 'auth',
   message: 'Too many authentication attempts. Please wait before trying again.',
 });
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 app.use('/api', globalApiLimiter);
 app.use('/api', sqliProbeMonitorMiddleware);
 app.use('/api', mutatingRouteAuditMiddleware);
@@ -167,6 +176,11 @@ export interface AuthenticatedRequest extends Request {
     email: string;
     username?: string;
     role: string;
+    roles?: string[];
+    permissions?: string[];
+    menus?: string[];
+    is_super_admin?: boolean;
+    has_active_role?: boolean;
     jti: string;
     session_id?: string;
   };
@@ -206,6 +220,18 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
         return res.status(401).json({ success: false, message: 'Account is locked. Please contact your administrator.' });
       }
     }
+
+    const liveActiveRoles = existingAccount
+      ? store.getUserActiveRoles(existingAccount)
+      : (decoded.role && store.getRoleByCode(decoded.role)?.is_active ? [decoded.role] : []);
+    const livePerms = existingAccount
+      ? store.getUserEffectivePermissions(existingAccount)
+      : (liveActiveRoles[0] ? store.getRolePermissions(liveActiveRoles[0]) : []);
+    const liveMenus = existingAccount
+      ? store.getUserEffectiveMenus(existingAccount)
+      : (liveActiveRoles[0] ? store.getRoleMenus(liveActiveRoles[0]) : []);
+    const isSuper = liveActiveRoles.includes('super_admin');
+
     if (decoded.jti) {
       const sessState = securityStore.isSessionActive(decoded.jti);
       if (!sessState.active) {
@@ -216,7 +242,12 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
         id: uid,
         email: decoded.sub,
         username: decoded.username,
-        role: decoded.role,
+        role: liveActiveRoles[0] || '',
+        roles: liveActiveRoles,
+        permissions: livePerms,
+        menus: liveMenus,
+        is_super_admin: isSuper,
+        has_active_role: liveActiveRoles.length > 0,
         jti: decoded.jti,
         session_id: sessState.session?.session_id,
       };
@@ -225,7 +256,12 @@ const authenticateToken = (req: AuthenticatedRequest, res: Response, next: NextF
         id: uid,
         email: decoded.sub,
         username: decoded.username,
-        role: decoded.role,
+        role: liveActiveRoles[0] || '',
+        roles: liveActiveRoles,
+        permissions: livePerms,
+        menus: liveMenus,
+        is_super_admin: isSuper,
+        has_active_role: liveActiveRoles.length > 0,
         jti: decoded.jti,
       };
     }
@@ -254,12 +290,27 @@ const requirePermission = (permissionCode: string) => {
     }
 
     const user = store.findUserById(req.user.id);
-    const isSuper = req.user.role === 'super_admin' || (user && user.roles && user.roles.includes('super_admin'));
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized: User account no longer exists.',
+      });
+    }
+    const activeRoles = store.getUserActiveRoles(user);
+
+    if (activeRoles.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No active role assigned. Contact your administrator.',
+      });
+    }
+
+    const isSuper = activeRoles.includes('super_admin');
     if (isSuper) {
       return next();
     }
 
-    const perms = user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(req.user.role);
+    const perms = store.getUserEffectivePermissions(user);
     const aliases = [permissionCode];
     if (permissionCode.endsWith('.edit')) aliases.push(permissionCode.replace('.edit', '.update'));
     if (permissionCode.endsWith('.update')) aliases.push(permissionCode.replace('.update', '.edit'));
@@ -268,9 +319,8 @@ const requirePermission = (permissionCode: string) => {
     if (permissionCode.startsWith('items.')) aliases.push(permissionCode.replace('items.', 'inventory.'));
     if (permissionCode.startsWith('warehouses.')) aliases.push(permissionCode.replace('warehouses.', 'inventory.'));
     if (permissionCode.startsWith('settings.') || permissionCode === 'settings') {
-      aliases.push('menu.settings');
       if (permissionCode.endsWith('.view')) aliases.push('settings.view');
-      if (permissionCode.endsWith('.edit') || permissionCode.endsWith('.reset')) aliases.push('settings.edit');
+      if (permissionCode.endsWith('.edit')) aliases.push('settings.edit');
     }
 
     const hasPerm =
@@ -284,7 +334,7 @@ const requirePermission = (permissionCode: string) => {
         user_email: req.user.email,
         action: 'ACCESS_DENIED',
         module: 'Authorization',
-        details: `Access denied to [${permissionCode}]. Assigned roles: ${(user?.roles || [req.user.role]).join(', ')}`,
+        details: `Access denied to [${permissionCode}]. Active roles: ${activeRoles.join(', ')}`,
         ip_address: dev.ipAddress,
       });
       auditService.log({
@@ -316,30 +366,113 @@ const requirePermission = (permissionCode: string) => {
   };
 };
 
-// Mount Performance Router WITH strict authentication & RBAC (preserving dedicated hardware token route & SSE token check)
-app.use('/api/performance', (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  if (req.path === '/events/hardware' || req.path === '/events/stream' || req.path === '/live/stream') {
-    return next();
+const hasAnyAllowedPermission = (req: AuthenticatedRequest, allowed: string[]): boolean => {
+  if (!req.user) return false;
+  const user = store.findUserById(req.user.id);
+  const activeRoles = user
+    ? store.getUserActiveRoles(user)
+    : (req.user.role && store.getRoleByCode(req.user.role)?.is_active ? [req.user.role] : []);
+  if (activeRoles.length === 0) return false;
+  if (activeRoles.includes('super_admin')) return true;
+  const perms = user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(activeRoles[0]);
+  return perms.includes('*') || allowed.some(p => perms.includes(p));
+};
+
+const checkStatusTogglePermission = (
+  req: AuthenticatedRequest,
+  res: Response,
+  modulePrefix: 'users' | 'roles' | 'departments',
+  enabling: boolean
+): boolean => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized: Authentication required.' });
+    return false;
   }
-  return authenticateToken(req, res, () => {
-    const isRead = req.method === 'GET' || req.method === 'HEAD';
-    const neededPerm = isRead ? 'performance.view' : 'performance.manage';
-    const user = store.findUserById(req.user!.id);
-    const isSuper = req.user!.role === 'super_admin' || (user?.roles || []).includes('super_admin');
-    if (isSuper) return next();
-    const perms = user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(req.user!.role);
-    const allowed = isRead
-      ? perms.includes('*') ||
-        perms.includes('performance.view') ||
-        perms.includes('performance.manage') ||
-        perms.includes('menu.performance')
-      : perms.includes('*') || perms.includes('performance.manage');
-    if (!allowed) {
-      return res.status(403).json({ success: false, message: `Forbidden: Missing required authorization [${neededPerm}].` });
+  const user = store.findUserById(req.user.id);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Unauthorized: User account no longer exists.' });
+    return false;
+  }
+  const activeRoles = store.getUserActiveRoles(user);
+  if (activeRoles.length === 0) {
+    res.status(403).json({ success: false, message: 'Forbidden: No active role assigned. Contact your administrator.' });
+    return false;
+  }
+  if (activeRoles.includes('super_admin')) return true;
+
+  const perms = store.getUserEffectivePermissions(user);
+  if (perms.includes('*')) return true;
+
+  const disablePerm = `${modulePrefix}.disable`;
+  const enablePerm = `${modulePrefix}.enable`;
+  const allowed = enabling
+    ? perms.includes(enablePerm) || (perms.includes(disablePerm) && !store.isPermissionExplicitlyDenied(user.id, enablePerm))
+    : perms.includes(disablePerm);
+
+  if (!allowed) {
+    res.status(403).json({
+      success: false,
+      message: `Forbidden: Missing required authorization [${enabling ? enablePerm : disablePerm}].`,
+    });
+    return false;
+  }
+  return true;
+};
+
+const getMergedRoleTypeOptions = async (): Promise<string[]> => {
+  const seen = new Map<string, string>();
+  const addVal = (raw?: string | null) => {
+    const cleaned = typeof raw === 'string' ? raw.trim() : '';
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) seen.set(key, cleaned);
+  };
+  for (const opt of store.getRoleTypeOptions()) addVal(opt);
+  const db = await getActivePgPool().catch(() => null);
+  if (db) {
+    try {
+      const rRes: any = await db.query(
+        `SELECT DISTINCT role_type FROM roles WHERE role_type IS NOT NULL AND TRIM(role_type) <> ''`
+      );
+      for (const row of rRes.rows || []) addVal(row.role_type);
+    } catch {
+      // Ignore if column not yet migrated
     }
-    next();
-  });
-}, performanceRouter);
+    try {
+      const uRes: any = await db.query(
+        `SELECT DISTINCT role_type FROM users WHERE role_type IS NOT NULL AND TRIM(role_type) <> ''`
+      );
+      for (const row of uRes.rows || []) addVal(row.role_type);
+    } catch {
+      // Ignore if column not yet migrated
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+};
+
+const parseReportsToUserId = (
+  raw: unknown,
+  selfUserId?: number
+): { value: number | null; error?: string; summary?: { id: number; name: string; email: string; department: string } | null } => {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { value: null, summary: null };
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num <= 0) {
+    return { value: null, error: 'Selected reporting person is invalid.' };
+  }
+  if (selfUserId !== undefined && num === selfUserId) {
+    return { value: null, error: 'A user cannot report to themselves.' };
+  }
+  const summary = store.resolveUserSummary(num);
+  if (!summary) {
+    return { value: null, error: 'Selected reporting person was not found.' };
+  }
+  return { value: num, summary };
+};
+
+// Mount Performance Router (per-route authentication, RBAC, department scope, and hardware test gating enforced inside performanceRoutes)
+app.use('/api/performance', performanceRouter);
 
 // Unified Single-Domain Server-Sent Events Endpoint (https://domain/api/events)
 app.get('/api/events', handleSseStream);
@@ -663,7 +796,50 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     }
   }
 
-  if (!user.is_active) {
+  const loginAccountStatus = deriveAccountStatus(user);
+  if (loginAccountStatus === 'pending_activation') {
+    await securityStore.recordLoginEvent({
+      user_id: user.id,
+      username: user.username,
+      email: user.email,
+      user_role: user.role,
+      session_id: null,
+      event_type: 'LOGIN_FAILED',
+      login_status: 'PENDING_ACTIVATION',
+      failure_reason: 'Account pending activation',
+      ip_address: ip,
+      device_id: devCtx.deviceId,
+      device_name: devCtx.deviceName,
+      device_type: devCtx.deviceType,
+      os_name: devCtx.osName,
+      os_version: devCtx.osVersion,
+      browser_name: devCtx.browserName,
+      browser_version: devCtx.browserVersion,
+      user_agent: devCtx.userAgent,
+      client_source: devCtx.clientSource,
+      verified_machine_name: devCtx.verifiedMachineName,
+      is_new_device: false,
+      is_suspicious: false,
+      login_at: new Date().toISOString(),
+      logout_at: null,
+    });
+    store.logAudit({
+      user_id: user.id,
+      user_email: user.email,
+      username: user.username,
+      action: 'LOGIN_BLOCKED_PENDING_ACTIVATION',
+      module: 'Authentication',
+      details: `Sign-in rejected: Account ${user.email} is awaiting activation.`,
+      ip_address: ip,
+    });
+    return res.status(403).json({
+      success: false,
+      code: 'ACCOUNT_PENDING_ACTIVATION',
+      message: 'Your account is pending activation. Please open the activation link sent to your email and set your password first.',
+    });
+  }
+
+  if (!user.is_active || loginAccountStatus === 'disabled') {
     await securityStore.recordLoginEvent({
       user_id: user.id,
       username: user.username,
@@ -700,7 +876,7 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     });
     return res.status(401).json({
       success: false,
-      message: 'Your account is deactivated or disabled. Please contact your system administrator.',
+      message: 'Your account is disabled. Please contact your administrator.',
     });
   }
 
@@ -1020,6 +1196,7 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     jti,
   });
 
+  const loginActiveRoles = store.getUserActiveRoles(user);
   const safeUser = {
     id: user.id,
     first_name: user.first_name,
@@ -1030,14 +1207,21 @@ app.post('/api/auth/login', authEndpointLimiter, async (req, res) => {
     phone: user.phone || '',
     department: user.department || '',
     profile_picture: user.profile_picture || '',
-    role: user.role,
-    roles: user.roles && user.roles.length > 0 ? user.roles : [user.role],
+    role: loginActiveRoles[0] || '',
+    roles: loginActiveRoles,
+    active_roles: loginActiveRoles,
+    has_active_role: loginActiveRoles.length > 0,
     is_active: user.is_active,
     is_verified: user.is_verified,
+    account_status: deriveAccountStatus(user),
+    activated_at: user.activated_at || null,
     mfa_enabled: Boolean(userMfa?.enabled),
     last_login_at: now,
     created_at: user.created_at,
     permissions: store.getUserEffectivePermissions(user),
+    menus: store.getUserEffectiveMenus(user),
+    data_scope: store.getUserDataScope(user.id),
+    has_user_overrides: store.hasUserAccessOverrides(user.id),
   };
 
   res.cookie(
@@ -1215,6 +1399,7 @@ app.get('/api/auth/me', authenticateToken, (req: AuthenticatedRequest, res) => {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
+  const activeRoles = store.getUserActiveRoles(user);
   const safeUser = {
     id: user.id,
     first_name: user.first_name,
@@ -1225,13 +1410,20 @@ app.get('/api/auth/me', authenticateToken, (req: AuthenticatedRequest, res) => {
     phone: user.phone || '',
     department: user.department || '',
     profile_picture: user.profile_picture || '',
-    role: user.role,
-    roles: user.roles && user.roles.length > 0 ? user.roles : [user.role],
+    role: activeRoles[0] || '',
+    roles: activeRoles,
+    active_roles: activeRoles,
+    has_active_role: activeRoles.length > 0,
     is_active: user.is_active,
     is_verified: user.is_verified,
+    account_status: deriveAccountStatus(user),
+    activated_at: user.activated_at || null,
     last_login_at: user.last_login_at,
     created_at: user.created_at,
     permissions: store.getUserEffectivePermissions(user),
+    menus: store.getUserEffectiveMenus(user),
+    data_scope: store.getUserDataScope(user.id),
+    has_user_overrides: store.hasUserAccessOverrides(user.id),
   };
 
   res.json({
@@ -1251,6 +1443,7 @@ interface RateLimitRecord {
 }
 const forgotPasswordRateLimits = new Map<string, RateLimitRecord>();
 const resetPasswordRateLimits = new Map<string, RateLimitRecord>();
+const resendActivationRateLimits = new Map<string, RateLimitRecord>();
 
 function checkRateLimit(map: Map<string, RateLimitRecord>, key: string, maxAttempts: number, windowMs: number): boolean {
   const now = Date.now();
@@ -1296,18 +1489,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     });
   }
 
-  // Authoritative PostgreSQL-first lookup (distinct from performance employees)
-  const { user } = await findAuthUserByEmail(cleanEmail);
-
-  // If user does not exist or is inactive, return standard privacy-preserving confirmation
-  if (!user || !user.is_active) {
-    return res.json({
-      success: true,
-      message: 'If the provided email is associated with an active account, password recovery instructions have been sent.',
-    });
-  }
-
-  // Check email service availability
+  // Check email service availability before user lookup so responses never enumerate accounts
   if (!emailService.isConfigured()) {
     console.error('[Auth Error] Cannot process forgot-password: SMTP is not configured in server environment.');
     return res.status(503).json({
@@ -1316,18 +1498,32 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     });
   }
 
+  // Authoritative PostgreSQL-first lookup (distinct from performance employees)
+  const { user } = await findAuthUserByEmail(cleanEmail);
+  const genericConfirmation =
+    'If an eligible account exists for this email address, password reset instructions will be sent.';
+
+  // If user does not exist or is inactive/disabled, return generic privacy-preserving confirmation
+  if (!user || !user.is_active) {
+    return res.json({
+      success: true,
+      message: genericConfirmation,
+    });
+  }
+
   try {
     // Read dynamic reset token expiration setting (default 15 minutes)
     const expirySetting = store.getEffectiveSetting('reset_token_expiry_minutes');
-    const expiryMinutes = parseInt(expirySetting?.value || '15', 10) || 15;
-    const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
+    const expiryMinutes = Math.max(1, Math.min(1440, parseInt(expirySetting?.value || '15', 10) || 15));
+    const ttlSeconds = expiryMinutes * 60;
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
     // Generate secure single-use token and SHA-256 hash
     const rawToken = authService.generateSecureToken();
     const tokenHash = authService.hashToken(rawToken);
 
     // Atomically persist reset token in PostgreSQL (and mirror to store)
-    const { authoritativeUser } = await issuePasswordResetTokenTx(user, tokenHash, expiresAt);
+    const { tokenRecord, authoritativeUser } = await issuePasswordResetTokenTx(user, tokenHash, expiresAt, ttlSeconds);
 
     // Deliver email via SMTP
     const displayName =
@@ -1338,8 +1534,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       recipientEmail: authoritativeUser.email,
       recipientName: displayName,
       resetToken: rawToken,
-      expiresAt: expiresAt,
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      expiresAt: new Date(tokenRecord.expires_at),
+      appUrl: resolveConfiguredAppUrl(process.env.NODE_ENV === 'production' ? undefined : `${req.protocol}://${req.get('host')}`),
     });
 
     if (!emailResult.success) {
@@ -1360,7 +1556,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 
     return res.json({
       success: true,
-      message: 'If the provided email is associated with an active account, password recovery instructions have been sent.',
+      message: genericConfirmation,
     });
   } catch (err: any) {
     console.error('[Auth Error] Error processing forgot-password:', err);
@@ -1373,6 +1569,10 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 
 // GET /api/auth/verify-reset-token
 app.get('/api/auth/verify-reset-token', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   const { token } = req.query;
 
   if (!token || typeof token !== 'string' || !token.trim()) {
@@ -1403,9 +1603,11 @@ app.get('/api/auth/verify-reset-token', async (req, res) => {
       valid: true,
       data: {
         email: maskedEmail,
+        generated_at: check.createdAt,
         expires_at: check.expiresAt,
+        is_activation: Boolean(check.isActivation),
       },
-      message: 'Reset token is valid.',
+      message: check.isActivation ? 'Activation link is valid.' : 'Reset token is valid.',
     });
   } catch (err: any) {
     console.error('[Auth Error] Error verifying reset token:', err);
@@ -1419,6 +1621,9 @@ app.get('/api/auth/verify-reset-token', async (req, res) => {
 
 // POST /api/auth/reset-password
 app.post('/api/auth/reset-password', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   const { token, new_password, confirm_password } = req.body;
   const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.ip || req.socket.remoteAddress || '127.0.0.1';
 
@@ -1507,7 +1712,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
         recipientEmail: user.email,
         recipientName: displayName,
         changedAt: new Date(),
-        appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+        appUrl: resolveConfiguredAppUrl(process.env.NODE_ENV === 'production' ? undefined : `${req.protocol}://${req.get('host')}`),
       });
     } catch (emailErr) {
       console.warn('[Auth Notice] Password reset confirmation email notice:', emailErr);
@@ -1515,6 +1720,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
 
     return res.json({
       success: true,
+      is_activation: Boolean(result.isActivation),
       message: result.message,
     });
   } catch (err: any) {
@@ -1612,16 +1818,26 @@ app.post('/api/auth/change-password', authenticateToken, async (req: Authenticat
 // --- Database-Driven Priority Navigation Menu API ---
 app.get('/api/navigation/menu', authenticateToken, (req: AuthenticatedRequest, res) => {
   const user = store.findUserById(req.user!.id);
-  const isSuper =
-    req.user!.role === 'super_admin' || Boolean(user && user.roles && user.roles.includes('super_admin'));
+  if (!user) {
+    return res.status(401).json({ success: false, message: 'Unauthorized: User account not found.' });
+  }
+  const activeRoles = store.getUserActiveRoles(user);
+  const hasActiveRole = activeRoles.length > 0;
+  const isSuper = activeRoles.includes('super_admin');
   const allMenus = store.getNavigationMenus();
-  const perms = isSuper
+  const perms = !hasActiveRole
+    ? []
+    : isSuper
     ? ['*']
-    : user
-    ? store.getUserEffectivePermissions(user)
-    : store.getRolePermissions(req.user!.role);
+    : store.getUserEffectivePermissions(user);
+  const assignedMenuKeys = isSuper
+    ? null
+    : store.getUserEffectiveMenus(user);
 
-  const tree = buildPrioritizedNavigationTree(allMenus, perms, isSuper);
+  const tree = buildPrioritizedNavigationTree(allMenus, perms, isSuper, {
+    assignedMenuKeys,
+    hasActiveRole,
+  });
 
   res.json({
     success: true,
@@ -1636,6 +1852,7 @@ app.get('/api/users/profile', authenticateToken, (req: AuthenticatedRequest, res
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
+  const activeRoles = store.getUserActiveRoles(user);
 
   res.json({
     success: true,
@@ -1648,9 +1865,11 @@ app.get('/api/users/profile', authenticateToken, (req: AuthenticatedRequest, res
       email: user.email,
       username: user.username,
       phone: user.phone || '',
-      department: user.department || 'Executive',
+      department: user.department || '',
       profile_picture: user.profile_picture || '',
-      role: user.role,
+      role: activeRoles[0] || '',
+      roles: activeRoles,
+      has_active_role: activeRoles.length > 0,
       is_active: user.is_active,
       is_verified: user.is_verified,
       last_login_at: user.last_login_at,
@@ -1660,7 +1879,7 @@ app.get('/api/users/profile', authenticateToken, (req: AuthenticatedRequest, res
 });
 
 app.put('/api/users/profile', authenticateToken, async (req: AuthenticatedRequest, res) => {
-  const { first_name, last_name, phone, department, profile_picture } = req.body;
+  const { first_name, last_name, phone, profile_picture } = req.body;
   const userId = req.user!.id;
 
   const user = store.findUserById(userId);
@@ -1685,12 +1904,12 @@ app.put('/api/users/profile', authenticateToken, async (req: AuthenticatedReques
     }
   }
 
+  // Department is centrally controlled by administrators (never self-editable via profile)
   const updated = store.updateUser(userId, {
     first_name: cleanFirst,
     last_name: cleanLast,
     name: `${cleanFirst} ${cleanLast}`.trim(),
     phone: phone !== undefined ? String(phone).trim() : user.phone,
-    department: department !== undefined ? String(department).trim() : user.department,
     profile_picture: profile_picture !== undefined ? String(profile_picture).trim() : user.profile_picture,
   });
 
@@ -1702,8 +1921,8 @@ app.put('/api/users/profile', authenticateToken, async (req: AuthenticatedReques
   if (pgPool) {
     try {
       await pgPool.query(
-        `UPDATE users SET first_name = $1, last_name = $2, phone = $3, department = $4, profile_picture = $5, updated_at = NOW() WHERE id = $6`,
-        [updated.first_name, updated.last_name, updated.phone, updated.department, updated.profile_picture, userId]
+        `UPDATE users SET first_name = $1, last_name = $2, phone = $3, profile_picture = $4, updated_at = NOW() WHERE id = $5`,
+        [updated.first_name, updated.last_name, updated.phone, updated.profile_picture, userId]
       );
     } catch (pgErr) {
       console.warn('[PostgreSQL Sync Note]', pgErr);
@@ -1716,10 +1935,11 @@ app.put('/api/users/profile', authenticateToken, async (req: AuthenticatedReques
     username: updated.username,
     action: 'PROFILE_UPDATED',
     module: 'Profile',
-    details: `User updated personal profile (name: ${cleanFirst} ${cleanLast}, phone, department, avatar).`,
+    details: `User updated personal profile (name: ${cleanFirst} ${cleanLast}, phone, avatar).`,
     ip_address: req.ip || '127.0.0.1',
   });
 
+  const activeRoles = store.getUserActiveRoles(updated);
   res.json({
     success: true,
     message: 'Profile updated successfully.',
@@ -1731,9 +1951,11 @@ app.put('/api/users/profile', authenticateToken, async (req: AuthenticatedReques
       email: updated.email,
       username: updated.username,
       phone: updated.phone || '',
-      department: updated.department || 'Executive',
+      department: updated.department || '',
       profile_picture: updated.profile_picture || '',
-      role: updated.role,
+      role: activeRoles[0] || '',
+      roles: activeRoles,
+      has_active_role: activeRoles.length > 0,
       is_active: updated.is_active,
       is_verified: updated.is_verified,
       last_login_at: updated.last_login_at,
@@ -1848,7 +2070,7 @@ app.post('/api/users/profile/picture', authenticateToken, async (req: Authentica
         email: updated.email,
         username: updated.username,
         phone: updated.phone || '',
-        department: updated.department || 'Executive',
+        department: updated.department || '',
         profile_picture: updated.profile_picture || '',
         role: updated.role,
         is_active: updated.is_active,
@@ -2070,28 +2292,145 @@ app.get('/api/users', authenticateToken, requirePermission('users.view'), async 
   const statusFilter = (req.query.status as string) || '';
 
   const filtered = store.searchUsers(query, roleFilter, statusFilter);
-  const data = filtered.map(u => ({
-    id: u.id,
-    first_name: u.first_name,
-    last_name: u.last_name,
-    name: `${u.first_name} ${u.last_name}`.trim(),
-    email: u.email,
-    username: u.username,
-    phone: u.phone,
-    department: u.department,
-    profile_picture: u.profile_picture || '',
-    role: u.role,
-    roles: u.roles && u.roles.length > 0 ? u.roles : [u.role],
-    is_active: u.is_active,
-    is_verified: u.is_verified,
-    last_login_at: u.last_login_at,
-    created_at: u.created_at,
-  }));
+  const data = filtered.map(u => {
+    const rawRoles = Array.isArray(u.roles) ? u.roles.filter(Boolean) : (u.role ? [u.role] : []);
+    const activeRoles = store.getUserActiveRoles(u);
+    const reportsToSummary = store.resolveUserSummary(u.reports_to_user_id);
+    return {
+      id: u.id,
+      first_name: u.first_name,
+      last_name: u.last_name,
+      name: `${u.first_name} ${u.last_name}`.trim(),
+      email: u.email,
+      username: u.username,
+      phone: u.phone,
+      department: u.department,
+      role_type: u.role_type || null,
+      reports_to_user_id: u.reports_to_user_id ?? null,
+      reports_to_name: reportsToSummary?.name || null,
+      reports_to_email: reportsToSummary?.email || null,
+      reports_to_department: reportsToSummary?.department || null,
+      profile_picture: u.profile_picture || '',
+      role: rawRoles[0] || '',
+      roles: rawRoles,
+      active_roles: activeRoles,
+      has_active_role: activeRoles.length > 0,
+      is_active: u.is_active,
+      is_verified: u.is_verified,
+      is_locked: Boolean(u.is_locked),
+      account_status: deriveAccountStatus(u),
+      activated_at: u.activated_at || null,
+      activation_email_sent_at: u.activation_email_sent_at || null,
+      has_user_overrides: store.hasUserAccessOverrides(u.id),
+      data_scope: store.getUserDataScope(u.id),
+      last_login_at: u.last_login_at,
+      created_at: u.created_at,
+    };
+  });
 
   res.json({
     success: true,
     message: `Retrieved ${data.length} user account(s).`,
     data,
+  });
+});
+
+// 1b. Eligible Reporting Users (minimal non-sensitive fields for searchable "Reports To" dropdown)
+app.get('/api/users/reporting-options', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  const allowed = [
+    'users.view',
+    'users.read',
+    'users.create',
+    'users.edit',
+    'users.update',
+    'roles.view',
+    'roles.read',
+    'roles.create',
+    'roles.edit',
+    'roles.update',
+    'departments.view',
+    'departments.manage',
+    'performance.view',
+    'performance.manage',
+  ];
+  if (!hasAnyAllowedPermission(req, allowed)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: Missing permission required to view reporting users.',
+    });
+  }
+
+  const search = String(req.query.search || '').trim().toLowerCase();
+  const excludeIdRaw = req.query.exclude_id !== undefined ? Number(req.query.exclude_id) : NaN;
+  const excludeId = Number.isInteger(excludeIdRaw) && excludeIdRaw > 0 ? excludeIdRaw : null;
+
+  // Optionally map employee IDs from performance_employees when PostgreSQL is reachable
+  const empIdByName = new Map<string, string>();
+  const empIdByUserId = new Map<number, string>();
+  const db = await getActivePgPool().catch(() => null);
+  if (db) {
+    try {
+      const empRes: any = await db.query(
+        `SELECT emp_id, name, user_id FROM performance_employees WHERE emp_id IS NOT NULL`
+      );
+      for (const row of empRes.rows || []) {
+        if (row.emp_id && row.user_id) empIdByUserId.set(Number(row.user_id), String(row.emp_id).trim());
+        if (row.emp_id && row.name) empIdByName.set(String(row.name).trim().toLowerCase(), String(row.emp_id).trim());
+      }
+    } catch {
+      try {
+        const empRes: any = await db.query(
+          `SELECT emp_id, name FROM performance_employees WHERE emp_id IS NOT NULL`
+        );
+        for (const row of empRes.rows || []) {
+          if (row.emp_id && row.name) empIdByName.set(String(row.name).trim().toLowerCase(), String(row.emp_id).trim());
+        }
+      } catch {
+        // Non-fatal if performance_employees is unavailable
+      }
+    }
+  }
+
+  const options = store
+    .getAllUsers()
+    .filter(u => {
+      if (excludeId !== null && u.id === excludeId) return false;
+      if (u.is_active !== true) return false;
+      if (u.is_locked === true) return false;
+      const acctStatus = deriveAccountStatus(u);
+      return acctStatus === 'active';
+    })
+    .map(u => {
+      const fullName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.name || u.username || u.email;
+      const employeeId = empIdByUserId.get(u.id) || empIdByName.get(fullName.toLowerCase()) || null;
+      return {
+        id: u.id,
+        name: fullName,
+        first_name: u.first_name || '',
+        last_name: u.last_name || '',
+        username: u.username || '',
+        email: u.email || '',
+        department: u.department || '',
+        employee_id: employeeId,
+        is_active: true,
+        account_status: deriveAccountStatus(u),
+      };
+    })
+    .filter(opt => {
+      if (!search) return true;
+      return (
+        opt.name.toLowerCase().includes(search) ||
+        opt.username.toLowerCase().includes(search) ||
+        opt.email.toLowerCase().includes(search) ||
+        (opt.employee_id ? opt.employee_id.toLowerCase().includes(search) : false)
+      );
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  res.json({
+    success: true,
+    message: `Retrieved ${options.length} eligible reporting user(s).`,
+    data: options,
   });
 });
 
@@ -2103,8 +2442,11 @@ app.get('/api/users/:id', authenticateToken, requirePermission('users.view'), (r
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
-  const effectiveRoles = user.roles && user.roles.length > 0 ? user.roles : [user.role];
+  const effectiveRoles = Array.isArray(user.roles) ? user.roles.filter(Boolean) : (user.role ? [user.role] : []);
+  const activeRoles = store.getUserActiveRoles(user);
   const effectivePerms = store.getUserEffectivePermissions(user);
+  const effectiveMenus = store.getUserEffectiveMenus(user);
+  const reportsToSummary = store.resolveUserSummary(user.reports_to_user_id);
 
   res.json({
     success: true,
@@ -2118,21 +2460,36 @@ app.get('/api/users/:id', authenticateToken, requirePermission('users.view'), (r
       username: user.username,
       phone: user.phone,
       department: user.department,
+      role_type: user.role_type || null,
+      reports_to_user_id: user.reports_to_user_id ?? null,
+      reports_to_name: reportsToSummary?.name || null,
+      reports_to_email: reportsToSummary?.email || null,
+      reports_to_department: reportsToSummary?.department || null,
       profile_picture: user.profile_picture || '',
-      role: user.role,
+      role: effectiveRoles[0] || '',
       roles: effectiveRoles,
+      active_roles: activeRoles,
+      has_active_role: activeRoles.length > 0,
       is_active: user.is_active,
       is_verified: user.is_verified,
+      is_locked: Boolean(user.is_locked),
+      account_status: deriveAccountStatus(user),
+      activated_at: user.activated_at || null,
+      activation_email_sent_at: user.activation_email_sent_at || null,
+      has_user_overrides: store.hasUserAccessOverrides(user.id),
+      data_scope: store.getUserDataScope(user.id),
       last_login_at: user.last_login_at,
       created_at: user.created_at,
       permissions: effectivePerms,
+      menus: effectiveMenus,
     },
   });
 });
 
 // 3. Create User with Separate First & Last Name, Validated Email, Department, and Activation Flow
+// Manual role assignment: 0 roles allowed (user gets NO operational/admin access until an admin assigns an active role)
 app.post('/api/users', authenticateToken, requirePermission('users.create'), async (req: AuthenticatedRequest, res) => {
-  const { first_name, last_name, email, password, role, roles, phone, department, department_id, is_active, profile_picture } = req.body;
+  const { first_name, last_name, email, password, role, roles, phone, department, department_id, role_type, reports_to_user_id, is_active, profile_picture } = req.body;
 
   const errors: { field: string; message: string }[] = [];
   if (!first_name || !first_name.trim()) {
@@ -2152,15 +2509,16 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     errors.push({ field: 'email', message: 'A user account with this email address already exists.' });
   }
 
-  // Validate active department when provided (by name, code, or department_id)
+  // Mandatory active department validation (by name, code, or department_id)
   const cleanDept = typeof department === 'string' ? department.trim() : '';
-  const deptById = department_id !== undefined && department_id !== null && String(department_id).trim() !== ''
+  const hasDeptId = department_id !== undefined && department_id !== null && String(department_id).trim() !== '';
+  const deptById = hasDeptId
     ? store.getDepartments().find(d => Number(d.id) === Number(department_id))
     : undefined;
   let deptObj = deptById || (cleanDept
     ? store.getDepartmentByName(cleanDept) || store.getDepartmentByCode(cleanDept)
     : undefined);
-  if (!deptObj && (cleanDept || deptById === undefined) && department_id) {
+  if (!deptObj && hasDeptId) {
     const db = await getActivePgPool();
     if (db) {
       try {
@@ -2185,21 +2543,43 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
       }
     }
   }
-  if (deptObj && deptObj.status !== 'active') {
+  if (!cleanDept && !hasDeptId) {
+    errors.push({ field: 'department', message: 'Please select a department.' });
+  } else if (!deptObj) {
+    errors.push({ field: 'department', message: 'Selected department was not found. Please choose a valid department.' });
+  } else if (deptObj.status !== 'active') {
     errors.push({ field: 'department', message: `Cannot assign inactive department '${deptObj.name}'. Please choose an active department.` });
-  } else if (department_id && !deptObj) {
-    errors.push({ field: 'department', message: 'Selected department was not found.' });
   }
 
-  // Validate assigned roles (supports role code or numeric role id)
-  const rawRoleInputs: any[] = Array.isArray(roles) && roles.length > 0 ? roles : role ? [role] : [];
-  const assignedRoles: string[] = [];
-  if (rawRoleInputs.length === 0) {
-    errors.push({ field: 'roles', message: 'At least one existing role must be assigned.' });
+  // Mandatory Role Type validation against existing NEXORA role types
+  const cleanRoleType = typeof role_type === 'string' ? role_type.trim() : '';
+  let canonicalRoleType = '';
+  if (!cleanRoleType) {
+    errors.push({ field: 'role_type', message: 'Please select a Role Type.' });
   } else {
+    const availableRoleTypes = await getMergedRoleTypeOptions();
+    const matchedRoleType = availableRoleTypes.find(rt => rt.toLowerCase() === cleanRoleType.toLowerCase());
+    if (!matchedRoleType) {
+      errors.push({ field: 'role_type', message: 'Selected Role Type is not valid. Please choose from the list.' });
+    } else {
+      canonicalRoleType = matchedRoleType;
+    }
+  }
+
+  // Optional Reports To validation
+  const parsedReportsTo = parseReportsToUserId(reports_to_user_id);
+  if (parsedReportsTo.error) {
+    errors.push({ field: 'reports_to_user_id', message: parsedReportsTo.error });
+  }
+
+  // Validate assigned roles when provided (0 roles allowed for strict manual assignment)
+  const rawRoleInputs: any[] = Array.isArray(roles) ? roles : role ? [role] : [];
+  const assignedRoles: string[] = [];
+  if (rawRoleInputs.length > 0) {
     const allRoles = store.getRoles();
     for (const rawRole of rawRoleInputs) {
       const rStr = String(rawRole || '').trim();
+      if (!rStr) continue;
       const existingRole =
         store.getRoleByCode(rStr) ||
         (/^\d+$/.test(rStr) ? allRoles.find(r => Number(r.id) === Number(rStr)) : undefined) ||
@@ -2230,24 +2610,26 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     });
   }
 
-  const primaryRole = assignedRoles[0];
+  const primaryRole = assignedRoles[0] || '';
   const cleanFirst = first_name.trim();
   const cleanLast = last_name.trim();
   const cleanPhone = (phone || '').trim();
   const activeStatus = is_active !== false;
   const canonicalDepartment = deptObj ? deptObj.name : cleanDept;
 
-  // Single-use account setup & activation token
-  const expirySetting = store.getEffectiveSetting('reset_token_expiry_minutes');
-  const expiryMinutes = parseInt(expirySetting?.value || '15', 10) || 15;
-  const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
+  // Single-use account setup & activation token (strictly 24 hours by default, clamped safely to [1, 168])
+  const activationExpirySetting = store.getEffectiveSetting('activation_token_expiry_hours');
+  const rawExpiryHours = parseInt(activationExpirySetting?.value || process.env.ACTIVATION_LINK_EXPIRY_HOURS || '24', 10);
+  const expiryHours = Number.isFinite(rawExpiryHours) && rawExpiryHours >= 1 && rawExpiryHours <= 168 ? rawExpiryHours : 24;
+  const setupTokenTtlSeconds = expiryHours * 60 * 60;
+  const generatedAt = new Date();
+  const expiresAt = new Date(generatedAt.getTime() + setupTokenTtlSeconds * 1000);
   const setupToken = authService.generateSecureToken();
   const setupTokenHash = authService.hashToken(setupToken);
 
-  // Generate initial secure password hash (never stored or emailed as plaintext)
-  const initialPasswordHash = password
-    ? await authService.hashPassword(password)
-    : await authService.hashPassword(authService.generateSecureToken());
+  // Every newly created account begins in Pending Activation with an unusable random hash
+  // (never allow sign-in prior to completing password setup via the activation link; never email passwords).
+  const initialPasswordHash = await authService.hashPassword(authService.generateSecureToken());
 
   let newUser;
   try {
@@ -2258,14 +2640,18 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
       username: cleanEmail.split('@')[0],
       phone: cleanPhone,
       department: canonicalDepartment,
+      role_type: canonicalRoleType,
+      reports_to_user_id: parsedReportsTo.value,
       password_hash: initialPasswordHash,
       role: primaryRole,
       roles: assignedRoles,
-      is_active: activeStatus,
-      is_verified: password ? true : false,
+      is_active: false,
+      is_verified: false,
+      account_status: activeStatus ? 'pending_activation' : 'disabled',
       profile_picture: (profile_picture || '').trim(),
       setupTokenHash,
       expiresAt,
+      setupTokenTtlSeconds,
     });
   } catch (createErr: any) {
     if (createErr?.statusCode === 400) {
@@ -2278,34 +2664,59 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     console.error('[User Creation Error]:', createErr);
     return res.status(500).json({
       success: false,
-      message: 'Failed to create user account due to a database error.',
+      message: 'Failed to create user account due to a server error.',
     });
   }
 
+  // Use authoritative database-mirrored timestamps for the activation email
+  const persistedToken = store.findPasswordResetToken(setupTokenHash);
+  const emailGeneratedAt = persistedToken?.created_at ? new Date(persistedToken.created_at) : generatedAt;
+  const emailExpiresAt = persistedToken?.expires_at ? new Date(persistedToken.expires_at) : expiresAt;
+
   // Resolve persisted human-readable department & role names before dispatching activation email
-  const persistedRoles = (newUser.roles && newUser.roles.length > 0 ? newUser.roles : [newUser.role]).filter(Boolean);
-  const roleDisplayName = persistedRoles
-    .map(code => store.getRoleByCode(code)?.name || code)
-    .join(', ');
+  const persistedRoles = (Array.isArray(newUser.roles) ? newUser.roles : []).filter(Boolean);
+  const roleDisplayName =
+    persistedRoles.length > 0
+      ? persistedRoles.map(code => store.getRoleByCode(code)?.name || code).join(', ')
+      : 'No Role Assigned';
   const persistedDeptRaw = (newUser.department || canonicalDepartment || '').trim();
   const resolvedDeptEntity = persistedDeptRaw
     ? store.getDepartmentByName(persistedDeptRaw) || store.getDepartmentByCode(persistedDeptRaw)
     : undefined;
   const departmentDisplayName = resolvedDeptEntity?.name || persistedDeptRaw || 'Not assigned';
 
-  // Dispatch activation / password setup email
+  // Dispatch activation / password setup email and report HONEST delivery status
+  let emailDelivered = false;
+  let emailError: string | undefined;
+  let missingEmailSettings: string[] | undefined;
   try {
-    await emailService.sendAccountActivationEmail({
+    const emailRes = await emailService.sendAccountActivationEmail({
       recipientEmail: newUser.email,
       recipientName: newUser.name,
       department: departmentDisplayName,
       role: roleDisplayName,
       setupToken,
-      expiresAt,
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      generatedAt: emailGeneratedAt,
+      expiresAt: emailExpiresAt,
+      appUrl: resolveConfiguredAppUrl(process.env.NODE_ENV === 'production' ? undefined : `${req.protocol}://${req.get('host')}`),
     });
-  } catch (emailErr) {
-    console.warn('[User Creation] Activation email dispatch warning:', emailErr);
+    emailDelivered = Boolean(emailRes?.success && emailRes?.delivered !== false && !emailRes?.simulated);
+    if (!emailDelivered) {
+      emailError = emailRes?.error || 'Activation email could not be delivered because mail delivery is not configured.';
+      missingEmailSettings = emailRes?.missingSettings;
+    } else {
+      const sentAt = new Date().toISOString();
+      store.updateUser(newUser.id, { activation_email_sent_at: sentAt });
+      newUser.activation_email_sent_at = sentAt;
+      const db = await getActivePgPool();
+      if (db) {
+        await db.query(`UPDATE users SET activation_email_sent_at = $1 WHERE id = $2`, [sentAt, newUser.id]).catch(() => {});
+      }
+    }
+  } catch (emailErr: any) {
+    emailDelivered = false;
+    emailError = emailErr?.message || 'Unexpected error sending activation email.';
+    console.warn('[User Creation] Activation email dispatch warning:', emailError);
   }
 
   store.logAudit({
@@ -2313,13 +2724,21 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
     user_email: req.user!.email,
     action: 'USER_CREATED',
     module: 'User Management',
-    details: `Created new user account for ${cleanFirst} ${cleanLast} (${cleanEmail}) with role(s): ${assignedRoles.join(', ')}. Activation email sent.`,
+    details: `Created new user account for ${cleanFirst} ${cleanLast} (${cleanEmail}) with status '${deriveAccountStatus(newUser)}' and role(s): ${assignedRoles.length ? assignedRoles.join(', ') : 'None'}. Activation email delivered: ${emailDelivered ? 'Yes' : 'No'}.`,
     ip_address: req.ip || '127.0.0.1',
   });
 
+  const statusMessage = emailDelivered
+    ? `User account '${cleanFirst} ${cleanLast}' was created with status Pending Activation. An activation email has been sent with a single-use link valid for ${expiryHours} hour(s).`
+    : `User account '${cleanFirst} ${cleanLast}' was created with status Pending Activation, but the activation email was NOT sent. ${emailError || 'Please verify email server settings and resend the activation link.'}`;
+
   res.status(201).json({
     success: true,
-    message: `User account '${cleanFirst} ${cleanLast}' created successfully. An activation email has been sent with a secure password setup link.`,
+    message: statusMessage,
+    activation_link_sent: emailDelivered,
+    email_delivered: emailDelivered,
+    email_error: emailError,
+    missing_email_settings: missingEmailSettings,
     data: {
       id: newUser.id,
       first_name: newUser.first_name,
@@ -2329,18 +2748,32 @@ app.post('/api/users', authenticateToken, requirePermission('users.create'), asy
       username: newUser.username,
       phone: newUser.phone,
       department: newUser.department,
+      role_type: newUser.role_type || null,
+      reports_to_user_id: newUser.reports_to_user_id ?? null,
+      reports_to_name: parsedReportsTo.summary?.name || null,
+      reports_to_email: parsedReportsTo.summary?.email || null,
+      reports_to_department: parsedReportsTo.summary?.department || null,
       profile_picture: newUser.profile_picture || '',
       role: newUser.role,
       roles: newUser.roles,
+      active_roles: store.getUserActiveRoles(newUser),
+      has_active_role: store.getUserActiveRoles(newUser).length > 0,
       is_active: newUser.is_active,
       is_verified: newUser.is_verified,
+      account_status: deriveAccountStatus(newUser),
+      activated_at: newUser.activated_at || null,
+      activation_email_sent_at: newUser.activation_email_sent_at || null,
       created_at: newUser.created_at,
-      activation_link_sent: true,
+      activation_link_sent: emailDelivered,
+      email_delivered: emailDelivered,
+      email_error: emailError,
+      missing_email_settings: missingEmailSettings,
+      activation_expires_in_hours: expiryHours,
     },
   });
 });
 
-// 4. Update User Details & Roles
+// 4. Update User Details & Roles (0 roles allowed; last active super_admin protected)
 app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
   const { user: existingUser } = await findAuthUserById(id);
@@ -2348,7 +2781,7 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
 
-  const { first_name, last_name, email, role, roles, phone, department, is_active, profile_picture } = req.body;
+  const { first_name, last_name, email, role, roles, phone, department, role_type, reports_to_user_id, is_active, profile_picture } = req.body;
 
   const errors: { field: string; message: string }[] = [];
   if (first_name !== undefined && !first_name.trim()) {
@@ -2370,32 +2803,89 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
     }
   }
 
-  // Validate department if provided
+  // Validate department when provided (mandatory non-blank; must exist; require active if changing)
   let validatedDeptName: string | undefined = undefined;
-  if (department !== undefined && department.trim()) {
-    const cleanDept = department.trim();
-    const deptObj = store.getDepartmentByName(cleanDept) || store.getDepartmentByCode(cleanDept);
-    if (deptObj && deptObj.status !== 'active') {
-      errors.push({ field: 'department', message: `Cannot assign inactive department '${deptObj.name}'.` });
-    } else if (deptObj) {
-      validatedDeptName = deptObj.name;
+  if (department !== undefined) {
+    const cleanDept = String(department || '').trim();
+    if (!cleanDept) {
+      errors.push({ field: 'department', message: 'Please select a department.' });
     } else {
-      validatedDeptName = cleanDept;
+      const deptObj = store.getDepartmentByName(cleanDept) || store.getDepartmentByCode(cleanDept);
+      const isUnchangedDept = (existingUser.department || '').trim().toLowerCase() === cleanDept.toLowerCase();
+      if (!deptObj) {
+        errors.push({ field: 'department', message: 'Selected department was not found. Please choose a valid department.' });
+      } else if (deptObj.status !== 'active' && !isUnchangedDept) {
+        errors.push({ field: 'department', message: `Cannot assign inactive department '${deptObj.name}'.` });
+      } else {
+        validatedDeptName = deptObj.name;
+      }
     }
   }
 
-  // Validate assigned roles if provided
+  // Validate role_type when provided
+  let validatedRoleType: string | undefined = undefined;
+  if (role_type !== undefined) {
+    const cleanRoleType = String(role_type || '').trim();
+    if (!cleanRoleType) {
+      errors.push({ field: 'role_type', message: 'Please select a Role Type.' });
+    } else {
+      const isUnchangedRoleType = (existingUser.role_type || '').trim().toLowerCase() === cleanRoleType.toLowerCase();
+      const availableRoleTypes = await getMergedRoleTypeOptions();
+      const matched = availableRoleTypes.find(rt => rt.toLowerCase() === cleanRoleType.toLowerCase());
+      if (matched) {
+        validatedRoleType = matched;
+      } else if (isUnchangedRoleType) {
+        validatedRoleType = cleanRoleType;
+      } else {
+        errors.push({ field: 'role_type', message: 'Selected Role Type is not valid. Please choose from the list.' });
+      }
+    }
+  }
+
+  // Validate optional reports_to_user_id when provided (prevent self-reporting & non-existent IDs)
+  let validatedReportsTo: number | null | undefined = undefined;
+  if (reports_to_user_id !== undefined) {
+    const parsedReportsTo = parseReportsToUserId(reports_to_user_id, id);
+    if (parsedReportsTo.error) {
+      errors.push({ field: 'reports_to_user_id', message: parsedReportsTo.error });
+    } else {
+      validatedReportsTo = parsedReportsTo.value;
+    }
+  }
+
+  // Validate assigned roles if provided (0 roles allowed)
   let newAssignedRoles: string[] | undefined = undefined;
   if (roles !== undefined || role !== undefined) {
-    newAssignedRoles = Array.isArray(roles) && roles.length > 0 ? roles : role ? [role] : [];
-    if (newAssignedRoles.length === 0) {
-      errors.push({ field: 'roles', message: 'A user must have at least one assigned role.' });
-    } else {
-      for (const rCode of newAssignedRoles) {
-        const existingRole = store.getRoleByCode(rCode);
-        if (!existingRole) {
-          errors.push({ field: 'roles', message: `Role '${rCode}' does not exist.` });
-        }
+    const rawInputs = Array.isArray(roles) ? roles : role ? [role] : [];
+    newAssignedRoles = [];
+    for (const rRaw of rawInputs) {
+      const rCode = String(rRaw || '').trim();
+      if (!rCode) continue;
+      const existingRole = store.getRoleByCode(rCode);
+      if (!existingRole) {
+        errors.push({ field: 'roles', message: `Role '${rCode}' does not exist.` });
+      } else if (!existingRole.is_active) {
+        errors.push({ field: 'roles', message: `Cannot assign disabled role '${existingRole.name}'.` });
+      } else if (!newAssignedRoles.includes(existingRole.code)) {
+        newAssignedRoles.push(existingRole.code);
+      }
+    }
+
+    // Protect last active Super Admin from losing super_admin role
+    const hadSuperAdmin =
+      existingUser.role === 'super_admin' ||
+      (Array.isArray(existingUser.roles) && existingUser.roles.includes('super_admin'));
+    if (hadSuperAdmin && !newAssignedRoles.includes('super_admin')) {
+      const otherActiveSupers = store
+        .getAllUsers()
+        .filter(
+          u =>
+            u.id !== id &&
+            u.is_active &&
+            (u.role === 'super_admin' || (Array.isArray(u.roles) && u.roles.includes('super_admin')))
+        );
+      if (otherActiveSupers.length === 0) {
+        errors.push({ field: 'roles', message: 'Cannot remove super_admin from the last active Super Admin account.' });
       }
     }
   }
@@ -2408,6 +2898,26 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
     });
   }
 
+  // Prevent users from editing their own role assignments
+  const callerUser = store.findUserById(req.user!.id);
+  const callerIsSuperAdmin = Boolean(callerUser && store.getUserActiveRoles(callerUser).includes('super_admin'));
+  if (newAssignedRoles !== undefined && req.user!.id === id) {
+    const prevRoles = Array.isArray(existingUser.roles) ? existingUser.roles.filter(Boolean).sort() : (existingUser.role ? [existingUser.role] : []);
+    const nextRoles = [...newAssignedRoles].sort();
+    if (JSON.stringify(prevRoles) !== JSON.stringify(nextRoles)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You cannot change your own role assignments. Ask another administrator to update them.',
+      });
+    }
+  }
+  if (newAssignedRoles !== undefined && !callerIsSuperAdmin && newAssignedRoles.includes('super_admin')) {
+    return res.status(403).json({
+      success: false,
+      message: 'Only a Super Administrator can assign the Super Admin role.',
+    });
+  }
+
   try {
     const updatePayload: Partial<typeof existingUser> = {};
     if (first_name !== undefined) updatePayload.first_name = first_name.trim();
@@ -2415,11 +2925,25 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
     if (email !== undefined) updatePayload.email = email.trim().toLowerCase();
     if (phone !== undefined) updatePayload.phone = phone.trim();
     if (validatedDeptName !== undefined) updatePayload.department = validatedDeptName;
-    if (is_active !== undefined) updatePayload.is_active = !!is_active;
+    if (validatedRoleType !== undefined) updatePayload.role_type = validatedRoleType;
+    if (validatedReportsTo !== undefined) updatePayload.reports_to_user_id = validatedReportsTo;
+    if (is_active !== undefined) {
+      if (is_active && !existingUser.is_verified && deriveAccountStatus(existingUser) === 'pending_activation') {
+        updatePayload.is_active = false;
+        updatePayload.account_status = 'pending_activation';
+      } else {
+        updatePayload.is_active = !!is_active;
+        updatePayload.account_status = is_active
+          ? existingUser.is_verified
+            ? 'active'
+            : 'pending_activation'
+          : 'disabled';
+      }
+    }
     if (profile_picture !== undefined) updatePayload.profile_picture = String(profile_picture).trim();
-    if (newAssignedRoles && newAssignedRoles.length > 0) {
+    if (newAssignedRoles !== undefined) {
       updatePayload.roles = newAssignedRoles;
-      updatePayload.role = newAssignedRoles[0];
+      updatePayload.role = newAssignedRoles[0] || '';
     }
 
     const updated = await updateUserDetailsTx(id, updatePayload, newAssignedRoles);
@@ -2427,19 +2951,36 @@ app.put('/api/users/:id', authenticateToken, requirePermission('users.edit'), as
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
+    if (newAssignedRoles !== undefined || is_active !== undefined) {
+      broadcastRbacUpdate({ userId: id, reason: 'USER_ROLES_UPDATED' });
+    }
+
     store.logAudit({
       user_id: req.user!.id,
       user_email: req.user!.email,
       action: 'USER_UPDATED',
       module: 'User Management',
-      details: `Updated user account details for ${updated.name} (ID: ${id})`,
+      details: `Updated user account details for ${updated.name} (ID: ${id}; roles: ${(updated.roles || []).join(', ') || 'None'})`,
       ip_address: req.ip || '127.0.0.1',
     });
 
+    const activeRoles = store.getUserActiveRoles(updated);
+    const reportsToSummary = store.resolveUserSummary(updated.reports_to_user_id);
+    const { password_hash: _ph, password_history: _phist, ...safeUpdated } = updated;
     res.json({
       success: true,
       message: `User '${updated.name}' updated successfully.`,
-      data: updated,
+      data: {
+        ...safeUpdated,
+        role_type: updated.role_type || null,
+        reports_to_user_id: updated.reports_to_user_id ?? null,
+        reports_to_name: reportsToSummary?.name || null,
+        reports_to_email: reportsToSummary?.email || null,
+        reports_to_department: reportsToSummary?.department || null,
+        active_roles: activeRoles,
+        has_active_role: activeRoles.length > 0,
+        account_status: deriveAccountStatus(updated),
+      },
     });
   } catch (err: any) {
     return res.status(400).json({
@@ -2472,6 +3013,8 @@ app.delete('/api/users/:id', authenticateToken, requirePermission('users.delete'
     }
   }
 
+  broadcastRbacUpdate({ userId: id, reason: 'USER_DELETED' });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
@@ -2487,8 +3030,8 @@ app.delete('/api/users/:id', authenticateToken, requirePermission('users.delete'
   });
 });
 
-// 6. Activate or Disable User Status
-app.put('/api/users/:id/status', authenticateToken, requirePermission('users.disable'), async (req: AuthenticatedRequest, res) => {
+// 6. Activate or Disable User Status (separate users.enable / users.disable enforcement)
+app.put('/api/users/:id/status', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
   const { is_active } = req.body;
 
@@ -2496,11 +3039,17 @@ app.put('/api/users/:id/status', authenticateToken, requirePermission('users.dis
     return res.status(400).json({ success: false, message: 'Account status (is_active) is required.' });
   }
 
+  if (!checkStatusTogglePermission(req, res, 'users', Boolean(is_active))) {
+    return;
+  }
+
   try {
     const updated = await setUserStatusAndSessionsTx(id, !!is_active, req.user!.id);
     if (!updated) {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
+
+    broadcastRbacUpdate({ userId: id, reason: 'USER_STATUS_UPDATED' });
 
     store.logAudit({
       user_id: req.user!.id,
@@ -2511,10 +3060,14 @@ app.put('/api/users/:id/status', authenticateToken, requirePermission('users.dis
       ip_address: req.ip || '127.0.0.1',
     });
 
+    const { password_hash: _ph, password_history: _phist, ...safeUpdated } = updated;
     res.json({
       success: true,
       message: `User account '${updated.name}' has been ${is_active ? 'activated' : 'disabled'}.`,
-      data: updated,
+      data: {
+        ...safeUpdated,
+        account_status: deriveAccountStatus(updated),
+      },
     });
   } catch (err: any) {
     return res.status(400).json({
@@ -2583,15 +3136,26 @@ app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('
     return res.status(404).json({ success: false, message: 'User account not found.' });
   }
 
+  // Prevent short-lived password reset tokens from overwriting a pending user's 24-hour activation link
+  if (deriveAccountStatus(targetUser) === 'pending_activation') {
+    return res.status(400).json({
+      success: false,
+      message: 'This account is pending activation. Please use Resend Activation Email to issue a fresh 24-hour activation link.',
+    });
+  }
+
   const expirySetting = store.getEffectiveSetting('reset_token_expiry_minutes');
-  const expiryMinutes = parseInt(expirySetting?.value || '15', 10) || 15;
-  const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
+  const expiryMinutes = Math.max(1, Math.min(1440, parseInt(expirySetting?.value || '15', 10) || 15));
+  const ttlSeconds = expiryMinutes * 60;
+  const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
   const resetToken = authService.generateSecureToken();
   const tokenHash = authService.hashToken(resetToken);
 
+  let authoritativeExpiresAt = expiresAt;
   try {
-    await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt);
+    const { tokenRecord } = await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt, ttlSeconds);
+    authoritativeExpiresAt = new Date(tokenRecord.expires_at);
   } catch (dbErr: any) {
     console.error('[Admin Reset Token Error]:', dbErr);
     return res.status(500).json({ success: false, message: 'Failed to persist password reset token in database.' });
@@ -2600,15 +3164,23 @@ app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('
   const adminName = req.user?.username || req.user?.email || 'System Administrator';
   const displayName = targetUser.name || `${targetUser.first_name} ${targetUser.last_name}`.trim();
 
+  let resetEmailDelivered = false;
+  let resetEmailError: string | undefined;
+  let resetMissingSettings: string[] | undefined;
   try {
-    await emailService.sendAdminInitiatedPasswordResetEmail({
+    const emailRes = await emailService.sendAdminInitiatedPasswordResetEmail({
       recipientEmail: targetUser.email,
       recipientName: displayName,
       resetToken,
-      expiresAt,
+      expiresAt: authoritativeExpiresAt,
       adminName,
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      appUrl: resolveConfiguredAppUrl(process.env.NODE_ENV === 'production' ? undefined : `${req.protocol}://${req.get('host')}`),
     });
+    resetEmailDelivered = Boolean(emailRes?.success && emailRes?.delivered !== false && !emailRes?.simulated);
+    if (!resetEmailDelivered) {
+      resetEmailError = emailRes?.error || 'Password reset email could not be delivered.';
+      resetMissingSettings = emailRes?.missingSettings;
+    }
   } catch (emailErr: any) {
     return res.status(500).json({ success: false, message: `Failed to dispatch reset email: ${emailErr.message}` });
   }
@@ -2618,75 +3190,434 @@ app.post('/api/users/:id/reset-password', authenticateToken, requirePermission('
     user_email: req.user!.email,
     action: 'ADMIN_PASSWORD_RESET_DISPATCHED',
     module: 'User Management',
-    details: `Admin requested password reset for ${targetUser.email} (Link expires in ${expiryMinutes} minutes)`,
+    details: `Admin requested password reset for ${targetUser.email} (Link expires in ${expiryMinutes} minutes; delivered: ${resetEmailDelivered ? 'Yes' : 'No'})`,
     ip_address: req.ip || '127.0.0.1',
   });
 
+  if (!resetEmailDelivered) {
+    return res.status(502).json({
+      success: false,
+      email_delivered: false,
+      missing_email_settings: resetMissingSettings,
+      message: `A replacement password reset link was created (and any older link was cancelled), but the email was NOT sent. ${resetEmailError || 'Please check your email server settings.'}`,
+    });
+  }
+
   res.json({
     success: true,
+    email_delivered: true,
     message: `Password reset email sent to ${targetUser.email}. The link expires in ${expiryMinutes} minutes.`,
   });
 });
 
-// 8. Resend Account Setup / Activation Email
-app.post('/api/users/:id/resend-activation', authenticateToken, requirePermission('users.edit'), async (req: AuthenticatedRequest, res) => {
+// 8. Resend / Replace Account Setup & Activation Email (invalidates prior unused links; rate limited)
+const handleResendActivation = async (req: AuthenticatedRequest, res: Response) => {
   const id = parseInt(req.params.id, 10);
   const { user: targetUser } = await findAuthUserById(id);
   if (!targetUser) {
     return res.status(404).json({ success: false, message: 'User account not found.' });
   }
 
-  const expirySetting = store.getEffectiveSetting('reset_token_expiry_minutes');
-  const expiryMinutes = parseInt(expirySetting?.value || '15', 10) || 15;
-  const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
+  const acctStatus = deriveAccountStatus(targetUser);
+  if (acctStatus === 'active') {
+    return res.status(400).json({
+      success: false,
+      message: 'This account is already active. Please use Send Password Reset instead.',
+    });
+  }
+  if (acctStatus === 'disabled') {
+    return res.status(400).json({
+      success: false,
+      message: 'This account is disabled. Please enable the account before sending an activation link.',
+    });
+  }
+
+  // Rate limit: max 3 resend/replacement requests per 15 minutes per target user
+  if (!checkRateLimit(resendActivationRateLimits, `resend:${id}`, 3, 15 * 60 * 1000)) {
+    return res.status(429).json({
+      success: false,
+      message: 'Too many activation link requests for this user. Please wait 15 minutes before sending another.',
+    });
+  }
+
+  const activationExpirySetting = store.getEffectiveSetting('activation_token_expiry_hours');
+  const rawExpiryHours = parseInt(activationExpirySetting?.value || process.env.ACTIVATION_LINK_EXPIRY_HOURS || '24', 10);
+  const expiryHours = Number.isFinite(rawExpiryHours) && rawExpiryHours >= 1 && rawExpiryHours <= 168 ? rawExpiryHours : 24;
+  const ttlSeconds = expiryHours * 60 * 60;
+  const generatedAt = new Date();
+  const expiresAt = new Date(generatedAt.getTime() + ttlSeconds * 1000);
 
   const setupToken = authService.generateSecureToken();
   const tokenHash = authService.hashToken(setupToken);
 
+  let authoritativeGeneratedAt = generatedAt;
+  let authoritativeExpiresAt = expiresAt;
   try {
-    await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt);
+    const { tokenRecord } = await issuePasswordResetTokenTx(targetUser, tokenHash, expiresAt, ttlSeconds);
+    authoritativeGeneratedAt = new Date(tokenRecord.created_at);
+    authoritativeExpiresAt = new Date(tokenRecord.expires_at);
   } catch (dbErr: any) {
     console.error('[Resend Activation Token Error]:', dbErr);
-    return res.status(500).json({ success: false, message: 'Failed to persist activation token in database.' });
+    return res.status(500).json({ success: false, message: 'Failed to create a replacement activation link.' });
   }
 
   const displayName = targetUser.name || `${targetUser.first_name} ${targetUser.last_name}`.trim();
-  const targetRoles = (targetUser.roles && targetUser.roles.length > 0 ? targetUser.roles : [targetUser.role]).filter(Boolean);
-  const roleDisplayName = targetRoles
-    .map(code => store.getRoleByCode(code)?.name || code)
-    .join(', ');
+  const targetRoles = (Array.isArray(targetUser.roles) ? targetUser.roles : [targetUser.role]).filter(Boolean);
+  const roleDisplayName =
+    targetRoles.length > 0
+      ? targetRoles.map(code => store.getRoleByCode(code)?.name || code).join(', ')
+      : 'No Role Assigned';
   const targetDeptRaw = (targetUser.department || '').trim();
   const resolvedDeptEntity = targetDeptRaw
     ? store.getDepartmentByName(targetDeptRaw) || store.getDepartmentByCode(targetDeptRaw)
     : undefined;
   const departmentDisplayName = resolvedDeptEntity?.name || targetDeptRaw || 'Not assigned';
 
+  let emailDelivered = false;
+  let emailError: string | undefined;
+  let missingEmailSettings: string[] | undefined;
   try {
-    await emailService.sendAccountActivationEmail({
+    const emailRes = await emailService.sendAccountActivationEmail({
       recipientEmail: targetUser.email,
       recipientName: displayName,
       department: departmentDisplayName,
       role: roleDisplayName,
       setupToken,
-      expiresAt,
-      appUrl: process.env.APP_URL || `${req.protocol}://${req.get('host')}`,
+      generatedAt: authoritativeGeneratedAt,
+      expiresAt: authoritativeExpiresAt,
+      appUrl: resolveConfiguredAppUrl(process.env.NODE_ENV === 'production' ? undefined : `${req.protocol}://${req.get('host')}`),
     });
+    emailDelivered = Boolean(emailRes?.success && emailRes?.delivered !== false && !emailRes?.simulated);
+    if (!emailDelivered) {
+      emailError = emailRes?.error || 'Activation email could not be delivered because mail delivery is not configured.';
+      missingEmailSettings = emailRes?.missingSettings;
+    } else {
+      const sentAt = new Date().toISOString();
+      store.updateUser(targetUser.id, { activation_email_sent_at: sentAt });
+      const db = await getActivePgPool();
+      if (db) {
+        await db.query(`UPDATE users SET activation_email_sent_at = $1 WHERE id = $2`, [sentAt, targetUser.id]).catch(() => {});
+      }
+    }
   } catch (emailErr: any) {
-    return res.status(500).json({ success: false, message: `Failed to dispatch activation email: ${emailErr.message}` });
+    emailDelivered = false;
+    emailError = emailErr?.message || 'Unexpected error sending activation email.';
   }
 
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
-    action: 'ACTIVATION_EMAIL_RESENT',
+    action: req.body?.mode === 'replace' ? 'ACTIVATION_LINK_REPLACED' : 'ACTIVATION_EMAIL_RESENT',
     module: 'User Management',
-    details: `Resent account activation email to ${targetUser.email}`,
+    details: `${req.body?.mode === 'replace' ? 'Generated replacement activation link' : 'Resent account activation email'} for ${targetUser.email} (previous links invalidated; delivered: ${emailDelivered ? 'Yes' : 'No'})`,
     ip_address: req.ip || '127.0.0.1',
   });
 
+  if (!emailDelivered) {
+    return res.status(502).json({
+      success: false,
+      link_replaced: true,
+      email_delivered: false,
+      generated_at: authoritativeGeneratedAt.toISOString(),
+      expires_at: authoritativeExpiresAt.toISOString(),
+      expires_in_hours: expiryHours,
+      missing_email_settings: missingEmailSettings,
+      message: `A replacement activation link was generated and any older link was cancelled, but the email was NOT sent. ${emailError || 'Please check email server settings.'}`,
+    });
+  }
+
   res.json({
     success: true,
-    message: `Account setup and activation instructions resent to ${targetUser.email}.`,
+    link_replaced: true,
+    email_delivered: true,
+    generated_at: authoritativeGeneratedAt.toISOString(),
+    expires_at: authoritativeExpiresAt.toISOString(),
+    expires_in_hours: expiryHours,
+    message:
+      req.body?.mode === 'replace'
+        ? `A new activation link has been sent to ${targetUser.email}, and any earlier link has been cancelled. The new link expires in ${expiryHours} hour(s).`
+        : `Account activation email resent to ${targetUser.email}. Previous links have been cancelled, and the new link expires in ${expiryHours} hour(s).`,
+  });
+};
+
+app.post('/api/users/:id/resend-activation', authenticateToken, requirePermission('users.edit'), handleResendActivation);
+app.post('/api/users/:id/generate-activation-link', authenticateToken, requirePermission('users.edit'), (req: AuthenticatedRequest, res: Response) => {
+  req.body = { ...(req.body || {}), mode: 'replace' };
+  return handleResendActivation(req, res);
+});
+
+// 9. Per-User Dynamic Access Control (Roles, Menu Overrides, Action Overrides, Data Scope)
+function callerCanManageUserAccess(req: AuthenticatedRequest, write: boolean): { allowed: boolean; isSuperAdmin: boolean } {
+  const caller = req.user ? store.findUserById(req.user.id) : undefined;
+  if (!caller) return { allowed: false, isSuperAdmin: false };
+  const roles = store.getUserActiveRoles(caller);
+  const isSuperAdmin = roles.includes('super_admin');
+  if (isSuperAdmin) return { allowed: true, isSuperAdmin: true };
+  if (roles.length === 0) return { allowed: false, isSuperAdmin: false };
+  const perms = store.getUserEffectivePermissions(caller);
+  const required = write
+    ? ['permissions.assign', 'roles.manage', 'roles.edit']
+    : ['permissions.assign', 'roles.manage', 'roles.edit', 'roles.view', 'users.view', 'users.edit'];
+  return { allowed: perms.includes('*') || required.some(p => perms.includes(p)), isSuperAdmin: false };
+}
+
+app.get('/api/users/:id/access', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
+  const check = callerCanManageUserAccess(req, false);
+  if (!check.allowed) {
+    return res.status(403).json({ success: false, message: 'You do not have permission to view individual user access settings.' });
+  }
+  const id = parseInt(req.params.id, 10);
+  const user = store.findUserById(id);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User account not found.' });
+  }
+  const activeRoles = store.getUserActiveRoles(user);
+  const rolePermissions = new Set<string>();
+  const roleMenus = new Set<string>();
+  for (const rCode of activeRoles) {
+    for (const p of store.getRolePermissions(rCode)) rolePermissions.add(p);
+    for (const m of store.getRoleMenus(rCode)) roleMenus.add(m);
+  }
+  return res.json({
+    success: true,
+    data: {
+      user: {
+        id: user.id,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        name: `${user.first_name} ${user.last_name}`.trim(),
+        email: user.email,
+        department: user.department || '',
+        roles: Array.isArray(user.roles) ? user.roles.filter(Boolean) : (user.role ? [user.role] : []),
+        active_roles: activeRoles,
+        is_active: user.is_active,
+        is_verified: user.is_verified,
+        is_locked: Boolean(user.is_locked),
+        account_status: deriveAccountStatus(user),
+        activated_at: user.activated_at || null,
+        is_super_admin: activeRoles.includes('super_admin'),
+      },
+      role_permissions: Array.from(rolePermissions),
+      role_menus: Array.from(roleMenus),
+      permission_overrides: store.getUserPermissionOverrides(user.id),
+      menu_overrides: store.getUserMenuOverrides(user.id),
+      effective_permissions: store.getUserEffectivePermissions(user),
+      effective_menus: store.getUserEffectiveMenus(user),
+      data_scope: store.getUserDataScope(user.id),
+      has_user_overrides: store.hasUserAccessOverrides(user.id),
+    },
+  });
+});
+
+app.put('/api/users/:id/access', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const check = callerCanManageUserAccess(req, true);
+  if (!check.allowed) {
+    return res.status(403).json({ success: false, message: 'You do not have permission to change user access settings.' });
+  }
+  const id = parseInt(req.params.id, 10);
+  if (req.user!.id === id) {
+    return res.status(403).json({
+      success: false,
+      message: 'You cannot change your own permissions, menus, roles, or data access. Ask another administrator to make this change.',
+    });
+  }
+  const { user: targetUser } = await findAuthUserById(id);
+  if (!targetUser) {
+    return res.status(404).json({ success: false, message: 'User account not found.' });
+  }
+  const targetIsSuper =
+    targetUser.role === 'super_admin' ||
+    (Array.isArray(targetUser.roles) && targetUser.roles.includes('super_admin'));
+  if (targetIsSuper && !check.isSuperAdmin) {
+    return res.status(403).json({
+      success: false,
+      message: 'Only a Super Administrator can update another Super Administrator.',
+    });
+  }
+
+  const { roles, department, permission_overrides, menu_overrides, data_scope } = req.body || {};
+
+  // Validate roles if supplied
+  let newRoles: string[] | undefined;
+  if (roles !== undefined) {
+    const rawList: any[] = Array.isArray(roles) ? roles : [];
+    newRoles = [];
+    for (const rRaw of rawList) {
+      const rCode = String(rRaw || '').trim();
+      if (!rCode) continue;
+      if (rCode === 'super_admin' && !check.isSuperAdmin) {
+        return res.status(403).json({ success: false, message: 'Only a Super Administrator can assign the Super Admin role.' });
+      }
+      const existingRole = store.getRoleByCode(rCode);
+      if (!existingRole || !existingRole.is_active) {
+        return res.status(400).json({ success: false, message: `Selected role '${rCode}' is unavailable or inactive.` });
+      }
+      if (!newRoles.includes(existingRole.code)) newRoles.push(existingRole.code);
+    }
+    if (targetIsSuper && !newRoles.includes('super_admin')) {
+      const otherSupers = store
+        .getAllUsers()
+        .filter(u => u.id !== id && u.is_active && (u.role === 'super_admin' || u.roles?.includes('super_admin')));
+      if (otherSupers.length === 0) {
+        return res.status(400).json({ success: false, message: 'Cannot remove Super Admin access from the last active Super Administrator.' });
+      }
+    }
+  }
+
+  // Validate permission overrides (block Super Admin-only permissions for non-super_admin users)
+  let cleanPermOverrides: Array<{ permission_code: string; effect: 'allow' | 'deny' }> | undefined;
+  if (permission_overrides !== undefined) {
+    if (!Array.isArray(permission_overrides)) {
+      return res.status(400).json({ success: false, message: 'Invalid permission override list.' });
+    }
+    cleanPermOverrides = [];
+    const willBeSuper = newRoles ? newRoles.includes('super_admin') : targetIsSuper;
+    for (const item of permission_overrides) {
+      const code = String(item?.permission_code || '').trim();
+      const effect = item?.effect === 'allow' || item?.effect === 'deny' ? item.effect : null;
+      if (!code || !effect) continue;
+      if (!willBeSuper && effect === 'allow' && SUPER_ADMIN_ONLY_PERMISSIONS.has(code)) {
+        return res.status(403).json({
+          success: false,
+          message: 'That restricted system permission is reserved for Super Administrators only.',
+        });
+      }
+      cleanPermOverrides.push({ permission_code: code, effect });
+    }
+  }
+
+  let cleanMenuOverrides: Array<{ menu_key: string; effect: 'allow' | 'deny' }> | undefined;
+  if (menu_overrides !== undefined) {
+    if (!Array.isArray(menu_overrides)) {
+      return res.status(400).json({ success: false, message: 'Invalid menu override list.' });
+    }
+    cleanMenuOverrides = menu_overrides
+      .filter((m: any) => typeof m?.menu_key === 'string' && m.menu_key.trim() && (m.effect === 'allow' || m.effect === 'deny'))
+      .map((m: any) => ({ menu_key: m.menu_key.trim(), effect: m.effect as 'allow' | 'deny' }));
+  }
+
+  const prevState = {
+    roles: targetUser.roles || [],
+    department: targetUser.department || '',
+    permission_overrides: store.getUserPermissionOverrides(id),
+    menu_overrides: store.getUserMenuOverrides(id),
+    data_scope: store.getUserDataScope(id),
+  };
+
+  if (newRoles !== undefined || department !== undefined) {
+    const patch: any = {};
+    if (newRoles !== undefined) {
+      patch.roles = newRoles;
+      patch.role = newRoles[0] || '';
+    }
+    if (department !== undefined) {
+      patch.department = String(department || '').trim();
+    }
+    await updateUserDetailsTx(id, patch, newRoles);
+  }
+
+  store.setUserAccessOverrides({
+    userId: id,
+    permissionOverrides: cleanPermOverrides,
+    menuOverrides: cleanMenuOverrides,
+    dataScope: data_scope === undefined ? undefined : data_scope,
+    actorUserId: req.user!.id,
+  });
+
+  if (pgPool && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
+    await store.syncUserAccessToPostgres(pgPool, id).catch(err => {
+      console.warn('[User Access PG Sync Note]:', err?.message || err);
+    });
+  }
+
+  const refreshed = store.findUserById(id) || targetUser;
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'user',
+    target_id: id,
+    target_code: refreshed.email,
+    action: 'USER_ACCESS_UPDATED',
+    previous_state: prevState,
+    new_state: {
+      roles: refreshed.roles || [],
+      department: refreshed.department || '',
+      permission_overrides: store.getUserPermissionOverrides(id),
+      menu_overrides: store.getUserMenuOverrides(id),
+      data_scope: store.getUserDataScope(id),
+      details: `Updated individual access for ${refreshed.name}: ${store.getUserEffectiveMenus(refreshed).length} menu(s), ${store.getUserEffectivePermissions(refreshed).length} action permission(s).`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
+  broadcastRbacUpdate({ userId: id, reason: 'USER_ACCESS_UPDATED' });
+
+  return res.json({
+    success: true,
+    message: `Access settings updated for ${refreshed.name}. Changes take effect immediately.`,
+    data: {
+      user_id: id,
+      roles: refreshed.roles || [],
+      active_roles: store.getUserActiveRoles(refreshed),
+      department: refreshed.department || '',
+      permission_overrides: store.getUserPermissionOverrides(id),
+      menu_overrides: store.getUserMenuOverrides(id),
+      effective_permissions: store.getUserEffectivePermissions(refreshed),
+      effective_menus: store.getUserEffectiveMenus(refreshed),
+      data_scope: store.getUserDataScope(id),
+      has_user_overrides: store.hasUserAccessOverrides(id),
+    },
+  });
+});
+
+app.get('/api/access-control/options', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  const check = callerCanManageUserAccess(req, false);
+  if (!check.allowed) {
+    return res.status(403).json({ success: false, message: 'You do not have permission to view access scope options.' });
+  }
+  const departments = store.getDepartments().map(d => ({
+    id: d.id,
+    name: d.name,
+    code: d.code || '',
+    status: d.status || 'active',
+  }));
+  let teams: string[] = [];
+  let lines: string[] = [];
+  let employees: Array<{ id: number; emp_id: string; name: string; department: string; department_id: number | null }> = [];
+  let operations: Array<{ id: number; code: string; name: string; department_id: number | null }> = [];
+
+  try {
+    const db = await getActivePgPool({ requiredInProduction: false });
+    if (db) {
+      const [teamRes, lineRes, empRes, opRes] = await Promise.all([
+        db.query(`SELECT DISTINCT TRIM(name) AS name FROM production_teams WHERE COALESCE(TRIM(name), '') <> '' ORDER BY name`).catch(() => ({ rows: [] })),
+        db.query(`SELECT DISTINCT TRIM(workstation) AS name FROM employee_operation_assignments WHERE COALESCE(TRIM(workstation), '') <> '' ORDER BY name`).catch(() => ({ rows: [] })),
+        db.query(`SELECT id, emp_id, TRIM(CONCAT(COALESCE(first_name,''), ' ', COALESCE(last_name,''))) AS name, COALESCE(department, '') AS department, department_id FROM performance_employees WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY first_name, last_name, id LIMIT 500`).catch(() => ({ rows: [] })),
+        db.query(`SELECT id, COALESCE(operation_code, '') AS code, name, department_id FROM manufacturing_operations WHERE COALESCE(status, 'active') <> 'inactive' ORDER BY name, id LIMIT 500`).catch(() => ({ rows: [] })),
+      ]);
+      teams = (teamRes.rows || []).map((r: any) => String(r.name)).filter(Boolean);
+      lines = (lineRes.rows || []).map((r: any) => String(r.name)).filter(Boolean);
+      employees = (empRes.rows || []).map((r: any) => ({
+        id: Number(r.id),
+        emp_id: String(r.emp_id || ''),
+        name: String(r.name || r.emp_id || `Employee #${r.id}`).trim(),
+        department: String(r.department || ''),
+        department_id: r.department_id ? Number(r.department_id) : null,
+      }));
+      operations = (opRes.rows || []).map((r: any) => ({
+        id: Number(r.id),
+        code: String(r.code || ''),
+        name: String(r.name || `Operation #${r.id}`),
+        department_id: r.department_id ? Number(r.department_id) : null,
+      }));
+    }
+  } catch {
+    // Database optional when offline; departments still returned from synced store
+  }
+
+  return res.json({
+    success: true,
+    data: { departments, teams, lines, employees, operations },
   });
 });
 
@@ -2697,16 +3628,30 @@ app.post('/api/users/:id/resend-activation', authenticateToken, requirePermissio
 // 1. List All Departments (accessible to roles managing departments, users, or workforce performance)
 app.get('/api/departments', authenticateToken, (req: AuthenticatedRequest, res) => {
   const user = store.findUserById(req.user!.id);
-  const isSuper = req.user!.role === 'super_admin' || Boolean(user?.roles?.includes('super_admin'));
+  const activeRoles = user
+    ? store.getUserActiveRoles(user)
+    : (req.user!.role && store.getRoleByCode(req.user!.role)?.is_active ? [req.user!.role] : []);
+  if (activeRoles.length === 0) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: No active role assigned.',
+    });
+  }
+  const isSuper = activeRoles.includes('super_admin');
   if (!isSuper) {
-    const perms = user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(req.user!.role);
+    const perms = user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(activeRoles[0]);
     const allowed = [
       'departments.view',
       'departments.read',
+      'departments.manage',
       'users.view',
       'users.create',
       'users.edit',
       'users.update',
+      'roles.view',
+      'roles.create',
+      'roles.edit',
+      'roles.update',
       'performance.view',
       'performance.manage',
     ];
@@ -2730,6 +3675,9 @@ app.get('/api/departments', authenticateToken, (req: AuthenticatedRequest, res) 
 // 2. View Single Department
 app.get('/api/departments/:id', authenticateToken, requirePermission('departments.view'), (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid department ID.' });
+  }
   const dept = store.getDepartmentById(id);
   if (!dept) {
     return res.status(404).json({ success: false, message: 'Department not found.' });
@@ -2742,32 +3690,192 @@ app.get('/api/departments/:id', authenticateToken, requirePermission('department
   });
 });
 
-// 3. Create Department (Enforces Unique Code and Name)
+const DEPARTMENT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DEPARTMENT_MOBILE_CHARS_RE = /^\+?[0-9][0-9()\s-]{5,29}$/;
+
+function validateDepartmentContact(email: unknown, mobileNo: unknown): {
+  email: string;
+  mobile_no: string;
+  error?: string;
+} {
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanMobile = typeof mobileNo === 'string' ? mobileNo.trim() : '';
+
+  if (cleanEmail) {
+    if (cleanEmail.length > 255 || !DEPARTMENT_EMAIL_RE.test(cleanEmail)) {
+      return { email: cleanEmail, mobile_no: cleanMobile, error: 'Please enter a valid department email address.' };
+    }
+  }
+  if (cleanMobile) {
+    const digitsOnly = cleanMobile.replace(/\D/g, '');
+    if (!DEPARTMENT_MOBILE_CHARS_RE.test(cleanMobile) || digitsOnly.length < 7 || digitsOnly.length > 15) {
+      return {
+        email: cleanEmail,
+        mobile_no: cleanMobile,
+        error: 'Please enter a valid mobile number (7 to 15 digits, optional country code such as +91).',
+      };
+    }
+  }
+  return { email: cleanEmail, mobile_no: cleanMobile };
+}
+
+function userHasDepartmentPermission(req: AuthenticatedRequest, code: string): boolean {
+  const user = req.user ? store.findUserById(req.user.id) : undefined;
+  if (!user) return false;
+  const activeRoles = store.getUserActiveRoles(user);
+  if (activeRoles.includes('super_admin')) return true;
+  const perms = store.getUserEffectivePermissions(user);
+  return perms.includes('*') || perms.includes(code);
+}
+
+// 3. Create Department (Auto-generates immutable unique code: DPT-0 + DepartmentID)
 app.post('/api/departments', authenticateToken, requirePermission('departments.create'), async (req: AuthenticatedRequest, res) => {
-  const { code, name, description, status } = req.body;
-  if (!code || !code.trim()) {
-    return res.status(400).json({ success: false, message: 'Department code is required.' });
+  const { name, description, email, mobile_no, status, is_active } = req.body || {};
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  if (!cleanName || cleanName.length < 2) {
+    return res.status(400).json({ success: false, message: 'Department name must be at least 2 characters.' });
   }
-  if (!name || !name.trim()) {
-    return res.status(400).json({ success: false, message: 'Department name is required.' });
+  if (cleanName.length > 150) {
+    return res.status(400).json({ success: false, message: 'Department name cannot exceed 150 characters.' });
   }
+  const cleanDescription = typeof description === 'string' ? description.trim() : '';
+  if (cleanDescription.length > 1000) {
+    return res.status(400).json({ success: false, message: 'Department description cannot exceed 1000 characters.' });
+  }
+
+  const contact = validateDepartmentContact(email, mobile_no);
+  if (contact.error) {
+    return res.status(400).json({ success: false, message: contact.error });
+  }
+
+  if (store.getDepartmentByName(cleanName)) {
+    return res.status(409).json({ success: false, message: `A department with name '${cleanName}' already exists.` });
+  }
+
+  const wantsDisabled = status === 'disabled' || status === 'inactive' || is_active === false;
+  if (wantsDisabled && !userHasDepartmentPermission(req, 'departments.disable')) {
+    return res.status(403).json({
+      success: false,
+      message: 'You do not have permission to create a disabled department.',
+    });
+  }
+  const initialStatus: 'active' | 'disabled' = wantsDisabled ? 'disabled' : 'active';
 
   try {
-    const newDept = store.createDepartment({
-      code: code.trim(),
-      name: name.trim(),
-      description: description ? description.trim() : '',
-      status: status === 'disabled' ? 'disabled' : 'active',
-    });
+    let pgAssignedId: number | undefined;
+    let persistedInPg = false;
 
     if (pgPool) {
+      let client: pg.PoolClient | null = null;
       try {
-        await pgPool.query(
-          'INSERT INTO departments (id, code, name, description, status, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, NOW(), NOW()) ON CONFLICT (code) DO NOTHING',
-          [newDept.id, newDept.code, newDept.name, newDept.description, newDept.status]
+        client = await pgPool.connect();
+        await client.query('BEGIN');
+        const dupName = await client.query(
+          'SELECT id FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1',
+          [cleanName]
         );
-      } catch {}
+        if (dupName.rows && dupName.rows.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ success: false, message: `A department with name '${cleanName}' already exists.` });
+        }
+
+        // Advance PostgreSQL sequence forward only (never rewind) so deleted or store-tracked IDs are never reused
+        const seqNameRes = await client.query<{ seq_name: string | null }>(
+          `SELECT pg_get_serial_sequence('public.departments', 'id') AS seq_name`
+        );
+        const seqName = seqNameRes.rows[0]?.seq_name;
+        if (seqName) {
+          const maxRes = await client.query<{ max_id: string }>('SELECT COALESCE(MAX(id), 0) AS max_id FROM departments');
+          let seqRows: Array<{ last_value: string; is_called: boolean }> = [];
+          await client.query('SAVEPOINT sp_dept_seq');
+          try {
+            const seqState = await client.query<{ last_value: string; is_called: boolean }>(
+              'SELECT last_value, is_called FROM public.departments_id_seq'
+            );
+            seqRows = seqState.rows || [];
+            await client.query('RELEASE SAVEPOINT sp_dept_seq');
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT sp_dept_seq');
+            await client.query('RELEASE SAVEPOINT sp_dept_seq');
+          }
+          const maxId = Number(maxRes.rows[0]?.max_id || 0);
+          const curLast = seqRows[0] ? Number(seqRows[0].last_value || 0) : 0;
+          const curCalled = seqRows[0] ? Boolean(seqRows[0].is_called) : false;
+          const effectiveCurrent = curCalled ? curLast : Math.max(0, curLast - 1);
+          const targetFloor = Math.max(maxId, store.getDepartmentIdHighWater());
+          if (targetFloor > effectiveCurrent) {
+            await client.query('SELECT setval($1::regclass, $2, true)', [seqName, targetFloor]);
+          }
+        }
+
+        let resolvedId: number | null = null;
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const tempCode = `__PENDING_${crypto.randomUUID()}`;
+          const ins = await client.query(
+            `INSERT INTO departments (code, name, description, email, mobile_no, status, is_active, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+             RETURNING id`,
+            [tempCode, cleanName, cleanDescription, contact.email, contact.mobile_no, initialStatus, initialStatus === 'active']
+          );
+          const candidateId = Number(ins.rows[0].id);
+          const candidateCode = formatDepartmentCode(candidateId);
+          const dupCode = await client.query(
+            'SELECT id FROM departments WHERE UPPER(TRIM(code)) = UPPER($1) AND id <> $2 LIMIT 1',
+            [candidateCode, candidateId]
+          );
+          if (dupCode.rows && dupCode.rows.length > 0) {
+            await client.query('DELETE FROM departments WHERE id = $1', [candidateId]);
+            continue;
+          }
+          await client.query(
+            'UPDATE departments SET code = $1, updated_at = NOW() WHERE id = $2',
+            [candidateCode, candidateId]
+          );
+          resolvedId = candidateId;
+          break;
+        }
+
+        if (!resolvedId) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: 'Unable to allocate a unique automatic department code. Please try again.',
+          });
+        }
+
+        await client.query('COMMIT');
+        pgAssignedId = resolvedId;
+        persistedInPg = true;
+      } catch (pgErr: any) {
+        if (client) {
+          await client.query('ROLLBACK').catch(() => {});
+        }
+        if (pgErr?.code === '23505') {
+          return res.status(409).json({
+            success: false,
+            message: 'A department with the same name or generated code already exists.',
+          });
+        }
+        if (pgErr?.code === '42703') {
+          console.warn('[Departments API] Missing email/mobile_no columns on public.departments; run "npm run db:update" to apply migration 018.');
+        }
+        // Connection unavailable or schema not yet migrated: fall through to store-managed sequence
+      } finally {
+        if (client) client.release();
+      }
     }
+
+    const newDept = store.createDepartment(
+      {
+        id: pgAssignedId,
+        name: cleanName,
+        description: cleanDescription,
+        email: contact.email,
+        mobile_no: contact.mobile_no,
+        status: initialStatus,
+      },
+      { skipPgSync: persistedInPg }
+    );
 
     store.logAudit({
       user_id: req.user!.id,
@@ -2780,21 +3888,81 @@ app.post('/api/departments', authenticateToken, requirePermission('departments.c
 
     res.status(201).json({
       success: true,
-      message: `Department '${newDept.name}' created successfully.`,
+      message: 'Department created successfully!',
       data: { ...newDept, employee_count: 0 },
     });
   } catch (err: any) {
-    return res.status(400).json({ success: false, message: err.message || 'Failed to create department.' });
+    const statusCode = String(err?.message || '').includes('already exists') ? 409 : 400;
+    return res.status(statusCode).json({ success: false, message: err.message || 'Failed to create department.' });
   }
 });
 
-// 4. Update Department
+// 4. Update Department (Department Code is immutable and always ignored from request body)
 app.put('/api/departments/:id', authenticateToken, requirePermission('departments.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
-  const { code, name, description, status } = req.body;
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid department ID.' });
+  }
+  const existing = store.getDepartmentById(id);
+  if (!existing) {
+    return res.status(404).json({ success: false, message: 'Department not found.' });
+  }
+
+  const { name, description, email, mobile_no, status, is_active } = req.body || {};
+
+  let cleanName: string | undefined;
+  if (name !== undefined) {
+    cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName || cleanName.length < 2) {
+      return res.status(400).json({ success: false, message: 'Department name must be at least 2 characters.' });
+    }
+    if (cleanName.length > 150) {
+      return res.status(400).json({ success: false, message: 'Department name cannot exceed 150 characters.' });
+    }
+  }
+
+  let cleanDescription: string | undefined;
+  if (description !== undefined) {
+    cleanDescription = typeof description === 'string' ? description.trim() : '';
+    if (cleanDescription.length > 1000) {
+      return res.status(400).json({ success: false, message: 'Department description cannot exceed 1000 characters.' });
+    }
+  }
+
+  const contact = validateDepartmentContact(
+    email !== undefined ? email : existing.email || '',
+    mobile_no !== undefined ? mobile_no : existing.mobile_no || ''
+  );
+  if (contact.error) {
+    return res.status(400).json({ success: false, message: contact.error });
+  }
+
+  let requestedStatus: 'active' | 'disabled' | undefined;
+  if (status !== undefined) {
+    if (status === 'active') requestedStatus = 'active';
+    else if (status === 'disabled' || status === 'inactive') requestedStatus = 'disabled';
+    else return res.status(400).json({ success: false, message: "Status must be 'active' or 'disabled'." });
+  } else if (is_active !== undefined) {
+    requestedStatus = is_active ? 'active' : 'disabled';
+  }
+
+  if (requestedStatus !== undefined && requestedStatus !== existing.status) {
+    if (!userHasDepartmentPermission(req, 'departments.disable')) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to enable or disable departments.',
+      });
+    }
+  }
 
   try {
-    const updated = store.updateDepartment(id, { code, name, description, status });
+    const updated = store.updateDepartment(id, {
+      name: cleanName,
+      description: cleanDescription,
+      email: email !== undefined ? contact.email : undefined,
+      mobile_no: mobile_no !== undefined ? contact.mobile_no : undefined,
+      status: requestedStatus,
+    });
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Department not found.' });
     }
@@ -2802,10 +3970,24 @@ app.put('/api/departments/:id', authenticateToken, requirePermission('department
     if (pgPool) {
       try {
         await pgPool.query(
-          'UPDATE departments SET code = $1, name = $2, description = $3, status = $4, updated_at = NOW() WHERE id = $5',
-          [updated.code, updated.name, updated.description, updated.status, id]
+          `UPDATE departments
+           SET name = $1, description = $2, email = $3, mobile_no = $4, status = $5, is_active = $6, updated_at = NOW()
+           WHERE id = $7`,
+          [updated.name, updated.description, updated.email || '', updated.mobile_no || '', updated.status, updated.status === 'active', id]
         );
-      } catch {}
+      } catch (pgErr: any) {
+        if (pgErr?.code === '42703') {
+          console.warn('[Departments API] Missing email/mobile_no columns on public.departments; run "npm run db:update" to apply migration 018.');
+          await pgPool
+            .query(
+              `UPDATE departments
+               SET name = $1, description = $2, status = $3, is_active = $4, updated_at = NOW()
+               WHERE id = $5`,
+              [updated.name, updated.description, updated.status, updated.status === 'active', id]
+            )
+            .catch(() => {});
+        }
+      }
     }
 
     store.logAudit({
@@ -2824,16 +4006,24 @@ app.put('/api/departments/:id', authenticateToken, requirePermission('department
       data: { ...updated, employee_count },
     });
   } catch (err: any) {
-    return res.status(400).json({ success: false, message: err.message || 'Failed to update department.' });
+    const statusCode = String(err?.message || '').includes('already exists') ? 409 : 400;
+    return res.status(statusCode).json({ success: false, message: err.message || 'Failed to update department.' });
   }
 });
 
-// 5. Enable or Disable Department
-app.put('/api/departments/:id/status', authenticateToken, requirePermission('departments.disable'), (req: AuthenticatedRequest, res) => {
+// 5. Enable or Disable Department (separate departments.enable / departments.disable enforcement)
+app.put('/api/departments/:id/status', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
-  const { status } = req.body;
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid department ID.' });
+  }
+  const rawStatus = req.body?.status;
+  const status = rawStatus === 'inactive' ? 'disabled' : rawStatus;
   if (status !== 'active' && status !== 'disabled') {
     return res.status(400).json({ success: false, message: "Status must be 'active' or 'disabled'." });
+  }
+  if (!checkStatusTogglePermission(req, res, 'departments', status === 'active')) {
+    return;
   }
 
   const updated = store.toggleDepartmentStatus(id, status);
@@ -2841,26 +4031,38 @@ app.put('/api/departments/:id/status', authenticateToken, requirePermission('dep
     return res.status(404).json({ success: false, message: 'Department not found.' });
   }
 
+  if (pgPool) {
+    try {
+      await pgPool.query(
+        'UPDATE departments SET status = $1, is_active = $2, updated_at = NOW() WHERE id = $3',
+        [status, status === 'active', id]
+      );
+    } catch {}
+  }
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
     action: 'DEPARTMENT_STATUS_TOGGLED',
     module: 'Departments',
-    details: `Changed department '${updated.name}' status to ${status}`,
+    details: `Changed department '${updated.name}' (${updated.code}) status to ${status}`,
     ip_address: req.ip || '127.0.0.1',
   });
 
   const employee_count = store.getDepartmentEmployeeCount(updated.name);
   res.json({
     success: true,
-    message: `Department '${updated.name}' is now ${status}.`,
+    message: `Department '${updated.name}' is now ${status === 'active' ? 'active' : 'inactive'}.`,
     data: { ...updated, employee_count },
   });
 });
 
-// 6. Delete Department with Safe Check (Blocked if Users Assigned)
-app.delete('/api/departments/:id', authenticateToken, requirePermission('departments.delete'), (req: AuthenticatedRequest, res) => {
+// 6. Delete Department with Safe Check (Blocked if Users Assigned; ID/Code never reused)
+app.delete('/api/departments/:id', authenticateToken, requirePermission('departments.delete'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid department ID.' });
+  }
   const dept = store.getDepartmentById(id);
   if (!dept) {
     return res.status(404).json({ success: false, message: 'Department not found.' });
@@ -2873,7 +4075,7 @@ app.delete('/api/departments/:id', authenticateToken, requirePermission('departm
 
   if (pgPool) {
     try {
-      pgPool.query('DELETE FROM departments WHERE id = $1', [id]);
+      await pgPool.query('DELETE FROM departments WHERE id = $1', [id]);
     } catch {}
   }
 
@@ -2896,21 +4098,50 @@ app.delete('/api/departments/:id', authenticateToken, requirePermission('departm
 // ROLE & PERMISSION MANAGEMENT ENDPOINTS (Section 5, 6, 8)
 // ==========================================
 
+function getRoleAssignedUsers(roleCode: string) {
+  const codeLower = roleCode.toLowerCase();
+  return store
+    .getAllUsers()
+    .filter(u => {
+      const userRoles = Array.isArray(u.roles) ? u.roles : u.role ? [u.role] : [];
+      return userRoles.some(ur => String(ur).toLowerCase() === codeLower);
+    })
+    .map(u => ({
+      id: u.id,
+      name: u.name || `${u.first_name} ${u.last_name}`.trim(),
+      email: u.email,
+      department: u.department || '',
+      is_active: u.is_active,
+    }));
+}
+
 // 1. List All Roles
 app.get('/api/roles', authenticateToken, requirePermission('roles.view'), (req: AuthenticatedRequest, res) => {
   const roles = store.getRoles();
   const data = roles.map(r => {
     const permissions = store.getRolePermissions(r.code);
-    const userCount = store.getRoleUserCount(r.code);
+    const menus = store.getRoleMenus(r.code);
+    const assigned_users = getRoleAssignedUsers(r.code);
+    const reportsToSummary = store.resolveUserSummary(r.reports_to_user_id);
     return {
       id: r.id,
       name: r.name,
       code: r.code,
       description: r.description,
+      department: r.department || null,
+      role_type: r.role_type || null,
+      reports_to: reportsToSummary?.name || r.reports_to || null,
+      reports_to_user_id: r.reports_to_user_id ?? null,
+      reports_to_name: reportsToSummary?.name || null,
+      reports_to_email: reportsToSummary?.email || null,
+      reports_to_department: reportsToSummary?.department || null,
+      work_scope: r.work_scope || null,
       is_system: r.is_system,
       is_active: r.is_active,
       permissions,
-      user_count: userCount,
+      menus,
+      user_count: assigned_users.length,
+      assigned_users,
       created_at: r.created_at,
       updated_at: r.updated_at,
     };
@@ -2923,6 +4154,38 @@ app.get('/api/roles', authenticateToken, requirePermission('roles.view'), (req: 
   });
 });
 
+// 1b. List Available Role Types (sourced strictly from existing NEXORA records)
+app.get('/api/roles/types', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  const allowed = [
+    'roles.view',
+    'roles.read',
+    'roles.create',
+    'roles.edit',
+    'roles.update',
+    'users.view',
+    'users.read',
+    'users.create',
+    'users.edit',
+    'users.update',
+    'departments.view',
+    'departments.manage',
+    'performance.view',
+    'performance.manage',
+  ];
+  if (!hasAnyAllowedPermission(req, allowed)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: Missing permission required to view role types.',
+    });
+  }
+  const roleTypes = await getMergedRoleTypeOptions();
+  res.json({
+    success: true,
+    message: `Retrieved ${roleTypes.length} role type(s).`,
+    data: roleTypes,
+  });
+});
+
 // 2. View Single Role
 app.get('/api/roles/:id', authenticateToken, requirePermission('roles.view'), (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
@@ -2932,7 +4195,9 @@ app.get('/api/roles/:id', authenticateToken, requirePermission('roles.view'), (r
   }
 
   const permissions = store.getRolePermissions(role.code);
-  const userCount = store.getRoleUserCount(role.code);
+  const menus = store.getRoleMenus(role.code);
+  const assigned_users = getRoleAssignedUsers(role.code);
+  const reportsToSummary = store.resolveUserSummary(role.reports_to_user_id);
 
   res.json({
     success: true,
@@ -2942,62 +4207,134 @@ app.get('/api/roles/:id', authenticateToken, requirePermission('roles.view'), (r
       name: role.name,
       code: role.code,
       description: role.description,
+      department: role.department || null,
+      role_type: role.role_type || null,
+      reports_to: reportsToSummary?.name || role.reports_to || null,
+      reports_to_user_id: role.reports_to_user_id ?? null,
+      reports_to_name: reportsToSummary?.name || null,
+      reports_to_email: reportsToSummary?.email || null,
+      reports_to_department: reportsToSummary?.department || null,
+      work_scope: role.work_scope || null,
       is_system: role.is_system,
       is_active: role.is_active,
       permissions,
-      user_count: userCount,
+      menus,
+      user_count: assigned_users.length,
+      assigned_users,
       created_at: role.created_at,
       updated_at: role.updated_at,
     },
   });
 });
 
-// 3. Create Role
+// 3. Create Role (Zero auto-granted action permissions; optional Role Type & Department; manual menu selection only)
 app.post('/api/roles', authenticateToken, requirePermission('roles.create'), async (req: AuthenticatedRequest, res) => {
-  const { name, code, description, is_active, permissions } = req.body;
+  const { name, code, description, department, role_type, reports_to, reports_to_user_id, work_scope, is_active, permissions, menus } = req.body;
 
   const errors: { field: string; message: string }[] = [];
-  if (!name || !name.trim()) {
+  const rawName = typeof name === 'string' ? name.trim() : '';
+  if (!rawName) {
     errors.push({ field: 'name', message: 'Role name is required.' });
-  }
-  if (!code || !code.trim()) {
-    errors.push({ field: 'code', message: 'Role code or slug is required.' });
   } else {
-    const slug = code.trim().toLowerCase().replace(/\s+/g, '_');
-    if (store.getRoleByCode(slug)) {
-      errors.push({ field: 'code', message: `Role code '${slug}' is already taken.` });
+    const duplicateName = store.getRoles().find(r => r.name.trim().toLowerCase() === rawName.toLowerCase());
+    if (duplicateName) {
+      errors.push({ field: 'name', message: `Role name '${rawName}' already exists.` });
     }
+  }
+
+  const rawCode = typeof code === 'string' ? code.trim() : '';
+  const slug = (rawCode || rawName)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!slug) {
+    errors.push({ field: 'code', message: 'Role code or slug is required.' });
+  } else if (store.getRoleByCode(slug)) {
+    errors.push({ field: 'code', message: `Role code '${slug}' is already taken.` });
+  }
+
+  // Optional Department validation (only validate when provided)
+  const cleanDept = typeof department === 'string' ? department.trim() : '';
+  const deptObj = cleanDept ? store.getDepartmentByName(cleanDept) || store.getDepartmentByCode(cleanDept) : undefined;
+  if (cleanDept) {
+    if (!deptObj) {
+      errors.push({ field: 'department', message: 'Selected department was not found. Please choose a valid department.' });
+    } else if (deptObj.status !== 'active') {
+      errors.push({ field: 'department', message: `Cannot assign inactive department '${deptObj.name}'.` });
+    }
+  }
+
+  // Optional Role Type validation (Super Admin may create a role without Role Type)
+  const cleanRoleType = typeof role_type === 'string' ? role_type.trim() : '';
+  let canonicalRoleType: string | undefined = undefined;
+  if (cleanRoleType) {
+    const availableRoleTypes = await getMergedRoleTypeOptions();
+    const matched = availableRoleTypes.find(rt => rt.toLowerCase() === cleanRoleType.toLowerCase());
+    if (!matched) {
+      errors.push({ field: 'role_type', message: 'Selected Role Type is not valid. Please choose from the list.' });
+    } else {
+      canonicalRoleType = matched;
+    }
+  }
+
+  // Optional Reports To user reference
+  const parsedReportsTo = parseReportsToUserId(reports_to_user_id);
+  if (parsedReportsTo.error) {
+    errors.push({ field: 'reports_to_user_id', message: parsedReportsTo.error });
   }
 
   if (errors.length > 0) {
     return res.status(400).json({
       success: false,
-      message: 'Validation failed. Please correct the highlighted fields.',
+      message: errors[0]?.message || 'Validation failed. Please correct the highlighted fields.',
       errors,
     });
   }
 
-  const slug = code.trim().toLowerCase().replace(/\s+/g, '_');
-  const cleanName = name.trim();
-  const cleanDesc = (description || '').trim();
+  const cleanName = rawName;
+  const cleanDesc = typeof description === 'string' ? description.trim() : '';
   const activeStatus = is_active !== false;
-  // Creating a role does not automatically grant permissions unless explicitly specified
-  const initialPerms = Array.isArray(permissions) ? permissions : [];
+  const resolvedReportsToText = parsedReportsTo.summary?.name || (reports_to ? String(reports_to).trim() : undefined);
+  const initialPerms = Array.isArray(permissions)
+    ? Array.from(new Set(permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0 && !SUPER_ADMIN_ONLY_PERMISSIONS.has(p.trim()))))
+    : [];
+  const validMenuKeys = new Set(getAllMenuCatalogEntries().map(m => m.menu_key));
+  const initialMenus = Array.isArray(menus)
+    ? Array.from(
+        new Set(
+          menus
+            .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+            .map(m => m.trim())
+            .filter(m => validMenuKeys.has(m))
+        )
+      )
+    : [];
 
   const newRole = store.createRole(
     {
       name: cleanName,
       code: slug,
       description: cleanDesc,
+      department: deptObj ? deptObj.name : undefined,
+      role_type: canonicalRoleType,
+      reports_to: resolvedReportsToText,
+      reports_to_user_id: parsedReportsTo.value,
+      work_scope: work_scope ? String(work_scope).trim() : undefined,
       is_system: false,
       is_active: activeStatus,
     },
     initialPerms
   );
+  if (initialMenus.length > 0) {
+    store.setRoleMenus(newRole.code, initialMenus);
+  }
 
   if (pgPool && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
     try {
       await store.syncRolePermissionsToPostgres(pgPool, newRole, initialPerms);
+      if (initialMenus.length > 0) {
+        await store.syncRoleMenusToPostgres(pgPool, newRole, initialMenus);
+      }
       await store.flushPendingWrites();
     } catch (pgErr: any) {
       console.error('[PostgreSQL Role Create Sync Error]', pgErr);
@@ -3008,27 +4345,51 @@ app.post('/api/roles', authenticateToken, requirePermission('roles.create'), asy
     }
   }
 
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: newRole.id,
+    target_code: newRole.code,
+    action: 'ROLE_CREATED',
+    previous_state: { permissions: [], menus: [] },
+    new_state: {
+      permissions: initialPerms,
+      menus: initialMenus,
+      details: `Created role '${cleanName}' [${slug}] with ${initialMenus.length} menu(s) and ${initialPerms.length} permission(s)`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
     action: 'ROLE_CREATED',
     module: 'Role Management',
-    details: `Created new role '${cleanName}' [${slug}] with ${initialPerms.length} initial permission(s)`,
+    details: `Created new role '${cleanName}' [${slug}] with ${initialPerms.length} permission(s) and ${initialMenus.length} menu(s)`,
     ip_address: req.ip || '127.0.0.1',
   });
 
   res.status(201).json({
     success: true,
-    message: `Role '${cleanName}' created successfully.`,
+    message: 'System Role created successfully.',
     data: {
       ...newRole,
+      department: newRole.department || null,
+      role_type: newRole.role_type || null,
+      reports_to_user_id: newRole.reports_to_user_id ?? null,
+      reports_to_name: parsedReportsTo.summary?.name || null,
+      reports_to_email: parsedReportsTo.summary?.email || null,
+      reports_to_department: parsedReportsTo.summary?.department || null,
       permissions: initialPerms,
+      menus: initialMenus,
       user_count: 0,
+      assigned_users: [],
     },
   });
 });
 
-// 4. Update Role Details & Permissions
+// 4. Update Role Details, Menus & Permissions
 app.put('/api/roles/:id', authenticateToken, requirePermission('roles.edit'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
   const role = store.getRoleById(id);
@@ -3036,45 +4397,145 @@ app.put('/api/roles/:id', authenticateToken, requirePermission('roles.edit'), as
     return res.status(404).json({ success: false, message: 'Role not found.' });
   }
 
-  const { name, description, is_active, permissions } = req.body;
-  const errors: { field: string; message: string }[] = [];
+  const { name, description, department, role_type, reports_to, reports_to_user_id, work_scope, is_active, permissions, menus } = req.body;
 
-  if (name !== undefined && !name.trim()) {
-    errors.push({ field: 'name', message: 'Role name cannot be empty.' });
+  // Non-super-admin users cannot modify access/status of their own assigned role
+  const actor = store.findUserById(req.user!.id);
+  const actorRoles = actor ? store.getUserActiveRoles(actor) : (req.user!.role ? [req.user!.role] : []);
+  const actorIsSuperAdmin = actorRoles.includes('super_admin');
+  if (!actorIsSuperAdmin && actorRoles.includes(role.code) && (permissions !== undefined || menus !== undefined || is_active !== undefined)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: You cannot modify access permissions, menus, or status for your own assigned role.',
+    });
   }
 
-  if (role.is_system && is_active === false) {
+  const errors: { field: string; message: string }[] = [];
+
+  if (name !== undefined) {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName) {
+      errors.push({ field: 'name', message: 'Role name cannot be empty.' });
+    } else {
+      const duplicateName = store.getRoles().find(r => r.id !== role.id && r.name.trim().toLowerCase() === cleanName.toLowerCase());
+      if (duplicateName) {
+        errors.push({ field: 'name', message: `Role name '${cleanName}' already exists.` });
+      }
+    }
+  }
+
+  if (role.code === 'super_admin' && is_active === false) {
     errors.push({ field: 'is_active', message: `System-critical role '${role.name}' cannot be deactivated.` });
+  }
+
+  let hasDeptUpdate = false;
+  let validatedDept: string | undefined = undefined;
+  if (department !== undefined) {
+    hasDeptUpdate = true;
+    const cleanDept = String(department || '').trim();
+    if (!cleanDept) {
+      validatedDept = undefined;
+    } else {
+      const deptObj = store.getDepartmentByName(cleanDept) || store.getDepartmentByCode(cleanDept);
+      const isUnchanged = (role.department || '').trim().toLowerCase() === cleanDept.toLowerCase();
+      if (!deptObj) {
+        errors.push({ field: 'department', message: 'Selected department was not found. Please choose a valid department.' });
+      } else if (deptObj.status !== 'active' && !isUnchanged) {
+        errors.push({ field: 'department', message: `Cannot assign inactive department '${deptObj.name}'.` });
+      } else {
+        validatedDept = deptObj.name;
+      }
+    }
+  }
+
+  let hasRoleTypeUpdate = false;
+  let validatedRoleType: string | undefined = undefined;
+  if (role_type !== undefined) {
+    hasRoleTypeUpdate = true;
+    const cleanRoleType = String(role_type || '').trim();
+    if (!cleanRoleType) {
+      validatedRoleType = undefined;
+    } else {
+      const isUnchanged = (role.role_type || '').trim().toLowerCase() === cleanRoleType.toLowerCase();
+      const availableRoleTypes = await getMergedRoleTypeOptions();
+      const matched = availableRoleTypes.find(rt => rt.toLowerCase() === cleanRoleType.toLowerCase());
+      if (matched) {
+        validatedRoleType = matched;
+      } else if (isUnchanged) {
+        validatedRoleType = cleanRoleType;
+      } else {
+        errors.push({ field: 'role_type', message: 'Selected Role Type is not valid. Please choose from the list.' });
+      }
+    }
+  }
+
+  let parsedReportsTo: ReturnType<typeof parseReportsToUserId> | undefined = undefined;
+  if (reports_to_user_id !== undefined) {
+    parsedReportsTo = parseReportsToUserId(reports_to_user_id);
+    if (parsedReportsTo.error) {
+      errors.push({ field: 'reports_to_user_id', message: parsedReportsTo.error });
+    }
   }
 
   if (errors.length > 0) {
     return res.status(400).json({
       success: false,
-      message: 'Validation failed.',
+      message: errors[0]?.message || 'Validation failed.',
       errors,
     });
   }
 
+  const prevPerms = store.getRolePermissions(role.code);
+  const prevMenus = store.getRoleMenus(role.code);
+
   const updatedFields: Partial<typeof role> = {};
   if (name !== undefined) updatedFields.name = name.trim();
-  if (description !== undefined) updatedFields.description = description.trim();
+  if (description !== undefined) updatedFields.description = typeof description === 'string' ? description.trim() : '';
+  if (hasDeptUpdate) updatedFields.department = validatedDept;
+  if (hasRoleTypeUpdate) updatedFields.role_type = validatedRoleType;
+  if (parsedReportsTo !== undefined) {
+    updatedFields.reports_to_user_id = parsedReportsTo.value;
+    updatedFields.reports_to = parsedReportsTo.summary?.name || undefined;
+  } else if (reports_to !== undefined) {
+    updatedFields.reports_to = String(reports_to || '').trim() || undefined;
+  }
+  if (work_scope !== undefined) updatedFields.work_scope = String(work_scope || '').trim() || undefined;
   if (is_active !== undefined) updatedFields.is_active = !!is_active;
 
   const normalizedPerms = Array.isArray(permissions)
-    ? Array.from(new Set(permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)))
+    ? Array.from(new Set(permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0 && (actorIsSuperAdmin || !SUPER_ADMIN_ONLY_PERMISSIONS.has(p.trim())))))
+    : undefined;
+  const validMenuKeys = new Set(getAllMenuCatalogEntries().map(m => m.menu_key));
+  const normalizedMenus = Array.isArray(menus)
+    ? Array.from(
+        new Set(
+          menus
+            .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+            .map(m => m.trim())
+            .filter(m => validMenuKeys.has(m))
+        )
+      )
     : undefined;
 
   const updatedRole = store.updateRole(id, updatedFields, normalizedPerms);
   if (!updatedRole) {
     return res.status(404).json({ success: false, message: 'Role not found.' });
   }
+  if (normalizedMenus !== undefined) {
+    store.setRoleMenus(updatedRole.code, normalizedMenus);
+  }
 
   const effectiveRolePerms =
     normalizedPerms !== undefined ? normalizedPerms : store.getRolePermissions(updatedRole.code);
+  const effectiveRoleMenus =
+    normalizedMenus !== undefined ? normalizedMenus : store.getRoleMenus(updatedRole.code);
 
   if (pgPool && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
     try {
       await store.syncRolePermissionsToPostgres(pgPool, updatedRole, effectiveRolePerms);
+      if (normalizedMenus !== undefined) {
+        await store.syncRoleMenusToPostgres(pgPool, updatedRole, effectiveRoleMenus);
+      }
       await store.flushPendingWrites();
     } catch (pgErr: any) {
       console.error('[PostgreSQL Role Update Sync Error]', pgErr);
@@ -3085,6 +4546,23 @@ app.put('/api/roles/:id', authenticateToken, requirePermission('roles.edit'), as
     }
   }
 
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: updatedRole.id,
+    target_code: updatedRole.code,
+    action: 'ROLE_UPDATED',
+    previous_state: { permissions: prevPerms, menus: prevMenus },
+    new_state: {
+      permissions: effectiveRolePerms,
+      menus: effectiveRoleMenus,
+      is_active: updatedRole.is_active,
+      details: `Updated role '${updatedRole.name}' [${updatedRole.code}] (${effectiveRoleMenus.length} menu(s), ${effectiveRolePerms.length} permission(s), active: ${updatedRole.is_active})`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
@@ -3094,20 +4572,30 @@ app.put('/api/roles/:id', authenticateToken, requirePermission('roles.edit'), as
     ip_address: req.ip || '127.0.0.1',
   });
 
-  const currentPerms = store.getRolePermissions(updatedRole.code);
+  broadcastRbacUpdate({ roleCode: updatedRole.code, reason: 'ROLE_UPDATED' });
+  const assigned_users = getRoleAssignedUsers(updatedRole.code);
+  const reportsToSummary = store.resolveUserSummary(updatedRole.reports_to_user_id);
 
   res.json({
     success: true,
     message: `Role '${updatedRole.name}' updated successfully.`,
     data: {
       ...updatedRole,
-      permissions: currentPerms,
-      user_count: store.getRoleUserCount(updatedRole.code),
+      department: updatedRole.department || null,
+      role_type: updatedRole.role_type || null,
+      reports_to_user_id: updatedRole.reports_to_user_id ?? null,
+      reports_to_name: reportsToSummary?.name || null,
+      reports_to_email: reportsToSummary?.email || null,
+      reports_to_department: reportsToSummary?.department || null,
+      permissions: effectiveRolePerms,
+      menus: effectiveRoleMenus,
+      user_count: assigned_users.length,
+      assigned_users,
     },
   });
 });
 
-// 5. Delete Role
+// 5. Delete Role (all non-super_admin roles without active user assignment)
 app.delete('/api/roles/:id', authenticateToken, requirePermission('roles.delete'), async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
   const role = store.getRoleById(id);
@@ -3115,6 +4603,8 @@ app.delete('/api/roles/:id', authenticateToken, requirePermission('roles.delete'
     return res.status(404).json({ success: false, message: 'Role not found.' });
   }
 
+  const prevPerms = store.getRolePermissions(role.code);
+  const prevMenus = store.getRoleMenus(role.code);
   const result = store.deleteRole(id);
   if (!result.success) {
     return res.status(400).json({ success: false, message: result.message });
@@ -3133,6 +4623,18 @@ app.delete('/api/roles/:id', authenticateToken, requirePermission('roles.delete'
     }
   }
 
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: role.id,
+    target_code: role.code,
+    action: 'ROLE_DELETED',
+    previous_state: { permissions: prevPerms, menus: prevMenus },
+    new_state: { permissions: [], menus: [], details: `Deleted role '${role.name}' [${role.code}]` },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
@@ -3142,14 +4644,16 @@ app.delete('/api/roles/:id', authenticateToken, requirePermission('roles.delete'
     ip_address: req.ip || '127.0.0.1',
   });
 
+  broadcastRbacUpdate({ roleCode: role.code, reason: 'ROLE_DELETED' });
+
   res.json({
     success: true,
     message: result.message,
   });
 });
 
-// 6. Toggle Role Status
-app.put('/api/roles/:id/status', authenticateToken, requirePermission('roles.disable'), async (req: AuthenticatedRequest, res) => {
+// 6. Toggle Role Status (separate roles.enable / roles.disable enforcement; protects super_admin)
+app.put('/api/roles/:id/status', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const id = parseInt(req.params.id, 10);
   const role = store.getRoleById(id);
   if (!role) {
@@ -3157,7 +4661,13 @@ app.put('/api/roles/:id/status', authenticateToken, requirePermission('roles.dis
   }
 
   const { is_active } = req.body;
-  if (role.is_system && is_active === false) {
+  if (is_active === undefined) {
+    return res.status(400).json({ success: false, message: 'Role status (is_active) is required.' });
+  }
+  if (!checkStatusTogglePermission(req, res, 'roles', Boolean(is_active))) {
+    return;
+  }
+  if (role.code === 'super_admin' && is_active === false) {
     return res.status(400).json({ success: false, message: `System-critical role '${role.name}' cannot be disabled.` });
   }
 
@@ -3182,6 +4692,27 @@ app.put('/api/roles/:id/status', authenticateToken, requirePermission('roles.dis
     }
   }
 
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: updated.id,
+    target_code: updated.code,
+    action: is_active ? 'ROLE_ACTIVATED' : 'ROLE_DISABLED',
+    previous_state: {
+      is_active: !is_active,
+      permissions: store.getRolePermissions(updated.code),
+      menus: store.getRoleMenus(updated.code),
+    },
+    new_state: {
+      is_active: Boolean(is_active),
+      permissions: store.getRolePermissions(updated.code),
+      menus: store.getRoleMenus(updated.code),
+      details: `${is_active ? 'Activated' : 'Disabled'} role '${updated.name}' [${updated.code}]`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
@@ -3191,14 +4722,20 @@ app.put('/api/roles/:id/status', authenticateToken, requirePermission('roles.dis
     ip_address: req.ip || '127.0.0.1',
   });
 
+  broadcastRbacUpdate({ roleCode: updated.code, reason: 'ROLE_STATUS_CHANGED' });
+
   res.json({
     success: true,
     message: `Role '${role.name}' ${is_active ? 'activated' : 'disabled'} successfully.`,
-    data: updated,
+    data: {
+      ...updated,
+      permissions: store.getRolePermissions(updated.code),
+      menus: store.getRoleMenus(updated.code),
+    },
   });
 });
 
-// 7. Update Permissions for Role (by ID or Code)
+// 7. Update Permissions (and optional Menus) for Role (by ID or Code)
 app.put(['/api/roles/:id/permissions', '/api/roles/:code/permissions'], authenticateToken, requirePermission('permissions.assign'), async (req: AuthenticatedRequest, res) => {
   const param = req.params.id || req.params.code;
   let role = !isNaN(Number(param)) ? store.getRoleById(Number(param)) : store.getRoleByCode(param);
@@ -3207,21 +4744,51 @@ app.put(['/api/roles/:id/permissions', '/api/roles/:code/permissions'], authenti
     return res.status(404).json({ success: false, message: 'Role not found.' });
   }
 
-  const { permissions } = req.body;
+  const { permissions, menus } = req.body;
   if (!Array.isArray(permissions)) {
     return res.status(400).json({ success: false, message: 'Permissions payload must be an array of permission strings.' });
   }
 
+  const actor = store.findUserById(req.user!.id);
+  const actorRoles = actor ? store.getUserActiveRoles(actor) : (req.user!.role ? [req.user!.role] : []);
+  const actorIsSuperAdmin = actorRoles.includes('super_admin');
+  if (!actorIsSuperAdmin && actorRoles.includes(role.code)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: You cannot modify access permissions for your own assigned role.',
+    });
+  }
+
+  const prevPerms = store.getRolePermissions(role.code);
+  const prevMenus = store.getRoleMenus(role.code);
+
   // Prevent duplicate assignments & normalize strings
   const uniquePerms = Array.from(
-    new Set(permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0))
+    new Set(permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0 && (actorIsSuperAdmin || !SUPER_ADMIN_ONLY_PERMISSIONS.has(p.trim()))))
   );
+  const validMenuKeys = new Set(getAllMenuCatalogEntries().map(m => m.menu_key));
+  const uniqueMenus = Array.isArray(menus)
+    ? Array.from(
+        new Set(
+          menus
+            .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+            .map(m => m.trim())
+            .filter(m => validMenuKeys.has(m))
+        )
+      )
+    : undefined;
 
   store.setRolePermissions(role.code, uniquePerms);
+  if (uniqueMenus !== undefined) {
+    store.setRoleMenus(role.code, uniqueMenus);
+  }
 
   if (pgPool && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
     try {
       await store.syncRolePermissionsToPostgres(pgPool, role, uniquePerms);
+      if (uniqueMenus !== undefined) {
+        await store.syncRoleMenusToPostgres(pgPool, role, uniqueMenus);
+      }
       await store.flushPendingWrites();
     } catch (pgErr: any) {
       console.error('[PostgreSQL Role Permissions Sync Error]', pgErr);
@@ -3232,6 +4799,24 @@ app.put(['/api/roles/:id/permissions', '/api/roles/:code/permissions'], authenti
     }
   }
 
+  const finalMenus = uniqueMenus !== undefined ? uniqueMenus : store.getRoleMenus(role.code);
+
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: role.id,
+    target_code: role.code,
+    action: 'PERMISSIONS_ASSIGNED',
+    previous_state: { permissions: prevPerms, menus: prevMenus },
+    new_state: {
+      permissions: uniquePerms,
+      menus: finalMenus,
+      details: `Updated permissions for role '${role.name}' (${uniquePerms.length} permission(s), ${finalMenus.length} menu(s))`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
   store.logAudit({
     user_id: req.user!.id,
     user_email: req.user!.email,
@@ -3241,12 +4826,106 @@ app.put(['/api/roles/:id/permissions', '/api/roles/:code/permissions'], authenti
     ip_address: req.ip || '127.0.0.1',
   });
 
+  broadcastRbacUpdate({ roleCode: role.code, reason: 'ROLE_PERMISSIONS_UPDATED' });
+
   res.json({
     success: true,
     message: `Permissions updated successfully for role '${role.name}'.`,
     data: {
       role: role.code,
       permissions: uniquePerms,
+      menus: finalMenus,
+    },
+  });
+});
+
+// 7b. Update Menu Assignments for Role (by ID or Code)
+app.put(['/api/roles/:id/menus', '/api/roles/:code/menus'], authenticateToken, requirePermission('permissions.assign'), async (req: AuthenticatedRequest, res) => {
+  const param = req.params.id || req.params.code;
+  const role = !isNaN(Number(param)) ? store.getRoleById(Number(param)) : store.getRoleByCode(param);
+
+  if (!role) {
+    return res.status(404).json({ success: false, message: 'Role not found.' });
+  }
+
+  const rawMenus = Array.isArray(req.body?.menus)
+    ? req.body.menus
+    : Array.isArray(req.body?.menu_keys)
+    ? req.body.menu_keys
+    : null;
+  if (!rawMenus) {
+    return res.status(400).json({ success: false, message: 'menus array is required.' });
+  }
+
+  const actor = store.findUserById(req.user!.id);
+  const actorRoles = actor ? store.getUserActiveRoles(actor) : (req.user!.role ? [req.user!.role] : []);
+  if (!actorRoles.includes('super_admin') && actorRoles.includes(role.code)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: You cannot modify assigned menus for your own assigned role.',
+    });
+  }
+
+  const prevMenus = store.getRoleMenus(role.code);
+  const perms = store.getRolePermissions(role.code);
+  const validKeys = new Set(getAllMenuCatalogEntries().map(m => m.menu_key));
+  const uniqueMenus: string[] = Array.from(
+    new Set<string>(
+      (rawMenus as unknown[])
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m) => m.trim())
+        .filter((m) => validKeys.has(m))
+    )
+  );
+
+  store.setRoleMenus(role.code, uniqueMenus);
+
+  if (pgPool && process.env.DISABLE_PG_FOR_TESTS !== 'true') {
+    try {
+      await store.syncRoleMenusToPostgres(pgPool, role, uniqueMenus);
+      await store.flushPendingWrites();
+    } catch (pgErr: any) {
+      console.error('[PostgreSQL Role Menus Sync Error]', pgErr);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to persist role menus to PostgreSQL.',
+      });
+    }
+  }
+
+  store.logRbacPermissionAudit({
+    actor_user_id: req.user!.id,
+    actor_email: req.user!.email,
+    target_type: 'role',
+    target_id: role.id,
+    target_code: role.code,
+    action: 'MENUS_ASSIGNED',
+    previous_state: { permissions: perms, menus: prevMenus },
+    new_state: {
+      permissions: perms,
+      menus: uniqueMenus,
+      details: `Updated menu assignments for role '${role.name}' (${uniqueMenus.length} menu(s))`,
+    },
+    ip_address: req.ip || '127.0.0.1',
+  });
+
+  store.logAudit({
+    user_id: req.user!.id,
+    user_email: req.user!.email,
+    action: 'MENUS_ASSIGNED',
+    module: 'Permissions',
+    details: `Updated menu assignments for role '${role.name}' (${uniqueMenus.length} assigned)`,
+    ip_address: req.ip || '127.0.0.1',
+  });
+
+  broadcastRbacUpdate({ roleCode: role.code, reason: 'ROLE_MENUS_UPDATED' });
+
+  res.json({
+    success: true,
+    message: `Menus updated successfully for role '${role.name}'.`,
+    data: {
+      role: role.code,
+      menus: uniqueMenus,
     },
   });
 });
@@ -3258,6 +4937,28 @@ app.get('/api/permissions', authenticateToken, requirePermission('permissions.vi
     success: true,
     message: `Retrieved ${perms.length} system permission(s).`,
     data: perms,
+  });
+});
+
+// 8b. Hierarchical RBAC Menu Catalog & Audit History
+app.get('/api/rbac/menus', authenticateToken, requirePermission('roles.view'), (_req: AuthenticatedRequest, res) => {
+  res.json({
+    success: true,
+    message: 'Hierarchical RBAC menu catalog retrieved.',
+    data: {
+      tree: PRIORITY_MENU_SPECS,
+      flat: getAllMenuCatalogEntries(),
+    },
+  });
+});
+
+app.get('/api/rbac/audit-history', authenticateToken, requirePermission('roles.view'), (req: AuthenticatedRequest, res) => {
+  const roleCode = typeof req.query.role_code === 'string' ? req.query.role_code.trim() : undefined;
+  const logs = store.getRbacPermissionAuditLogs(roleCode ? { target_code: roleCode } : undefined);
+  res.json({
+    success: true,
+    message: `Retrieved ${logs.length} permission change audit record(s).`,
+    data: logs,
   });
 });
 
@@ -3282,14 +4983,35 @@ app.get('/api/navigation/menu-items', authenticateToken, requirePermission('role
 app.get('/api/dashboard/widgets', authenticateToken, async (req: AuthenticatedRequest, res, next) => {
   try {
     const user = store.findUserById(req.user!.id);
-    const roles = user?.roles?.length ? user.roles : [req.user!.role];
-    const isSuper = req.user!.role === 'super_admin' || roles.includes('super_admin');
+    const roles = user
+      ? store.getUserActiveRoles(user)
+      : (req.user!.role && store.getRoleByCode(req.user!.role)?.is_active ? [req.user!.role] : []);
+    if (roles.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No active role assigned. Contact your administrator.',
+      });
+    }
+    const isSuper = roles.includes('super_admin');
     const perms = isSuper
       ? ['*']
       : user
       ? store.getUserEffectivePermissions(user)
-      : store.getRolePermissions(req.user!.role);
+      : store.getRolePermissions(roles[0]);
     const hasPerm = (code: string) => isSuper || perms.includes('*') || perms.includes(code);
+    const assignedMenus = isSuper ? [] : user ? store.getUserEffectiveMenus(user) : store.getRoleMenus(roles[0]);
+    if (!isSuper && !hasPerm('dashboard.view') && !hasPerm('menu.dashboard')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Missing required authorization [dashboard.view].',
+      });
+    }
+    if (!isSuper && assignedMenus.length > 0 && !assignedMenus.includes('dashboard')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Dashboard menu is not assigned to your active role.',
+      });
+    }
 
     const users = store.getAllUsers();
     const activeUsersCount = users.filter(u => u.is_active).length;
@@ -3607,9 +5329,86 @@ app.get('/api/dashboard/widgets', authenticateToken, async (req: AuthenticatedRe
   }
 });
 
+const normalizeSettingsPermSlug = (rawCategory?: string): string => {
+  const c = String(rawCategory || '').trim().toLowerCase().replace(/-/g, '_');
+  if (c === 'email_smtp' || c === 'email') return 'email';
+  if (c === 'application_preferences' || c === 'preferences') return 'preferences';
+  return c;
+};
+
+const requireSettingsAction = (action: 'view' | 'edit' | 'reset', scope: 'category' | 'item' | 'all' = 'category') => {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized: Authentication required.' });
+    }
+    const user = store.findUserById(req.user.id);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized: User account no longer exists.' });
+    }
+    const activeRoles = store.getUserActiveRoles(user);
+    if (activeRoles.length === 0) {
+      return res.status(403).json({ success: false, message: 'Forbidden: No active role assigned. Contact your administrator.' });
+    }
+    if (activeRoles.includes('super_admin')) {
+      return next();
+    }
+    const perms = store.getUserEffectivePermissions(user);
+    if (perms.includes('*')) {
+      return next();
+    }
+    const rawCategory = (req.params?.category as string) || (req.query?.category as string) || '';
+    const slug = normalizeSettingsPermSlug(rawCategory);
+    let allowed = false;
+    let requiredLabel = 'settings.view';
+    if (action === 'view') {
+      requiredLabel = slug ? `settings.${slug}.view` : 'settings.view';
+      allowed = slug
+        ? perms.includes('settings.view') || perms.includes(`settings.${slug}.view`)
+        : perms.includes('settings.view') || perms.some(p => p.startsWith('settings.') && p.endsWith('.view'));
+    } else if (action === 'edit') {
+      requiredLabel = slug ? `settings.${slug}.edit` : 'settings.edit';
+      allowed = perms.includes('settings.edit') || (slug ? perms.includes(`settings.${slug}.edit`) : false);
+    } else if (action === 'reset') {
+      if (scope === 'all') {
+        requiredLabel = 'settings.reset.all';
+        allowed = perms.includes('settings.reset.all');
+      } else if (scope === 'item') {
+        requiredLabel = 'settings.reset.item';
+        allowed =
+          perms.includes('settings.reset.all') ||
+          perms.includes('settings.reset.item') ||
+          perms.includes('settings.reset.setting');
+      } else {
+        requiredLabel = slug ? `settings.${slug}.reset` : 'settings.reset.category';
+        allowed =
+          perms.includes('settings.reset.all') ||
+          perms.includes('settings.reset.category') ||
+          (slug ? perms.includes(`settings.${slug}.reset`) : false);
+      }
+    }
+    if (!allowed) {
+      const dev = extractDeviceContext(req);
+      store.logAudit({
+        user_id: req.user.id,
+        user_email: req.user.email,
+        action: 'ACCESS_DENIED',
+        module: 'Authorization',
+        details: `Access denied to [${requiredLabel}]. Active roles: ${activeRoles.join(', ')}`,
+        ip_address: dev.ipAddress,
+      });
+      return res.status(403).json({
+        success: false,
+        message: `Forbidden: You lack required permission '${requiredLabel}'.`,
+        required_permission: requiredLabel,
+      });
+    }
+    return next();
+  };
+};
+
 // --- Unified Settings & Configuration Governance APIs ---
 // 1. Get Effective System Settings (all categories, or filtered by ?category=)
-app.get('/api/settings/effective', authenticateToken, requirePermission('settings.view'), (req: AuthenticatedRequest, res) => {
+app.get('/api/settings/effective', authenticateToken, requireSettingsAction('view'), (req: AuthenticatedRequest, res) => {
   const category = (req.query.category as string) || undefined;
   const result = store.getEffectiveSettings(category);
   res.json({
@@ -3620,7 +5419,7 @@ app.get('/api/settings/effective', authenticateToken, requirePermission('setting
 });
 
 // 2. Get Category Definitions and Effective Settings
-app.get('/api/settings/category/:category', authenticateToken, requirePermission('settings.view'), (req: AuthenticatedRequest, res) => {
+app.get('/api/settings/category/:category', authenticateToken, requireSettingsAction('view'), (req: AuthenticatedRequest, res) => {
   const category = req.params.category;
   const result = store.getEffectiveSettings(category);
   res.json({
@@ -3631,7 +5430,7 @@ app.get('/api/settings/category/:category', authenticateToken, requirePermission
 });
 
 // 3. Update Category Settings (Database Override)
-app.post('/api/settings/category/:category', authenticateToken, requirePermission('settings.edit'), (req: AuthenticatedRequest, res) => {
+app.post('/api/settings/category/:category', authenticateToken, requireSettingsAction('edit'), (req: AuthenticatedRequest, res) => {
   const category = req.params.category;
   const updates = req.body || {};
   const prevSettings = store.getSettings();
@@ -3662,7 +5461,7 @@ app.post('/api/settings/category/:category', authenticateToken, requirePermissio
 });
 
 // 4. Reset Category to .env Defaults (Removes Database Overrides for that category)
-app.post('/api/settings/category/:category/reset', authenticateToken, requirePermission('settings.edit'), (req: AuthenticatedRequest, res) => {
+app.post('/api/settings/category/:category/reset', authenticateToken, requireSettingsAction('reset', 'category'), (req: AuthenticatedRequest, res) => {
   const category = req.params.category;
   const result = store.resetSettingCategory(category);
 
@@ -3688,7 +5487,7 @@ app.post('/api/settings/category/:category/reset', authenticateToken, requirePer
 });
 
 // 5. Reset Single Setting Key to .env Default
-app.post('/api/settings/key/:key/reset', authenticateToken, requirePermission('settings.edit'), (req: AuthenticatedRequest, res) => {
+app.post('/api/settings/key/:key/reset', authenticateToken, requireSettingsAction('reset', 'item'), (req: AuthenticatedRequest, res) => {
   const key = req.params.key;
   const removed = store.resetSettingKey(key);
 
@@ -3710,7 +5509,7 @@ app.post('/api/settings/key/:key/reset', authenticateToken, requirePermission('s
 });
 
 // 6. Reset ALL Configurable Settings to .env Defaults
-app.post('/api/settings/reset-all', authenticateToken, requirePermission('settings.edit'), (req: AuthenticatedRequest, res) => {
+app.post('/api/settings/reset-all', authenticateToken, requireSettingsAction('reset', 'all'), (req: AuthenticatedRequest, res) => {
   const result = store.resetAllSettings();
 
   store.logAudit({
@@ -3787,7 +5586,7 @@ app.post('/api/settings/email-smtp/verify-connection', authenticateToken, requir
 });
 
 // --- Legacy Settings API Support ---
-app.get('/api/settings/general', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get('/api/settings/general', authenticateToken, requirePermission('settings.view'), (req: AuthenticatedRequest, res) => {
   const currentSettings = store.getSettings();
   res.json({
     success: true,
@@ -4197,7 +5996,7 @@ function sanitizeFormula(val: any): string {
 }
 
 // Get next supplier code
-app.get('/api/suppliers/next-code', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get('/api/suppliers/next-code', authenticateToken, requirePermission('suppliers.view'), (req: AuthenticatedRequest, res) => {
   const code = store.getNextSupplierCode();
   res.json({
     success: true,
@@ -4286,7 +6085,7 @@ app.get('/api/suppliers/export/excel', authenticateToken, requirePermission('sup
 });
 
 // Download blank Excel import template
-app.get('/api/suppliers/import/template', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get('/api/suppliers/import/template', authenticateToken, requirePermission('suppliers.view'), (req: AuthenticatedRequest, res) => {
   const headers = [
     {
       'Supplier Code': '',
@@ -5012,7 +6811,7 @@ app.get(['/api/inventory/categories/export/excel', '/api/inventory/export/catego
 });
 
 // Category Excel Template Download (No fake/sample data)
-app.get(['/api/inventory/categories/import/template', '/api/inventory/import/categories/template'], authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get(['/api/inventory/categories/import/template', '/api/inventory/import/categories/template'], authenticateToken, requirePermission('inventory.view'), (req: AuthenticatedRequest, res) => {
   const headers = [
     {
       'Category Code': '',
@@ -5247,7 +7046,7 @@ app.put('/api/inventory/warehouses/:id', authenticateToken, requirePermission('i
 });
 
 // --- Item Master ---
-app.get('/api/inventory/items/next-code', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get('/api/inventory/items/next-code', authenticateToken, requirePermission('inventory.view'), (req: AuthenticatedRequest, res) => {
   const code = store.getNextItemCode();
   res.json({ success: true, data: { next_code: code }, message: 'Next item code generated.' });
 });
@@ -5577,7 +7376,7 @@ app.get('/api/inventory/export/excel', authenticateToken, requirePermission('inv
 });
 
 // --- Excel Template Download ---
-app.get('/api/inventory/import/template', authenticateToken, (req: AuthenticatedRequest, res) => {
+app.get('/api/inventory/import/template', authenticateToken, requirePermission('inventory.view'), (req: AuthenticatedRequest, res) => {
   const headers = [
     {
       'Item Code': '',

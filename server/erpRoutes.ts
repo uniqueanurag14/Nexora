@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import { getPool, DatabaseUnavailableError } from './db';
 import { runtimeConfig } from './config/runtimeConfig';
+import { store } from './store';
 
 type AuthMiddleware = (req: any, res: Response, next: NextFunction) => any;
 type PermMiddlewareFactory = (permission: string) => (req: any, res: Response, next: NextFunction) => any;
@@ -81,6 +82,38 @@ export function createErpRouter(
   requirePermission: PermMiddlewareFactory
 ) {
   const router = express.Router();
+
+  const requireAnyPermission = (codes: string[]) => {
+    return (req: any, res: Response, next: NextFunction) => {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Unauthorized: Authentication required.' });
+      }
+      const user = store.findUserById(req.user.id);
+      const activeRoles = user
+        ? store.getUserActiveRoles(user)
+        : (req.user.role && store.getRoleByCode(req.user.role)?.is_active ? [req.user.role] : []);
+
+      if (activeRoles.length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: No active role assigned. Contact your administrator.',
+        });
+      }
+      if (activeRoles.includes('super_admin')) {
+        return next();
+      }
+      const perms = new Set(
+        user ? store.getUserEffectivePermissions(user) : store.getRolePermissions(activeRoles[0])
+      );
+      if (perms.has('*') || codes.some((c) => perms.has(c))) {
+        return next();
+      }
+      return res.status(403).json({
+        success: false,
+        message: `Forbidden: Missing required authorization [${codes.join(' or ')}].`,
+      });
+    };
+  };
 
   // ==========================================================================
   // 1. SUPPLIER EXTENSIONS: CONTACTS, AGREEMENTS, HISTORY
@@ -372,7 +405,7 @@ export function createErpRouter(
   // 3. PURCHASE MANAGEMENT (PURCHASE REQUESTS & PURCHASE ORDERS)
   // ==========================================================================
 
-  router.get('/erp/purchase-requests', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.get('/erp/purchase-requests', authenticateToken, requirePermission('purchasing.view'), async (req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const status = req.query.status && req.query.status !== 'all' ? String(req.query.status) : null;
@@ -393,7 +426,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/erp/purchase-requests', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.post('/erp/purchase-requests', authenticateToken, requirePermission('purchasing.create'), async (req: any, res: Response) => {
     try {
       const { department, required_date, preferred_supplier_id, preferred_supplier_name, priority, notes, items } = req.body || {};
       if (!Array.isArray(items) || items.length === 0) {
@@ -469,7 +502,7 @@ export function createErpRouter(
     }
   });
 
-  router.put('/erp/purchase-requests/:id/status', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.put('/erp/purchase-requests/:id/status', authenticateToken, requirePermission('purchasing.approve'), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const { status, comments } = req.body || {};
@@ -498,7 +531,7 @@ export function createErpRouter(
         await client.query(
           `INSERT INTO purchase_request_approvals (pr_id, action, actor_id, actor_name, actor_role, comments)
            VALUES ($1, $2, $3, $4, $5, $6)`,
-          [id, status.toUpperCase(), req.user?.id || null, actorLabel(req), req.user?.role || 'user', comments || null]
+          [id, status.toUpperCase(), req.user?.id || null, actorLabel(req), req.user?.role || '', comments || null]
         );
         await client.query('COMMIT');
         return res.json({ success: true, message: `Purchase Request updated to ${status}.`, data: upd.rows[0] });
@@ -513,7 +546,7 @@ export function createErpRouter(
     }
   });
 
-  router.get('/purchase-orders', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.get('/purchase-orders', authenticateToken, requirePermission('purchasing.view'), async (req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const status = req.query.status && req.query.status !== 'all' ? String(req.query.status) : null;
@@ -534,7 +567,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/purchase-orders', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.post('/purchase-orders', authenticateToken, requirePermission('purchasing.create'), async (req: any, res: Response) => {
     try {
       const {
         pr_id,
@@ -650,7 +683,7 @@ export function createErpRouter(
     }
   });
 
-  router.put('/purchase-orders/:id/status', authenticateToken, requirePermission('menu.purchasing'), async (req: any, res: Response) => {
+  router.put('/purchase-orders/:id/status', authenticateToken, requirePermission('purchasing.edit'), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const { status } = req.body || {};
@@ -674,7 +707,7 @@ export function createErpRouter(
   // 4. GOODS RECEIVING (GRN, RECEIVED QUANTITIES & QUALITY CHECKS)
   // ==========================================================================
 
-  router.get('/grn', authenticateToken, requirePermission('menu.goods_receipt'), async (req: any, res: Response) => {
+  router.get('/grn', authenticateToken, requirePermission('goods_receipt.view'), async (req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const grns = await pool.query(`SELECT * FROM goods_receipt_notes ORDER BY created_at DESC`);
@@ -704,7 +737,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/grn', authenticateToken, requirePermission('menu.goods_receipt'), async (req: any, res: Response) => {
+  router.post('/grn', authenticateToken, requirePermission('goods_receipt.create'), async (req: any, res: Response) => {
     try {
       const {
         po_id,
@@ -810,7 +843,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/grn/:id/quality-checks', authenticateToken, requirePermission('menu.goods_receipt'), async (req: any, res: Response) => {
+  router.post('/grn/:id/quality-checks', authenticateToken, requirePermission('goods_receipt.qc'), async (req: any, res: Response) => {
     try {
       const grnId = parseInt(req.params.id, 10);
       const {
@@ -887,7 +920,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/grn/:id/post-stock', authenticateToken, requirePermission('inventory.receive'), async (req: any, res: Response) => {
+  router.post('/grn/:id/post-stock', authenticateToken, requireAnyPermission(['goods_receipt.approve', 'inventory.receive']), async (req: any, res: Response) => {
     try {
       const grnId = parseInt(req.params.id, 10);
       const pool = getPgOrThrow();
@@ -1278,7 +1311,7 @@ export function createErpRouter(
   // 6. PRODUCTION MANAGEMENT (WORK ORDERS & PRODUCTION PROGRESS)
   // ==========================================================================
 
-  router.get('/production/work-orders', authenticateToken, requirePermission('inventory.view'), async (req: any, res: Response) => {
+  router.get('/production/work-orders', authenticateToken, requireAnyPermission(['production.view', 'production.manage', 'operations.readiness.view', 'inventory.view']), async (req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const status = req.query.status && req.query.status !== 'all' ? String(req.query.status) : null;
@@ -1304,7 +1337,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/production/work-orders', authenticateToken, requirePermission('inventory.create'), async (req: any, res: Response) => {
+  router.post('/production/work-orders', authenticateToken, requireAnyPermission(['production.manage', 'operations.readiness.manage', 'inventory.create']), async (req: any, res: Response) => {
     try {
       const {
         product_id,
@@ -1368,7 +1401,7 @@ export function createErpRouter(
     }
   });
 
-  router.put('/production/work-orders/:id/status', authenticateToken, requirePermission('inventory.edit'), async (req: any, res: Response) => {
+  router.put('/production/work-orders/:id/status', authenticateToken, requireAnyPermission(['production.manage', 'operations.readiness.manage', 'inventory.edit']), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const { status } = req.body || {};
@@ -1393,7 +1426,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/production/work-orders/:id/progress', authenticateToken, requirePermission('inventory.edit'), async (req: any, res: Response) => {
+  router.post('/production/work-orders/:id/progress', authenticateToken, requireAnyPermission(['production.manage', 'operations.readiness.manage', 'inventory.edit']), async (req: any, res: Response) => {
     try {
       const woId = parseInt(req.params.id, 10);
       const { log_date, shift, team_name, operator_name, quantity_produced, quantity_scrapped, downtime_minutes, remarks } = req.body || {};
@@ -1468,7 +1501,7 @@ export function createErpRouter(
   // 7. PRODUCT READINESS (TEAM-WISE & PRODUCT-WISE COMPLETION TRACKING)
   // ==========================================================================
 
-  router.get('/production/teams', authenticateToken, requirePermission('inventory.view'), async (_req: any, res: Response) => {
+  router.get('/production/teams', authenticateToken, requireAnyPermission(['operations.readiness.view', 'production.view', 'inventory.view']), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const result = await pool.query(`SELECT * FROM production_teams ORDER BY team_name ASC`);
@@ -1478,7 +1511,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/production/teams', authenticateToken, requirePermission('inventory.create'), async (req: any, res: Response) => {
+  router.post('/production/teams', authenticateToken, requireAnyPermission(['operations.readiness.manage', 'production.manage', 'inventory.create']), async (req: any, res: Response) => {
     try {
       const { team_code, team_name, department, lead_name, member_count } = req.body || {};
       if (!team_name || !String(team_name).trim()) {
@@ -1503,7 +1536,7 @@ export function createErpRouter(
     }
   });
 
-  router.delete('/production/teams/:id', authenticateToken, requirePermission('inventory.delete'), async (req: any, res: Response) => {
+  router.delete('/production/teams/:id', authenticateToken, requireAnyPermission(['operations.readiness.manage', 'production.manage', 'inventory.delete']), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const pool = getPgOrThrow();
@@ -1515,7 +1548,7 @@ export function createErpRouter(
     }
   });
 
-  router.get('/production/readiness', authenticateToken, requirePermission('inventory.view'), async (_req: any, res: Response) => {
+  router.get('/production/readiness', authenticateToken, requireAnyPermission(['operations.readiness.view', 'production.view', 'inventory.view']), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const [entries, productSummary, teamSummary] = await Promise.all([
@@ -1563,7 +1596,7 @@ export function createErpRouter(
     }
   });
 
-  router.post('/production/readiness', authenticateToken, requirePermission('inventory.create'), async (req: any, res: Response) => {
+  router.post('/production/readiness', authenticateToken, requireAnyPermission(['operations.readiness.manage', 'production.manage', 'inventory.create']), async (req: any, res: Response) => {
     try {
       const { product_id, work_order_id, team_id, team_name, stage_name, target_units, completed_units, blocker_notes } = req.body || {};
       const pid = parseInt(String(product_id), 10);
@@ -1601,7 +1634,7 @@ export function createErpRouter(
     }
   });
 
-  router.put('/production/readiness/:id', authenticateToken, requirePermission('inventory.edit'), async (req: any, res: Response) => {
+  router.put('/production/readiness/:id', authenticateToken, requireAnyPermission(['operations.readiness.manage', 'production.manage', 'inventory.edit']), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const { target_units, completed_units, blocker_notes, status: explicitStatus } = req.body || {};
@@ -1632,7 +1665,7 @@ export function createErpRouter(
     }
   });
 
-  router.delete('/production/readiness/:id', authenticateToken, requirePermission('inventory.delete'), async (req: any, res: Response) => {
+  router.delete('/production/readiness/:id', authenticateToken, requireAnyPermission(['operations.readiness.manage', 'production.manage', 'inventory.delete']), async (req: any, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
       const pool = getPgOrThrow();
@@ -1648,7 +1681,7 @@ export function createErpRouter(
   // 8. REPORTING & ANALYTICS (100% LIVE POSTGRESQL AGGREGATIONS)
   // ==========================================================================
 
-  router.get('/reports/analytics/stock', authenticateToken, requirePermission('menu.reports'), async (_req: any, res: Response) => {
+  router.get('/reports/analytics/stock', authenticateToken, requirePermission('reports.production.view'), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const [summaryRes, byTypeRes, lowStockRes, movementsRes] = await Promise.all([
@@ -1700,7 +1733,7 @@ export function createErpRouter(
     }
   });
 
-  router.get('/reports/analytics/purchasing', authenticateToken, requirePermission('menu.reports'), async (_req: any, res: Response) => {
+  router.get('/reports/analytics/purchasing', authenticateToken, requirePermission('reports.production.view'), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const [prSummary, poSummary, spendBySupplier, grnQcSummary] = await Promise.all([
@@ -1750,7 +1783,7 @@ export function createErpRouter(
     }
   });
 
-  router.get('/reports/analytics/production', authenticateToken, requirePermission('menu.reports'), async (_req: any, res: Response) => {
+  router.get('/reports/analytics/production', authenticateToken, requirePermission('reports.production.view'), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const [woSummary, byStatus, productOutput, readinessByTeam] = await Promise.all([
@@ -1800,7 +1833,7 @@ export function createErpRouter(
     }
   });
 
-  router.get('/reports/analytics/employees', authenticateToken, requirePermission('menu.reports'), async (_req: any, res: Response) => {
+  router.get('/reports/analytics/employees', authenticateToken, requirePermission('reports.employee_performance.view'), async (_req: any, res: Response) => {
     try {
       const pool = getPgOrThrow();
       const [summaryRes, byDepartment, topEmployees] = await Promise.all([

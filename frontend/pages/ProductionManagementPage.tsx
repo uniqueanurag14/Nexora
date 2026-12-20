@@ -16,7 +16,8 @@ const STATUS_BADGE: Record<string, string> = {
 };
 
 export const ProductionManagementPage: React.FC<ProductionManagementPageProps> = () => {
-  const { notify } = useAuth();
+  const { notify, hasPermission } = useAuth();
+  const canManage = hasPermission('production.manage');
   const [workOrders, setWorkOrders] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [boms, setBoms] = useState<any[]>([]);
@@ -170,13 +171,15 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Work Order</span>
-          </button>
+          {canManage && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Work Order</span>
+            </button>
+          )}
           <button
             onClick={loadData}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs font-semibold"
@@ -273,7 +276,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {wo.status === 'Planned' && (
+                          {canManage && wo.status === 'Planned' && (
                             <button
                               onClick={() => handleStatusChange(wo.id, 'In Progress')}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70 hover:bg-sky-100 dark:hover:bg-sky-950/60 text-[11px] font-bold"
@@ -281,7 +284,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                               <PlayCircle className="w-3 h-3" /> Start
                             </button>
                           )}
-                          {wo.status !== 'Completed' && wo.status !== 'Cancelled' && (
+                          {canManage && wo.status !== 'Completed' && wo.status !== 'Cancelled' && (
                             <>
                               <button
                                 onClick={() => {
@@ -300,6 +303,7 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
                               </button>
                             </>
                           )}
+                          {!canManage && <span className="text-[11px] text-slate-400">View only</span>}
                         </div>
                       </td>
                     </tr>
@@ -312,9 +316,9 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
       </div>
 
       {/* Create Work Order Modal */}
-      {showCreateModal && (
+      {showCreateModal && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Create Production Work Order</h3>
               <button onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400">
@@ -447,9 +451,9 @@ export const ProductionManagementPage: React.FC<ProductionManagementPageProps> =
       )}
 
       {/* Log Progress Modal */}
-      {progressTarget && (
+      {progressTarget && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Log Progress — {progressTarget.work_order_number}

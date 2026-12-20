@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
+import { useConfirm } from '../../context/ConfirmDialogContext';
 import {
   FileSpreadsheet,
   FileText,
@@ -23,7 +24,9 @@ import {
   Play,
   Trash2,
   Wallet,
+  Calculator,
 } from 'lucide-react';
+import { Phase4CalculationEnginePanel } from './Phase4CalculationEnginePanel';
 
 interface PerformanceRewardsSectionProps {
   mode: 'performance' | 'rewards';
@@ -43,6 +46,10 @@ interface PerformanceRewardsSectionProps {
   canManagePolicy: boolean;
   canManageRewards: boolean;
   canApproveRewards: boolean;
+  canViewCalculations?: boolean;
+  canRecalculate?: boolean;
+  canReviewFlags?: boolean;
+  canManageThresholds?: boolean;
 }
 
 const REWARD_CATEGORIES = [
@@ -75,7 +82,12 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
   canManagePolicy,
   canManageRewards,
   canApproveRewards,
+  canViewCalculations = false,
+  canRecalculate = false,
+  canReviewFlags = false,
+  canManageThresholds = false,
 }) => {
+  const { confirm } = useConfirm();
   const today = new Date().toISOString().slice(0, 10);
   const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
 
@@ -130,8 +142,8 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Phase 1: Performance sub-tabs (Scoreboard, My Scorecard, Production Reports, Scheduled Reports)
-  const [perfSubTab, setPerfSubTab] = useState<'scoreboard' | 'self' | 'production_reports' | 'scheduled_reports'>('scoreboard');
+  // Phase 1 & Phase 4: Performance sub-tabs (Scoreboard, Calculation Engine, My Scorecard, Production Reports, Scheduled Reports)
+  const [perfSubTab, setPerfSubTab] = useState<'scoreboard' | 'phase4_engine' | 'self' | 'production_reports' | 'scheduled_reports'>('scoreboard');
   const [selfScorecard, setSelfScorecard] = useState<any | null>(null);
   const [prodSummary, setProdSummary] = useState<any | null>(null);
   const [prodPeriod, setProdPeriod] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
@@ -261,14 +273,16 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
     if (mode !== 'performance') return;
     const isCurrentAllowed =
       (perfSubTab === 'scoreboard' && canViewPerformance) ||
+      (perfSubTab === 'phase4_engine' && canViewCalculations) ||
       (perfSubTab === 'self' && canViewSelfScorecard) ||
       ((perfSubTab === 'production_reports' || perfSubTab === 'scheduled_reports') && canViewProdReports);
     if (!isCurrentAllowed) {
       if (canViewPerformance) setPerfSubTab('scoreboard');
+      else if (canViewCalculations) setPerfSubTab('phase4_engine');
       else if (canViewSelfScorecard) setPerfSubTab('self');
       else if (canViewProdReports) setPerfSubTab('production_reports');
     }
-  }, [mode, perfSubTab, canViewPerformance, canViewSelfScorecard, canViewProdReports]);
+  }, [mode, perfSubTab, canViewPerformance, canViewCalculations, canViewSelfScorecard, canViewProdReports]);
 
   useEffect(() => {
     if (mode === 'performance') {
@@ -442,6 +456,17 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
   };
 
   const handleToggleRewardRule = async (rr: any) => {
+    if (rr.is_active) {
+      const confirmed = await confirm({
+        title: 'Disable Reward Rule?',
+        message: `Are you sure you want to disable reward rule "${rr.rule_name || rr.rule_code}"?`,
+        secondaryMessage: 'Disabled rules will not evaluate new awards while preserving past awards.',
+        confirmLabel: 'Yes, Disable',
+        cancelLabel: 'Cancel',
+        variant: 'warning',
+      });
+      if (!confirmed) return;
+    }
     const res = await api.operationsEngine.updateRewardRule(rr.id, { is_active: !rr.is_active });
     if (!res.success) {
       setError(res.message || 'Failed to update rule status.');
@@ -517,6 +542,15 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
   };
 
   const handleDeleteSchedule = async (id: number) => {
+    const confirmed = await confirm({
+      title: 'Delete Scheduled Report?',
+      message: 'Are you sure you want to delete this scheduled report?',
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     const res = await api.operationsEngine.deleteScheduledReport(id);
     if (!res.success) {
       setError(res.message || 'Failed to delete schedule.');
@@ -538,6 +572,7 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
         <div className="flex flex-wrap items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-2.5">
           {[
             { id: 'scoreboard', label: 'Scoreboard & Policy', icon: Trophy, visible: canViewPerformance },
+            { id: 'phase4_engine', label: 'Calculation Engine', icon: Calculator, visible: canViewCalculations },
             { id: 'self', label: 'My Scorecard', icon: UserCheck, visible: canViewSelfScorecard },
             { id: 'production_reports', label: 'Production Reports', icon: BarChart3, visible: canViewProdReports },
             { id: 'scheduled_reports', label: 'Scheduled Reports', icon: CalendarClock, visible: canViewProdReports },
@@ -562,6 +597,15 @@ export const PerformanceRewardsSection: React.FC<PerformanceRewardsSectionProps>
               );
             })}
         </div>
+
+        {perfSubTab === 'phase4_engine' && canViewCalculations && (
+          <Phase4CalculationEnginePanel
+            options={options}
+            canRecalculate={canRecalculate}
+            canReviewFlags={canReviewFlags}
+            canManageThresholds={canManageThresholds}
+          />
+        )}
 
         {perfSubTab === 'self' && canViewSelfScorecard && (
           <div className="space-y-4">

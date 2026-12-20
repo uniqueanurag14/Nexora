@@ -44,6 +44,7 @@ export interface DashboardAccessContext {
   email: string;
   role: string;
   roles: string[];
+  hasActiveRole: boolean;
   department: string | null;
   employeeId: string | null;
   isSuperAdmin: boolean;
@@ -90,28 +91,35 @@ export function hasAnyPerm(perms: Set<string>, candidates: string[]): boolean {
 export function resolveDashboardAccess(req: AuthenticatedRequest): DashboardAccessContext {
   const reqUser = req.user!;
   const storeUser = store.findUserById(reqUser.id);
-  const roles = storeUser?.roles?.length ? storeUser.roles : [reqUser.role];
-  const isSuperAdmin = reqUser.role === 'super_admin' || roles.includes('super_admin');
-  const rawPerms = isSuperAdmin
+  const roles = storeUser
+    ? store.getUserActiveRoles(storeUser)
+    : (reqUser.role && store.getRoleByCode(reqUser.role)?.is_active ? [reqUser.role] : []);
+  const hasActiveRole = roles.length > 0;
+  const isSuperAdmin = roles.includes('super_admin');
+  const rawPerms = !hasActiveRole
+    ? []
+    : isSuperAdmin
     ? ['*']
     : storeUser
     ? store.getUserEffectivePermissions(storeUser)
-    : store.getRolePermissions(reqUser.role);
+    : store.getRolePermissions(roles[0]);
   const permissions = new Set<string>(rawPerms);
 
   const hasCompanyScope =
-    isSuperAdmin ||
-    roles.includes('admin') ||
-    roles.includes('auditor') ||
-    roles.includes('production_manager') ||
-    roles.includes('management') ||
-    permissions.has('*') ||
-    permissions.has('operations.forecasts.view') ||
-    permissions.has('operations.forecasting.view') ||
-    permissions.has('operations.rewards.manage') ||
-    permissions.has('reports.production.view');
+    hasActiveRole &&
+    (isSuperAdmin ||
+      roles.includes('admin') ||
+      roles.includes('auditor') ||
+      roles.includes('production_manager') ||
+      roles.includes('management') ||
+      permissions.has('*') ||
+      permissions.has('operations.forecasts.view') ||
+      permissions.has('operations.forecasting.view') ||
+      permissions.has('operations.rewards.manage') ||
+      permissions.has('reports.production.view'));
 
   const hasDepartmentScope =
+    hasActiveRole &&
     !hasCompanyScope &&
     (roles.includes('department_supervisor') ||
       roles.includes('supervisor') ||
@@ -123,18 +131,34 @@ export function resolveDashboardAccess(req: AuthenticatedRequest): DashboardAcce
       permissions.has('performance.view_department') ||
       permissions.has('performance.manage'));
 
-  const scope: DashboardDataScope = hasCompanyScope
+  const userDataScope = hasActiveRole && !isSuperAdmin && storeUser ? store.getUserDataScope(storeUser.id) : null;
+  let scope: DashboardDataScope = hasCompanyScope
     ? 'company'
     : hasDepartmentScope
     ? 'department'
     : 'self';
+  let resolvedDepartment = storeUser?.department?.trim() || null;
+
+  if (userDataScope) {
+    if (userDataScope.scope_mode === 'company') {
+      scope = 'company';
+    } else if (userDataScope.scope_mode === 'self') {
+      scope = 'self';
+    } else {
+      scope = 'department';
+      if (userDataScope.department_names && userDataScope.department_names.length > 0) {
+        resolvedDepartment = userDataScope.department_names[0];
+      }
+    }
+  }
 
   return {
     userId: reqUser.id,
     email: reqUser.email,
-    role: reqUser.role,
+    role: roles[0] || '',
     roles,
-    department: storeUser?.department?.trim() || null,
+    hasActiveRole,
+    department: resolvedDepartment,
     employeeId: String((storeUser as any)?.employee_id || '').trim() || null,
     isSuperAdmin,
     permissions,
@@ -330,6 +354,14 @@ async function resolveScopeEntities(
   scopedDepartmentId: number | null;
   scopedEmployeeId: number | null;
 }> {
+  if (!access.hasActiveRole) {
+    return {
+      allowed: false,
+      denyMessage: 'Forbidden: No active role assigned. Contact your administrator.',
+      scopedDepartmentId: null,
+      scopedEmployeeId: null,
+    };
+  }
   if (access.scope === 'company') {
     return {
       allowed: true,
@@ -1726,6 +1758,16 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   const resolveDb = async (): Promise<DbPoolHandle> => (deps.dbProvider ? deps.dbProvider() : getDb());
 
   router.use(deps.authenticateToken);
+  router.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const access = resolveDashboardAccess(req);
+    if (!access.hasActiveRole) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No active role assigned. Contact your administrator.',
+      });
+    }
+    return next();
+  });
 
   // =========================================================================
   // 1. GET /api/dashboard/config
@@ -1733,6 +1775,24 @@ export function createDashboardRouter(deps: DashboardRouterDeps) {
   router.get('/config', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const access = resolveDashboardAccess(req);
+      const hasDashboardAccess =
+        access.isSuperAdmin ||
+        hasAnyPerm(access.permissions, [
+          'dashboard.view',
+          'menu.dashboard',
+          'dashboard.employee_summary.view',
+          'dashboard.production_summary.view',
+          'dashboard.employee_performance.view',
+          'dashboard.quality_reports.view',
+          'dashboard.product_readiness.view',
+          'dashboard.production_forecast.view',
+          'dashboard.rewards.view',
+          'dashboard.notifications.view',
+          'dashboard.recent_activity.view',
+        ]);
+      if (!hasDashboardAccess) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Missing dashboard access permission.' });
+      }
       const db = await resolveDb();
 
       const widgetAccess = {

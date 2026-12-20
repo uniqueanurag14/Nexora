@@ -37,7 +37,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* PostgreSQL Database Status Badge */}
         <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-400">
           <Database className="w-3.5 h-3.5 animate-pulse" />
-          <span>PostgreSQL Live Persistence</span>
+          <span>Live Data Sync</span>
         </div>
 
         {/* Low Stock Warning Badge */}

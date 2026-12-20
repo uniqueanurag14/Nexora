@@ -323,6 +323,11 @@ function createStatefulMockPgPool(state: MockPgState) {
       const now = new Date().toISOString();
       u.password_hash = hash;
       u.password_history = JSON.parse(String(historyJson || '[]'));
+      if (upper.includes('IS_ACTIVE = TRUE')) {
+        u.is_active = true;
+        u.account_status = 'active';
+        u.activated_at = u.activated_at || now;
+      }
       u.is_verified = true;
       u.is_locked = false;
       u.locked_until = null;
@@ -365,6 +370,7 @@ function createStatefulMockPgPool(state: MockPgState) {
       const u = state.users.find((x) => Number(x.id) === Number(uid));
       if (u) {
         u.is_active = Boolean(is_active);
+        u.account_status = u.is_active ? 'active' : 'disabled';
         u.updated_at = new Date().toISOString();
       }
       return { rows: [] };
@@ -374,6 +380,7 @@ function createStatefulMockPgPool(state: MockPgState) {
       const u = state.users.find((x) => Number(x.id) === Number(uid));
       if (u) {
         u.is_locked = true;
+        u.account_status = 'locked';
         u.locked_until = locked_until || null;
         u.updated_at = new Date().toISOString();
       }
@@ -384,9 +391,22 @@ function createStatefulMockPgPool(state: MockPgState) {
       const u = state.users.find((x) => Number(x.id) === uid);
       if (u) {
         u.is_locked = false;
+        u.account_status = u.is_active ? 'active' : 'disabled';
         u.locked_until = null;
         u.failed_login_count = 0;
         u.failed_login_attempts = 0;
+        u.updated_at = new Date().toISOString();
+      }
+      return { rows: [] };
+    }
+    if (upper.startsWith('UPDATE USERS SET ACCOUNT_STATUS =')) {
+      const statusMatch = upper.match(/ACCOUNT_STATUS\s*=\s*'([A-Z_]+)'/);
+      const uid = Number(params[params.length - 1]);
+      const u = state.users.find((x) => Number(x.id) === uid);
+      if (u) {
+        if (statusMatch) u.account_status = statusMatch[1].toLowerCase();
+        else if (params.length >= 2) u.account_status = String(params[0]);
+        if (upper.includes('ACTIVATED_AT')) u.activated_at = u.activated_at || new Date().toISOString();
         u.updated_at = new Date().toISOString();
       }
       return { rows: [] };
@@ -588,6 +608,7 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
     setTestDbProvider(async () => createStatefulMockPgPool(pgState));
 
     // Wire deterministic in-memory SMTP transporter so forgot-password / user creation emails capture raw tokens
+    process.env.ENABLE_EMAIL_NOTIFICATIONS = 'true';
     (emailService as any).activeConfig = {
       host: 'smtp.nexora.test',
       port: 465,
@@ -681,10 +702,22 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
 
   // 1. User creation by admin with password -> immediate login
   test('1. Admin user creation with password & activation link enables immediate login', async () => {
+    if (!store.getRoleByCode('user')) {
+      store.createRole({
+        code: 'user',
+        name: 'Standard User',
+        description: 'Standard test role',
+        permissions: [],
+        is_active: true,
+      });
+    }
     const adminToken = await loginAsAdmin();
     const userEmail = 'creator_case1@nexora.test';
     const initialPw = 'UserCreate@2026!';
 
+    if (!store.getDepartments().some((d: any) => String(d.name || '').toLowerCase() === 'production')) {
+      store.createDepartment({ name: 'Production', status: 'active' }, { skipPgSync: true });
+    }
     const createRes = await reqJson('/api/users', {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -693,15 +726,43 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
         last_name: 'Sharma',
         email: `  ${userEmail.toUpperCase()}  `,
         password: initialPw,
+        department: 'Production',
+        role_type: 'Standard User',
         roles: ['user'],
         is_active: true,
       },
     });
     assert.equal(createRes.status, 201, `Create user failed: ${JSON.stringify(createRes.body)}`);
     assert.equal(createRes.body.data.email, userEmail);
+    assert.equal(createRes.body.data.account_status, 'pending_activation');
     assert.equal(capturedEmails.length, 1);
 
-    // Log in immediately with the newly created credentials
+    // Login MUST be blocked prior to activation via emailed link
+    const blockedLogin = await reqJson('/api/auth/login', {
+      method: 'POST',
+      headers: { 'X-Nexora-Device-Id': 'dev_case1_user' },
+      body: { email: userEmail, password: initialPw },
+    });
+    assert.equal(blockedLogin.status, 403, `Pending activation user must not log in, got ${blockedLogin.status}`);
+
+    // Redeem emailed activation link to set password and activate account
+    const activationToken = extractTokenFromHtmlOrText(capturedEmails[0].html || capturedEmails[0].text);
+    const verifyRes = await reqJson(`/api/auth/verify-reset-token?token=${encodeURIComponent(activationToken)}`);
+    assert.equal(verifyRes.status, 200);
+    assert.equal(verifyRes.body.data.is_activation, true);
+
+    const activateRes = await reqJson('/api/auth/reset-password', {
+      method: 'POST',
+      body: {
+        token: activationToken,
+        new_password: initialPw,
+        confirm_password: initialPw,
+      },
+    });
+    assert.equal(activateRes.status, 200, `Activation failed: ${JSON.stringify(activateRes.body)}`);
+    assert.equal(activateRes.body.message, 'Your account has been activated successfully. You can now log in.');
+
+    // Now login succeeds with the newly set password
     const loginRes = await reqJson('/api/auth/login', {
       method: 'POST',
       headers: { 'X-Nexora-Device-Id': 'dev_case1_user' },
@@ -1503,7 +1564,20 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
       permissions: ['operations.view'],
       is_active: true,
     });
+    if (!store.getRoleByCode('user')) {
+      store.createRole({
+        code: 'user',
+        name: 'Standard User',
+        description: 'Standard test role',
+        permissions: [],
+        is_active: true,
+      });
+    }
     assert.ok(customRole);
+
+    if (!store.getDepartments().some((d: any) => String(d.name || '').toLowerCase() === 'production')) {
+      store.createDepartment({ name: 'Production', status: 'active' }, { skipPgSync: true });
+    }
 
     // 18a. Create user with explicit department and custom role
     const withDeptRes = await reqJson('/api/users', {
@@ -1514,6 +1588,7 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
         last_name: 'Nair',
         email: 'kavya.nair@nexora.test',
         department: 'Production',
+        role_type: 'Shift Lead QA',
         roles: ['shift_lead_qa'],
         is_active: true,
       },
@@ -1528,7 +1603,7 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
     assert.ok(email1.html.includes('Shift Lead QA') && email1.text.includes('Assigned Role: Shift Lead QA'));
     assert.equal(email1.html.includes('>—<'), false, 'Activation email must never render dash placeholder');
 
-    // 18b. Create user without department -> must show 'Not assigned' (never '—')
+    // 18b. Create user without department/role_type -> rejected with 400 under mandatory validation
     capturedEmails.length = 0;
     const noDeptRes = await reqJson('/api/users', {
       method: 'POST',
@@ -1541,13 +1616,8 @@ describe('Nexora Authentication, Password Reset, Lockout & Session Security Suit
         is_active: true,
       },
     });
-    assert.equal(noDeptRes.status, 201);
-    assert.equal(capturedEmails.length, 1);
-
-    const email2 = capturedEmails[0];
-    assert.equal(email2.subject, 'Your NEXORA Enterprise Account – Activation Required');
-    assert.ok(email2.html.includes('Not assigned') && email2.text.includes('Assigned Department: Not assigned'));
-    assert.ok(email2.text.includes('Assigned Role: ') && !email2.text.includes('Assigned Role: —'));
+    assert.equal(noDeptRes.status, 400);
+    assert.equal(capturedEmails.length, 0);
 
     // 18c. Resend activation email preserves resolved department & role
     capturedEmails.length = 0;

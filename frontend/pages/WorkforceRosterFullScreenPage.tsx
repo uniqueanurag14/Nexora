@@ -3,32 +3,89 @@ import { buildSseUrl } from '../config/apiConfig';
 import {
   Maximize2,
   Minimize2,
-  X,
   Search,
-  Building,
   RefreshCw,
   Clock,
   Cpu,
   Zap,
-  Radio,
   ArrowLeft,
   Sparkles,
-  Info,
   SlidersHorizontal,
 } from 'lucide-react';
 import { PerformanceEmployee } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import {
-  getPerformanceTier,
-  getTierStyle,
-  DEFAULT_TIER_CONFIGS,
-  PerformanceTier,
-} from '../utils/performanceThresholds';
 
 interface WorkforceRosterFullScreenPageProps {
   onNavigate: (route: string) => void;
 }
+
+const getFullScreenWorkStatusStyle = (workStatus?: string | null) => {
+  const s = String(workStatus || 'unassigned').toLowerCase();
+  if (s === 'running') {
+    return {
+      label: 'Running',
+      badgeClass: 'bg-emerald-950/80 text-emerald-300 border border-emerald-700',
+      dotColorClass: 'bg-emerald-400 animate-pulse',
+      rowBgClass: 'bg-emerald-950/35 hover:bg-emerald-950/55 text-emerald-100',
+      rowBorderClass: 'border-l-6 border-l-emerald-500',
+    };
+  }
+  if (s === 'paused') {
+    return {
+      label: 'Paused',
+      badgeClass: 'bg-amber-950/80 text-amber-300 border border-amber-700',
+      dotColorClass: 'bg-amber-400',
+      rowBgClass: 'bg-amber-950/35 hover:bg-amber-950/55 text-amber-100',
+      rowBorderClass: 'border-l-6 border-l-amber-500',
+    };
+  }
+  if (s === 'completed') {
+    return {
+      label: 'Completed',
+      badgeClass: 'bg-sky-950/80 text-sky-300 border border-sky-700',
+      dotColorClass: 'bg-sky-400',
+      rowBgClass: 'bg-sky-950/35 hover:bg-sky-950/55 text-sky-100',
+      rowBorderClass: 'border-l-6 border-l-sky-500',
+    };
+  }
+  if (s === 'not_started') {
+    return {
+      label: 'Not Started',
+      badgeClass: 'bg-indigo-950/80 text-indigo-300 border border-indigo-700',
+      dotColorClass: 'bg-indigo-400',
+      rowBgClass: 'bg-slate-900/70 hover:bg-slate-800/80 text-slate-200',
+      rowBorderClass: 'border-l-6 border-l-indigo-500',
+    };
+  }
+  if (s === 'cancelled') {
+    return {
+      label: 'Cancelled',
+      badgeClass: 'bg-rose-950/80 text-rose-300 border border-rose-700',
+      dotColorClass: 'bg-rose-400',
+      rowBgClass: 'bg-rose-950/25 hover:bg-rose-950/45 text-rose-100',
+      rowBorderClass: 'border-l-6 border-l-rose-500',
+    };
+  }
+  return {
+    label: 'Unassigned',
+    badgeClass: 'bg-slate-800 text-slate-300 border border-slate-700',
+    dotColorClass: 'bg-slate-400',
+    rowBgClass: 'bg-slate-900/60 hover:bg-slate-850/80 text-slate-300',
+    rowBorderClass: 'border-l-6 border-l-slate-700',
+  };
+};
+
+const formatCycleDuration = (secs?: number | null) => {
+  if (secs === undefined || secs === null || !Number.isFinite(Number(secs))) return '—';
+  const total = Math.max(0, Math.round(Number(secs)));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+};
 
 export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPageProps> = ({
   onNavigate,
@@ -76,7 +133,6 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     setIsBrowserFullscreen(!!document.fullscreenElement);
 
-    // Keyboard Escape listener to exit fullscreen view
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (document.fullscreenElement) {
@@ -106,7 +162,6 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
   };
 
   const handleExit = () => {
-    // If opened in separate window/popup, try closing it
     if (window.opener && window.opener !== window) {
       window.close();
     } else {
@@ -132,54 +187,80 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
           const recordedEvent = payload.event;
           const empId = Number(recordedEvent.employee_id) || Number(payload.employee?.id);
           const targetEmpIdStr = recordedEvent.emp_id || payload.employee?.emp_id;
+          const isTestEvent = Boolean(recordedEvent.is_test_event) || recordedEvent.source === 'TEST_MODE';
 
           setHighlightedEmpId(empId);
           setTimeout(() => setHighlightedEmpId(null), 3000);
 
           setLastNotification({
-            text: `Work completion recorded for ${payload.employee?.name || `Employee #${targetEmpIdStr || empId}`}`,
+            text: isTestEvent
+              ? `[TEST MODE] Connection check passed for ${payload.employee?.name || `Employee #${targetEmpIdStr || empId}`} (counts unchanged)`
+              : `Work completion recorded for ${payload.employee?.name || `Employee #${targetEmpIdStr || empId}`}${recordedEvent.actual_duration_seconds !== undefined && recordedEvent.actual_duration_seconds !== null ? ` (${formatCycleDuration(recordedEvent.actual_duration_seconds)})` : ''}`,
             timestamp: new Date().toLocaleTimeString(),
           });
 
-          setEmployees((prevList) => {
-            const index = prevList.findIndex(
-              (e) => e.id === empId || (targetEmpIdStr && (e.emp_id === targetEmpIdStr || e.employee_id === targetEmpIdStr))
-            );
+          if (!isTestEvent) {
+            setEmployees((prevList) => {
+              const index = prevList.findIndex(
+                (e) => e.id === empId || (targetEmpIdStr && (e.emp_id === targetEmpIdStr || e.employee_id === targetEmpIdStr))
+              );
 
-            if (index === -1) {
-              fetchData();
-              return prevList;
-            }
-
-            const current = prevList[index];
-            const updated: PerformanceEmployee = {
-              ...current,
-              today_count: (current.today_count || 0) + 1,
-              period_count: (current.period_count || 0) + 1,
-              total_count: (current.total_count || 0) + 1,
-              last_event_timestamp: recordedEvent.event_timestamp || new Date().toISOString(),
-              last_event_source: recordedEvent.source || 'HARDWARE',
-              last_device_id: recordedEvent.device_id || null,
-            };
-
-            const nextList = [...prevList];
-            nextList[index] = updated;
-
-            // Sort immediately: newest timestamp at the top
-            nextList.sort((a, b) => {
-              if (a.last_event_timestamp && b.last_event_timestamp) {
-                const diff =
-                  new Date(b.last_event_timestamp).getTime() - new Date(a.last_event_timestamp).getTime();
-                if (diff !== 0) return diff;
-                return a.id - b.id;
+              if (index === -1) {
+                fetchData();
+                return prevList;
               }
-              if (a.last_event_timestamp && !b.last_event_timestamp) return -1;
-              if (!a.last_event_timestamp && b.last_event_timestamp) return 1;
-              return a.id - b.id;
-            });
 
-            return nextList;
-          });
+              const current = prevList[index];
+              const nextCompletedQty =
+                recordedEvent.completed_qty !== undefined && recordedEvent.completed_qty !== null
+                  ? Number(recordedEvent.completed_qty)
+                  : current.completed_qty !== undefined && current.completed_qty !== null
+                  ? Number(current.completed_qty) + 1
+                  : (current.today_count || 0) + 1;
+              const nextWorkStatus =
+                recordedEvent.assignment_status === 'completed'
+                  ? 'completed'
+                  : recordedEvent.next_cycle_id
+                  ? 'running'
+                  : current.work_status;
+
+              const updated: PerformanceEmployee = {
+                ...current,
+                today_count: (current.today_count || 0) + 1,
+                period_count: (current.period_count || 0) + 1,
+                total_count: (current.total_count || 0) + 1,
+                completed_qty: nextCompletedQty,
+                remaining_qty:
+                  recordedEvent.remaining_qty !== undefined ? recordedEvent.remaining_qty : current.remaining_qty,
+                assignment_status: recordedEvent.assignment_status || current.assignment_status,
+                work_status: nextWorkStatus,
+                latest_cycle_duration_seconds:
+                  recordedEvent.actual_duration_seconds !== undefined && recordedEvent.actual_duration_seconds !== null
+                    ? Number(recordedEvent.actual_duration_seconds)
+                    : current.latest_cycle_duration_seconds,
+                last_event_timestamp: recordedEvent.event_timestamp || new Date().toISOString(),
+                last_event_source: recordedEvent.source || 'HARDWARE',
+                last_device_id: recordedEvent.device_id || recordedEvent.hardware_id || current.last_device_id,
+              };
+
+              const nextList = [...prevList];
+              nextList[index] = updated;
+
+              nextList.sort((a, b) => {
+                if (a.last_event_timestamp && b.last_event_timestamp) {
+                  const diff =
+                    new Date(b.last_event_timestamp).getTime() - new Date(a.last_event_timestamp).getTime();
+                  if (diff !== 0) return diff;
+                  return a.id - b.id;
+                }
+                if (a.last_event_timestamp && !b.last_event_timestamp) return -1;
+                if (!a.last_event_timestamp && b.last_event_timestamp) return 1;
+                return a.id - b.id;
+              });
+
+              return nextList;
+            });
+          }
         }
       } catch {
         // Ping or heartbeats
@@ -209,10 +290,15 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
     const displayName =
       emp.display_name || emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim();
     const empIdStr = emp.emp_id || emp.employee_id || `EMP-${emp.id}`;
+    const hwIdStr = emp.hardware_id || '';
+    const opStr = `${emp.assigned_operation_code || ''} ${emp.assigned_operation_name || ''}`;
     const q = searchQuery.toLowerCase();
 
     const matchesSearch =
-      displayName.toLowerCase().includes(q) || empIdStr.toLowerCase().includes(q);
+      displayName.toLowerCase().includes(q) ||
+      empIdStr.toLowerCase().includes(q) ||
+      hwIdStr.toLowerCase().includes(q) ||
+      opStr.toLowerCase().includes(q);
     const matchesDept = departmentFilter === 'all' || emp.department === departmentFilter;
     return matchesSearch && matchesDept;
   });
@@ -232,34 +318,17 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
     return new Date(isoString).toLocaleDateString();
   };
 
-  const currentTierConfig = DEFAULT_TIER_CONFIGS[period] || DEFAULT_TIER_CONFIGS.today;
-
-  // Counts per tier
-  const tierCounts: Record<PerformanceTier, number> = {
-    high: 0,
-    medium: 0,
-    low: 0,
-    inactive: 0,
+  const statusCounts = {
+    running: filteredEmployees.filter((e) => e.work_status === 'running').length,
+    paused: filteredEmployees.filter((e) => e.work_status === 'paused').length,
+    not_started: filteredEmployees.filter((e) => e.work_status === 'not_started').length,
+    completed: filteredEmployees.filter((e) => e.work_status === 'completed').length,
   };
-
-  filteredEmployees.forEach((emp) => {
-    const count =
-      period === 'today'
-        ? emp.today_count
-        : period === 'week'
-        ? emp.week_count
-        : period === 'month'
-        ? emp.month_count
-        : emp.period_count || emp.total_count || 0;
-    const tier = getPerformanceTier(count, period, currentTierConfig);
-    tierCounts[tier]++;
-  });
 
   return (
     <div className="h-screen w-screen bg-slate-900 text-slate-100 flex flex-col overflow-hidden select-none font-sans">
       {/* Top Banner & Control Strip */}
       <header className="bg-slate-950/90 border-b border-slate-800 px-4 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-3 shadow-md z-20">
-        {/* Left: Branding & Status */}
         <div className="flex items-center gap-3">
           <button
             onClick={handleExit}
@@ -282,7 +351,7 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
                 </>
               )}
               <span className="text-xs font-bold px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
-                Workforce Roster & Activity Stream [Full Screen]
+                Workforce Production Floor [Full Screen]
               </span>
             </div>
           </div>
@@ -323,19 +392,17 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
 
         {/* Right: Search, Filter, Fullscreen Toggle */}
         <div className="flex items-center gap-2">
-          {/* Search */}
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search roster..."
-              className="pl-8 pr-3 py-1 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 w-36 sm:w-48"
+              placeholder="Search employee / HW ID..."
+              className="pl-8 pr-3 py-1 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 w-40 sm:w-52"
             />
           </div>
 
-          {/* Department Filter */}
           <select
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
@@ -349,7 +416,6 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
             ))}
           </select>
 
-          {/* Browser Fullscreen toggle button */}
           <button
             onClick={toggleBrowserFullscreen}
             className="p-1.5 rounded-lg bg-slate-850 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
@@ -383,50 +449,36 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
         </div>
       )}
 
-      {/* Performance Tier Color Legend */}
+      {/* Work Cycle Legend */}
       <div className="bg-slate-950 px-4 py-2 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-4">
           <span className="text-slate-400 font-semibold flex items-center gap-1.5">
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-            <span>Performance Legend:</span>
+            <span>Work Cycle Status:</span>
           </span>
 
-          {/* High Tier */}
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-emerald-500 border border-emerald-400" />
-            <span className="font-bold text-emerald-400">High Output</span>
-            <span className="text-slate-400 text-[11px]">
-              (≥ {currentTierConfig.highThreshold} completions) •{' '}
-              <strong className="text-emerald-300">{tierCounts.high}</strong>
-            </span>
+            <span className="font-bold text-emerald-400">Running</span>
+            <span className="text-slate-400 text-[11px]">• <strong className="text-emerald-300">{statusCounts.running}</strong></span>
           </div>
 
-          {/* Medium Tier */}
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-amber-500 border border-amber-400" />
-            <span className="font-bold text-amber-400">Medium Output</span>
-            <span className="text-slate-400 text-[11px]">
-              ({currentTierConfig.mediumThreshold}-{currentTierConfig.highThreshold - 1} completions) •{' '}
-              <strong className="text-amber-300">{tierCounts.medium}</strong>
-            </span>
+            <span className="font-bold text-amber-400">Paused</span>
+            <span className="text-slate-400 text-[11px]">• <strong className="text-amber-300">{statusCounts.paused}</strong></span>
           </div>
 
-          {/* Low Tier */}
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-rose-500 border border-rose-400" />
-            <span className="font-bold text-rose-400">Low Output</span>
-            <span className="text-slate-400 text-[11px]">
-              (1 completion) • <strong className="text-rose-300">{tierCounts.low}</strong>
-            </span>
+            <span className="w-3 h-3 rounded-sm bg-indigo-500 border border-indigo-400" />
+            <span className="font-bold text-indigo-400">Not Started</span>
+            <span className="text-slate-400 text-[11px]">• <strong className="text-indigo-300">{statusCounts.not_started}</strong></span>
           </div>
 
-          {/* No Activity */}
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-slate-600 border border-slate-500" />
-            <span className="font-bold text-slate-300">No Activity</span>
-            <span className="text-slate-400 text-[11px]">
-              (0 completions) • <strong className="text-slate-300">{tierCounts.inactive}</strong>
-            </span>
+            <span className="w-3 h-3 rounded-sm bg-sky-500 border border-sky-400" />
+            <span className="font-bold text-sky-400">Completed</span>
+            <span className="text-slate-400 text-[11px]">• <strong className="text-sky-300">{statusCounts.completed}</strong></span>
           </div>
         </div>
 
@@ -439,7 +491,7 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
         </div>
       </div>
 
-      {/* Main Table Area (Fills entire available viewport height) */}
+      {/* Main Table Area */}
       <main className="flex-1 overflow-auto bg-slate-900">
         {isLoading ? (
           <div className="h-full flex items-center justify-center">
@@ -463,27 +515,25 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 bg-slate-950 text-slate-300 font-bold uppercase tracking-wider text-[11px] border-b border-slate-800 shadow-xs z-10">
               <tr>
-                <th className="py-3 px-4 w-14 text-center">Rank</th>
-                <th className="py-3 px-4">Employee Identifier & Name</th>
-                <th className="py-3 px-4">Department & Role</th>
-                <th className="py-3 px-4 text-center">Performance Status</th>
-                <th className="py-3 px-4 text-center">
-                  {period === 'today'
-                    ? "Today's Completions"
-                    : period === 'week'
-                    ? "This Week's Units"
-                    : period === 'month'
-                    ? "This Month's Units"
-                    : 'Total Completions'}
-                </th>
-                <th className="py-3 px-4">Latest Recorded Activity</th>
-                <th className="py-3 px-4">Event Source</th>
+                <th className="py-3 px-4">Employee &amp; Hardware ID</th>
+                <th className="py-3 px-4">Department</th>
+                <th className="py-3 px-4">Assigned Operation</th>
+                <th className="py-3 px-4 text-center">Work Status</th>
+                <th className="py-3 px-4 text-center">Completed Qty</th>
+                <th className="py-3 px-4 text-center">Cycle Duration</th>
+                <th className="py-3 px-4">Last Button Press</th>
+                <th className="py-3 px-4">Source / Assign</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
-              {filteredEmployees.map((emp, index) => {
-                const count =
-                  period === 'today'
+              {filteredEmployees.map((emp) => {
+                const style = getFullScreenWorkStatusStyle(emp.work_status);
+                const isHighlighted = highlightedEmpId === emp.id;
+                const hasActivity = !!emp.last_event_timestamp;
+                const displayQty =
+                  emp.assigned_operation_name && emp.completed_qty !== undefined && emp.completed_qty !== null
+                    ? Number(emp.completed_qty)
+                    : period === 'today'
                     ? emp.today_count
                     : period === 'week'
                     ? emp.week_count
@@ -491,52 +541,14 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
                     ? emp.month_count
                     : emp.period_count || emp.total_count || 0;
 
-                const tier = getPerformanceTier(count, period, currentTierConfig);
-                const style = getTierStyle(tier);
-                const isHighlighted = highlightedEmpId === emp.id;
-                const hasActivity = !!emp.last_event_timestamp;
-
-                // Full-screen dark theme row styling corresponding to performance level
-                let rowBgClass = '';
-                let rowBorderClass = '';
-
-                if (tier === 'high') {
-                  rowBgClass = 'bg-emerald-950/40 hover:bg-emerald-950/60 text-emerald-100';
-                  rowBorderClass = 'border-l-6 border-l-emerald-500';
-                } else if (tier === 'medium') {
-                  rowBgClass = 'bg-amber-950/40 hover:bg-amber-950/60 text-amber-100';
-                  rowBorderClass = 'border-l-6 border-l-amber-500';
-                } else if (tier === 'low') {
-                  rowBgClass = 'bg-rose-950/40 hover:bg-rose-950/60 text-rose-100';
-                  rowBorderClass = 'border-l-6 border-l-rose-500';
-                } else {
-                  rowBgClass = 'bg-slate-900/60 hover:bg-slate-850/80 text-slate-300';
-                  rowBorderClass = 'border-l-6 border-l-slate-700';
-                }
-
                 return (
                   <tr
                     key={emp.id}
-                    className={`transition-all duration-200 ${rowBgClass} ${rowBorderClass} ${
+                    className={`transition-all duration-200 ${style.rowBgClass} ${style.rowBorderClass} ${
                       isHighlighted ? 'ring-2 ring-indigo-400 ring-inset font-bold' : ''
                     }`}
                   >
-                    {/* Rank Index */}
-                    <td className="py-3.5 px-4 text-center">
-                      <span
-                        className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-extrabold ${
-                          index === 0 && hasActivity
-                            ? 'bg-amber-400 text-slate-950 shadow-sm'
-                            : index < 3 && hasActivity
-                            ? 'bg-slate-700 text-slate-100'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {index + 1}
-                      </span>
-                    </td>
-
-                    {/* Employee Identity */}
+                    {/* Employee & Hardware ID */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-extrabold text-xs shrink-0 border border-slate-700">
@@ -549,18 +561,34 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
                               ({emp.emp_id || emp.employee_id})
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-400">{emp.department || '—'}</div>
+                          <div className="text-[11px] font-mono text-sky-300">
+                            {emp.hardware_id ? `HW: ${emp.hardware_id}` : 'No Hardware ID'}
+                          </div>
                         </div>
                       </div>
                     </td>
 
-                    {/* Department & Designation */}
+                    {/* Department */}
                     <td className="py-3.5 px-4">
                       <div className="font-medium text-slate-200">{emp.department || '—'}</div>
-                      <div className="text-[11px] text-slate-400 font-normal">{emp.role || '—'}</div>
                     </td>
 
-                    {/* Performance Status Badge (Accessible text + Color) */}
+                    {/* Assigned Operation */}
+                    <td className="py-3.5 px-4">
+                      {emp.assigned_operation_name ? (
+                        <div>
+                          <div className="font-semibold text-white">{emp.assigned_operation_name}</div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            {emp.assigned_operation_code || '—'}
+                            {emp.assignment_code ? ` · ${emp.assignment_code}` : ''}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500 italic">Unassigned</span>
+                      )}
+                    </td>
+
+                    {/* Work Status Badge */}
                     <td className="py-3.5 px-4 text-center">
                       <span
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold tracking-wide ${style.badgeClass}`}
@@ -572,13 +600,20 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
 
                     {/* Completion Count */}
                     <td className="py-3.5 px-4 text-center">
-                      <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800">
-                        <span className="text-base font-extrabold text-white">{count}</span>
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">units</span>
+                      <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800 font-mono tabular-nums">
+                        <span className="text-base font-extrabold text-white">{displayQty}</span>
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">
+                          {emp.assigned_qty !== undefined && emp.assigned_qty !== null ? `/ ${emp.assigned_qty}` : 'units'}
+                        </span>
                       </div>
                     </td>
 
-                    {/* Most Recent Activity */}
+                    {/* Cycle Duration */}
+                    <td className="py-3.5 px-4 text-center font-mono tabular-nums text-slate-200">
+                      {formatCycleDuration(emp.latest_cycle_duration_seconds)}
+                    </td>
+
+                    {/* Last Button Press */}
                     <td className="py-3.5 px-4">
                       {hasActivity ? (
                         <div>
@@ -599,26 +634,33 @@ export const WorkforceRosterFullScreenPage: React.FC<WorkforceRosterFullScreenPa
                       )}
                     </td>
 
-                    {/* Event Source */}
+                    {/* Event Source & Assignment Status */}
                     <td className="py-3.5 px-4">
-                      {hasActivity ? (
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold uppercase tracking-wider ${
-                            emp.last_event_source === 'HARDWARE'
-                              ? 'bg-sky-950 text-sky-300 border border-sky-800'
-                              : 'bg-purple-950 text-purple-300 border border-purple-800'
-                          }`}
-                        >
-                          {emp.last_event_source === 'HARDWARE' ? (
-                            <Cpu className="w-3.5 h-3.5 text-sky-400" />
-                          ) : (
-                            <Zap className="w-3.5 h-3.5 text-purple-400" />
-                          )}
-                          <span>{emp.last_event_source || 'SIMULATED'}</span>
-                        </span>
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
+                      <div className="space-y-1">
+                        {hasActivity ? (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
+                              emp.last_event_source === 'HARDWARE'
+                                ? 'bg-sky-950 text-sky-300 border border-sky-800'
+                                : 'bg-purple-950 text-purple-300 border border-purple-800'
+                            }`}
+                          >
+                            {emp.last_event_source === 'HARDWARE' ? (
+                              <Cpu className="w-3.5 h-3.5 text-sky-400" />
+                            ) : (
+                              <Zap className="w-3.5 h-3.5 text-purple-400" />
+                            )}
+                            <span>{emp.last_event_source || 'HARDWARE'}</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                        {emp.assignment_status && (
+                          <div className="text-[10px] font-semibold uppercase text-slate-400">
+                            Assign: {emp.assignment_status}
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

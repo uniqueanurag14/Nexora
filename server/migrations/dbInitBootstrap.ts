@@ -242,6 +242,43 @@ export async function runDbInitBootstrap(
       }
     }
 
+    // 3b. Sync RBAC Menu Hierarchy Catalog (non-destructive catalog upsert; zero automatic role_menus grants)
+    currentStep = 'RBAC Menu Catalog Initialization';
+    currentTable = 'rbac_menus';
+    currentOperation = 'UPSERT MENU CATALOG';
+    const { getAllMenuCatalogEntries } = await import('../../shared/rbacNavigation');
+    const menuCatalog = getAllMenuCatalogEntries();
+    for (const m of menuCatalog) {
+      await executeLoggedMigrationQuery(
+        client,
+        `INSERT INTO rbac_menus (
+           menu_key, parent_key, section_key, level, label, route, icon, display_order, is_active, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+         ON CONFLICT (menu_key) DO UPDATE SET
+           parent_key = EXCLUDED.parent_key,
+           section_key = EXCLUDED.section_key,
+           level = EXCLUDED.level,
+           label = EXCLUDED.label,
+           route = EXCLUDED.route,
+           icon = EXCLUDED.icon,
+           display_order = EXCLUDED.display_order,
+           updated_at = NOW()`,
+        [
+          m.menu_key,
+          m.parent_key,
+          m.section_key,
+          m.level,
+          m.label,
+          m.route,
+          m.icon,
+          m.display_order,
+          Boolean(m.is_active),
+        ],
+        logger,
+        { maskParams: true }
+      ).catch(() => {});
+    }
+
     // 4. Essential System Settings defaults (DO NOTHING on existing keys so user overrides persist; skip masked secrets)
     currentStep = 'System Settings Initialization';
     currentTable = 'system_settings';

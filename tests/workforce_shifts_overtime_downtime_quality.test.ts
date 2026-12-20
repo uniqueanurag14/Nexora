@@ -1491,9 +1491,17 @@ test('Workforce Workflows: Shifts, Assignments, Mid-Shift Transfers, Hardware Si
   const origFind = store.findUserById.bind(store);
   const origEff = store.getUserEffectivePermissions.bind(store);
   const origRole = store.getRolePermissions.bind(store);
+  const origActive = store.getUserActiveRoles.bind(store);
+  const origRoleByCode = store.getRoleByCode.bind(store);
   (store as any).findUserById = (id: number) => byId.get(id) || origFind(id);
   (store as any).getUserEffectivePermissions = (u: any) => byId.get(u?.id)?.permissions || origEff(u);
   (store as any).getRolePermissions = (role: string) => Object.values(users).find((u) => u.role === role)?.permissions || origRole(role);
+  (store as any).getUserActiveRoles = (u: any) => byId.get(u?.id)?.roles || origActive(u);
+  (store as any).getRoleByCode = (role: string) => {
+    const match = Object.values(users).find((u) => u.role === role);
+    if (match) return { code: role, name: role, is_active: true, is_system: role === 'super_admin' };
+    return origRoleByCode(role);
+  };
 
   const authenticateToken = (req: any, res: Response, next: NextFunction) => {
     const auth = req.headers.authorization || '';
@@ -2390,6 +2398,8 @@ test('Workforce Workflows: Shifts, Assignments, Mid-Shift Transfers, Hardware Si
     (store as any).findUserById = origFind;
     (store as any).getUserEffectivePermissions = origEff;
     (store as any).getRolePermissions = origRole;
+    (store as any).getUserActiveRoles = origActive;
+    (store as any).getRoleByCode = origRoleByCode;
   }
 });
 
@@ -2439,9 +2449,17 @@ test('Parts D-I Hardening: Priority/assignment_date persistence, 409 lock guards
   const origFind = store.findUserById.bind(store);
   const origEff = store.getUserEffectivePermissions.bind(store);
   const origRole = store.getRolePermissions.bind(store);
+  const origActive = store.getUserActiveRoles.bind(store);
+  const origRoleByCode = store.getRoleByCode.bind(store);
   (store as any).findUserById = (id: number) => byId.get(id) || origFind(id);
   (store as any).getUserEffectivePermissions = (u: any) => byId.get(u?.id)?.permissions || origEff(u);
   (store as any).getRolePermissions = (role: string) => Object.values(users).find((u) => u.role === role)?.permissions || origRole(role);
+  (store as any).getUserActiveRoles = (u: any) => byId.get(u?.id)?.roles || origActive(u);
+  (store as any).getRoleByCode = (role: string) => {
+    const match = Object.values(users).find((u) => u.role === role);
+    if (match) return { code: role, name: role, is_active: true, is_system: role === 'super_admin' };
+    return origRoleByCode(role);
+  };
 
   const authenticateToken = (req: any, res: Response, next: NextFunction) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
@@ -2622,5 +2640,7 @@ test('Parts D-I Hardening: Priority/assignment_date persistence, 409 lock guards
     (store as any).findUserById = origFind;
     (store as any).getUserEffectivePermissions = origEff;
     (store as any).getRolePermissions = origRole;
+    (store as any).getUserActiveRoles = origActive;
+    (store as any).getRoleByCode = origRoleByCode;
   }
 });

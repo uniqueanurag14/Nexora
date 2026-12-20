@@ -3,9 +3,35 @@ import dotenv from 'dotenv';
 import { store } from './store';
 dotenv.config();
 
-function resolveConfiguredAppUrl(overrideUrl?: string): string {
+function isLocalHostname(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+  } catch {
+    return /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(urlStr);
+  }
+}
+
+export function resolveConfiguredAppUrl(overrideUrl?: string): string {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const envUrl = (process.env.FRONTEND_URL || process.env.APP_URL || '').trim();
+  const cleanOverride = (overrideUrl || '').trim();
+
+  if (isProduction) {
+    if (envUrl && !isLocalHostname(envUrl)) {
+      return envUrl.replace(/\/+$/, '');
+    }
+    if (cleanOverride && !isLocalHostname(cleanOverride)) {
+      return cleanOverride.replace(/\/+$/, '');
+    }
+    throw new Error(
+      'APP_URL or FRONTEND_URL must be configured to a non-localhost domain before sending links in production.'
+    );
+  }
+
   const port = process.env.PORT || process.env.SERVER_PORT || '3000';
-  return (overrideUrl || process.env.FRONTEND_URL || process.env.APP_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+  return (envUrl || cleanOverride || `http://localhost:${port}`).replace(/\/+$/, '');
 }
 
 function resolveBranding(): { appName: string; appCompany: string } {
@@ -15,8 +41,20 @@ function resolveBranding(): { appName: string; appCompany: string } {
   return { appName, appCompany };
 }
 
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface EmailSendResult {
   success: boolean;
+  delivered?: boolean;
+  simulated?: boolean;
+  missingSettings?: string[];
   messageId?: string;
   error?: string;
   link?: string;
@@ -91,7 +129,7 @@ export class EmailService {
       pass = this.activeConfig?.pass || process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '';
     }
 
-    const fromEmail = (configOverrides?.smtp_from_email || process.env.SMTP_FROM_EMAIL || user).trim();
+    const fromEmail = (configOverrides?.smtp_from_email || process.env.SMTP_FROM_EMAIL || process.env.EMAIL_FROM || user).trim();
     const fromName = (configOverrides?.smtp_from_name || process.env.SMTP_FROM_NAME || process.env.APP_NAME || 'Nexora').trim();
     const replyTo = (configOverrides?.smtp_reply_to || process.env.SMTP_REPLY_TO || fromEmail).trim();
 
@@ -135,16 +173,27 @@ export class EmailService {
     return Boolean(this.transporter && this.activeConfig?.host && this.activeConfig?.user);
   }
 
+  public getMissingConfigSettings(): string[] {
+    const missing: string[] = [];
+    if (!(this.activeConfig?.host || process.env.SMTP_HOST || '').trim()) missing.push('SMTP_HOST');
+    if (!(this.activeConfig?.user || process.env.SMTP_USER || '').trim()) missing.push('SMTP_USER');
+    if (!(this.activeConfig?.pass || process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '').trim()) missing.push('SMTP_PASSWORD');
+    if (!(this.activeConfig?.fromEmail || process.env.SMTP_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER || '').trim()) missing.push('EMAIL_FROM');
+    if (process.env.ENABLE_EMAIL_NOTIFICATIONS === 'false') missing.push('ENABLE_EMAIL_NOTIFICATIONS (currently disabled)');
+    return missing;
+  }
+
   public getActiveConfigInfo() {
     return {
       host: this.activeConfig?.host || process.env.SMTP_HOST || 'Not configured',
       port: this.activeConfig?.port || parseInt(process.env.SMTP_PORT || '465', 10),
       secure: this.activeConfig?.secure ?? (process.env.SMTP_SECURE === 'true'),
       user: this.activeConfig?.user || process.env.SMTP_USER || 'Not configured',
-      fromEmail: this.activeConfig?.fromEmail || process.env.SMTP_FROM_EMAIL || 'Not configured',
+      fromEmail: this.activeConfig?.fromEmail || process.env.SMTP_FROM_EMAIL || process.env.EMAIL_FROM || 'Not configured',
       fromName: this.activeConfig?.fromName || process.env.SMTP_FROM_NAME || 'Nexora',
       replyTo: this.activeConfig?.replyTo || process.env.SMTP_REPLY_TO || '',
       isConfigured: this.isConfigured(),
+      missingSettings: this.getMissingConfigSettings(),
     };
   }
 
@@ -204,7 +253,7 @@ export class EmailService {
     html: string;
     template: string;
   }): Promise<EmailSendResult> {
-    const fromAddress = this.activeConfig?.fromEmail || process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || 'noreply@nexora.io';
+    const fromAddress = this.activeConfig?.fromEmail || process.env.SMTP_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER || '';
     const fromName = this.activeConfig?.fromName || process.env.SMTP_FROM_NAME || 'Nexora';
     const replyTo = this.activeConfig?.replyTo || process.env.SMTP_REPLY_TO || fromAddress;
 
@@ -229,7 +278,7 @@ export class EmailService {
         });
 
         console.log(`[EmailService] Dispatched '${params.template}' to ${params.to} (MessageId: ${info.messageId})`);
-        return { success: true, messageId: info.messageId };
+        return { success: true, delivered: true, simulated: false, messageId: info.messageId };
       } catch (err: any) {
         console.error(`[EmailService] Dispatch failed for '${params.template}' to ${params.to}:`, err.message);
         this.logEmail({
@@ -240,20 +289,26 @@ export class EmailService {
           status: 'failed',
           error: err.message,
         });
-        return { success: false, error: err.message };
+        return { success: false, delivered: false, simulated: false, error: err.message };
       }
     }
 
-    // Simulated / fallback dispatch
-    console.log(`[EmailService (Simulation)] '${params.template}' generated for ${params.to} (Subject: ${params.subject})`);
+    // Honest reporting: never claim an email was sent when mail delivery is not configured or disabled
+    const missingSettings = this.getMissingConfigSettings();
+    const reason =
+      process.env.ENABLE_EMAIL_NOTIFICATIONS === 'false'
+        ? 'Email notifications are currently disabled by system configuration.'
+        : `Email server is not configured. Missing settings: ${missingSettings.join(', ') || 'SMTP_HOST, SMTP_USER, SMTP_PASSWORD'}.`;
+    console.warn(`[EmailService] Not dispatched '${params.template}' to ${params.to}: ${reason}`);
     this.logEmail({
       recipient_email: params.to,
       recipient_name: params.recipientName,
       template: params.template,
       subject: params.subject,
       status: 'simulated',
+      error: reason,
     });
-    return { success: true };
+    return { success: false, delivered: false, simulated: true, missingSettings, error: reason };
   }
 
   // =========================================================================
@@ -265,28 +320,59 @@ export class EmailService {
     department?: string;
     role?: string;
     setupToken: string;
+    generatedAt?: Date;
     expiresAt: Date;
     appUrl?: string;
   }): Promise<EmailSendResult> {
     const appUrl = resolveConfiguredAppUrl(params.appUrl);
     const activationUrl = `${appUrl}/reset-password?token=${encodeURIComponent(params.setupToken)}&type=activation`;
     const { appName, appCompany } = resolveBranding();
-    const expiryMins = Math.max(1, Math.round((params.expiresAt.getTime() - Date.now()) / (60 * 1000)));
+    const generatedAt = params.generatedAt instanceof Date ? params.generatedAt : new Date();
+    const timeZone = process.env.APP_TIMEZONE || 'Asia/Kolkata';
 
-    const formattedExpiry = params.expiresAt.toLocaleString('en-US', {
-      timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
+    const formatTimestamp = (dt: Date) =>
+      dt.toLocaleString('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        timeZoneName: 'short',
+      });
+
+    const formattedGenerated = formatTimestamp(generatedAt);
+    const formattedExpiry = formatTimestamp(params.expiresAt);
+    const validityMs = Math.max(60_000, params.expiresAt.getTime() - generatedAt.getTime());
+    const validityMins = Math.max(1, Math.round(validityMs / 60_000));
+    const validityHours = validityMins / 60;
+    const expiryLabel =
+      validityMins >= 120 && Math.abs(validityHours - Math.round(validityHours)) < 0.05
+        ? `${Math.round(validityHours)} ${Math.round(validityHours) === 1 ? 'hour' : 'hours'}`
+        : validityMins >= 120
+        ? `${validityHours.toFixed(1)} hours`
+        : `${validityMins} ${validityMins === 1 ? 'minute' : 'minutes'}`;
 
     const subject = 'Your NEXORA Enterprise Account – Activation Required';
     const greetingName = extractFirstName(params.recipientName);
     const departmentDisplay = (params.department || '').trim() || 'Not assigned';
     const roleDisplay = (params.role || '').trim() || 'Not assigned';
 
+    const safeAppName = escapeHtml(appName);
+    const safeAppCompany = escapeHtml(appCompany);
+    const safeGreeting = escapeHtml(greetingName);
+    const safeEmail = escapeHtml(params.recipientEmail);
+    const safeDept = escapeHtml(departmentDisplay);
+    const safeRole = escapeHtml(roleDisplay);
+    const safeUrl = escapeHtml(activationUrl);
+    const safeGenerated = escapeHtml(formattedGenerated);
+    const safeExpiry = escapeHtml(formattedExpiry);
+    const safeExpiryLabel = escapeHtml(expiryLabel);
+
     const textContent = `Hello ${greetingName},
 
-Your enterprise account for ${appName} (${appCompany}) has been created and is ready for activation.
+Your enterprise account for ${appName} (${appCompany}) has been created and is waiting for activation.
 
 Account Details:
 - Name: ${params.recipientName}
@@ -294,17 +380,21 @@ Account Details:
 - Assigned Department: ${departmentDisplay}
 - Assigned Role: ${roleDisplay}
 
-Please activate your account and set your password using this link:
+Please activate your account and set your own password using this link:
 ${activationUrl}
 
 Activate My Account: ${activationUrl}
 
-Security Notice:
-- This is a single-use secure link valid for ${expiryMins} minutes (expires ${formattedExpiry}).
-- You must create your own password meeting Nexora's complexity guidelines (at least 8 characters, uppercase, lowercase, numbers, and symbols).
-- Plaintext passwords are never sent via email.
+Link Validity Details:
+- Generated At: ${formattedGenerated}
+- Expires At: ${formattedExpiry}
+- Valid For: ${expiryLabel} (single-use; becomes unusable only after you finish setting your password)
 
-If you have questions, please reach out to your system administrator.
+Important Notice:
+- Opening this link does not use it up; your account becomes active only after you submit your new password.
+- Your password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol.
+- Passwords are never sent by email.
+- If you did not request or expect this account, do not click the link and please contact your administrator immediately.
 
 Sincerely,
 ${appName} Administration Team`;
@@ -328,40 +418,48 @@ ${appName} Administration Team`;
     .btn-container { text-align: center; margin: 28px 0; }
     .btn { display: inline-block; background-color: #0084CC; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 32px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,132,204,0.3); }
     .expiry-box { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 12px; color: #0369a1; }
+    .warn-box { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 16px; margin: 16px 0; font-size: 12px; color: #92400e; }
     .footer { padding: 16px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
-      <h1>${appName} • Enterprise Activation</h1>
-      <p>${appCompany}</p>
+      <h1>${safeAppName} • Account Activation</h1>
+      <p>${safeAppCompany}</p>
     </div>
     <div class="content">
-      <p style="margin-top:0; font-size: 16px;">Hello <strong>${greetingName}</strong>,</p>
-      <p>Your enterprise account has been provisioned. Please activate your account and set your secure password:</p>
+      <p style="margin-top:0; font-size: 16px;">Hello <strong>${safeGreeting}</strong>,</p>
+      <p>Your account for ${safeAppName} has been created. Please click the button below to set your password and activate your account:</p>
       
       <div class="user-box">
-        <div class="user-row"><span class="user-label">Account Email:</span><span class="user-val">${params.recipientEmail}</span></div>
-        <div class="user-row"><span class="user-label">Assigned Department:</span><span class="user-val">${departmentDisplay}</span></div>
-        <div class="user-row"><span class="user-label">Assigned Role:</span><span class="user-val">${roleDisplay}</span></div>
+        <div class="user-row"><span class="user-label">Account Email:</span><span class="user-val">${safeEmail}</span></div>
+        <div class="user-row"><span class="user-label">Assigned Department:</span><span class="user-val">${safeDept}</span></div>
+        <div class="user-row"><span class="user-label">Assigned Role:</span><span class="user-val">${safeRole}</span></div>
       </div>
 
       <div class="btn-container">
-        <a href="${activationUrl}" class="btn" target="_blank">Activate My Account</a>
+        <a href="${safeUrl}" class="btn" target="_blank" rel="noopener noreferrer">Activate My Account</a>
       </div>
 
       <div class="expiry-box">
-        <strong>Time-Limited Link:</strong> This activation link is valid for <strong>${expiryMins} minutes</strong> (until ${formattedExpiry}). It can only be used once.
+        <strong>Single-Use Link — Valid for ${safeExpiryLabel}</strong><br/>
+        Generated: <strong>${safeGenerated}</strong><br/>
+        Expires: <strong>${safeExpiry}</strong><br/>
+        Opening this link will not consume it. Your account will be activated only after you submit your new password.
+      </div>
+
+      <div class="warn-box">
+        <strong>Did not request this account?</strong> Please ignore this message and contact your administrator right away.
       </div>
 
       <p style="font-size: 12px; color: #64748b; word-break: break-all;">
-        If the button does not work, open this URL directly:<br/>
-        <a href="${activationUrl}" style="color: #0084CC;">${activationUrl}</a>
+        If the button does not work, copy and open this link directly:<br/>
+        <a href="${safeUrl}" style="color: #0084CC;">${safeUrl}</a>
       </p>
     </div>
     <div class="footer">
-      Automated dispatch from ${appName} Security & Governance • Do not reply directly to this email.
+      Automated message from ${safeAppName} Administration • Please do not reply directly to this email.
     </div>
   </div>
 </body>
@@ -394,26 +492,30 @@ ${appName} Administration Team`;
     const { appName, appCompany } = resolveBranding();
     const expiryMins = Math.max(1, Math.round((params.expiresAt.getTime() - Date.now()) / (60 * 1000)));
 
+    const timeZone = process.env.APP_TIMEZONE || 'Asia/Kolkata';
     const formattedExpiry = params.expiresAt.toLocaleString('en-US', {
-      timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
-      dateStyle: 'medium',
-      timeStyle: 'short',
+      timeZone,
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZoneName: 'short',
     });
 
-    const subject = `[${appName}] Password Reset Request`;
-    const greetingName = extractFirstName(params.recipientName);
+    const subject = `${appName} – Password Reset Request`;
 
-    const textContent = `Hello ${greetingName},
+    const textContent = `Hello,
 
-We received a request to reset your password for your ${appName} (${appCompany}) account.
+We received a request to reset your ${appName} account password.
 
-To choose a new password, open this secure link:
+Click the link below to create a new password:
 ${resetUrl}
 
-Notice:
-- This password reset link is valid for ${expiryMins} minutes (expires ${formattedExpiry}).
-- It is single-use and will be invalidated once used.
-- If you did not request this, please ignore this email. Your existing password remains completely secure.
+This link will remain valid for ${expiryMins} minutes (expires ${formattedExpiry}) and can only be used once.
+
+If you did not request this change, you can safely ignore this email.
 
 Sincerely,
 ${appName} Security Team`;
@@ -432,33 +534,34 @@ ${appName} Security Team`;
     .btn-container { text-align: center; margin: 28px 0; }
     .btn { display: inline-block; background-color: #0084CC; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 32px; border-radius: 8px; }
     .expiry-box { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 12px; color: #0369a1; }
-    .security-notice { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 12px; color: #991b1b; }
+    .security-notice { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin: 20px 0; font-size: 12px; color: #475569; }
     .footer { padding: 16px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="header">
-      <h1>${appName} — Account Security</h1>
+      <h1>${appName} – Password Reset Request</h1>
     </div>
     <div class="content">
-      <p style="margin-top:0;">Hello <strong>${greetingName}</strong>,</p>
-      <p>We received a request to reset the password for your account. Click the button below to choose a new password:</p>
-      
+      <p style="margin-top:0;">Hello,</p>
+      <p>We received a request to reset your ${appName} account password.</p>
+      <p>Click the button below to create a new password.</p>
+
       <div class="btn-container">
-        <a href="${resetUrl}" class="btn" target="_blank">Reset My Password</a>
+        <a href="${resetUrl}" class="btn" target="_blank">Reset Password</a>
       </div>
 
       <div class="expiry-box">
-        <strong>Time-Limited Link:</strong> Valid for <strong>${expiryMins} minutes</strong> (expires ${formattedExpiry}). Single-use only.
+        <strong>Link Expiry:</strong> This link is valid for <strong>${expiryMins} minutes</strong> and expires on <strong>${formattedExpiry}</strong>. Single-use only.
       </div>
 
       <div class="security-notice">
-        <strong>Security Notice:</strong> If you did not request a password reset, you can safely ignore this email. Your password remains unchanged.
+        If you did not request this change, you can safely ignore this email.
       </div>
 
       <p style="font-size: 12px; color: #64748b; word-break: break-all;">
-        Or paste into browser:<br/>
+        If the button does not work, copy and paste this link into your browser:<br/>
         <a href="${resetUrl}" style="color: #0084CC;">${resetUrl}</a>
       </p>
     </div>
@@ -494,8 +597,13 @@ ${appName} Security Team`;
 
     const formattedDate = params.changedAt.toLocaleString('en-US', {
       timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
-      dateStyle: 'medium',
-      timeStyle: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZoneName: 'short',
     });
 
     const subject = `[${appName}] Security Notification: Password Changed Successfully`;
@@ -577,8 +685,13 @@ ${appName} Security Team`;
 
     const formattedExpiry = params.expiresAt.toLocaleString('en-US', {
       timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
-      dateStyle: 'medium',
-      timeStyle: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZoneName: 'short',
     });
 
     const subject = `[${appName}] Administrative Password Reset Request`;

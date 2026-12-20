@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useConfirm } from '../context/ConfirmDialogContext';
 import {
   UserPlus,
   Search,
@@ -77,7 +78,10 @@ const EMPLOYEE_TYPE_BADGE: Record<string, string> = {
 };
 
 export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> = ({ onNavigate }) => {
-  const { notify } = useAuth();
+  const { notify, hasPermission, hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
+  const canManage = hasAnyPermission(['performance.manage', 'operations.workforce.manage', 'users.create']);
+  const canViewLive = hasPermission('performance.view');
   const [roster, setRoster] = useState<PerformanceRosterEmployee[]>([]);
   const [loading, setLoading] = useState(true);
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -201,7 +205,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
           setNextEmpIdPreview(nextIdRes.data.next_emp_id);
         }
       } catch {
-        notify('error', 'Failed to load active departments and roles from database.');
+        notify('error', 'Failed to load active departments and roles.');
       } finally {
         setOptionsLoading(false);
       }
@@ -223,7 +227,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
         setRoster([]);
       }
     } catch {
-      notify('error', 'Failed to load performance employee roster from PostgreSQL.');
+      notify('error', 'Failed to load employee roster.');
       setRoster([]);
     } finally {
       setLoading(false);
@@ -382,6 +386,21 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
   };
 
   const handleToggleStatus = async (emp: PerformanceRosterEmployee) => {
+    const isDisabling = Boolean(emp.is_active);
+    const confirmed = await confirm({
+      title: isDisabling ? 'Disable Employee?' : 'Enable Employee?',
+      message: isDisabling
+        ? `Are you sure you want to disable ${emp.display_name} (${emp.emp_id})?`
+        : `Are you sure you want to enable ${emp.display_name} (${emp.emp_id})?`,
+      secondaryMessage: isDisabling
+        ? 'This employee will no longer appear in active assignments, while historical records remain preserved.'
+        : 'This employee will become available for active assignments again.',
+      confirmLabel: isDisabling ? 'Yes, Disable' : 'Yes, Enable',
+      cancelLabel: 'Cancel',
+      variant: isDisabling ? 'warning' : 'success',
+    });
+    if (!confirmed) return;
+
     setTogglingId(emp.id);
     try {
       const res = await api.updatePerformanceEmployee(emp.id, { is_active: !emp.is_active });
@@ -491,7 +510,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
           </div>
 
           <div className="flex items-center gap-2">
-            {onNavigate && (
+            {onNavigate && canViewLive && (
               <button
                 type="button"
                 onClick={() => onNavigate('/workforce/performance/live')}
@@ -501,17 +520,19 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
                 <span>Live Monitor</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setBulkResult(null);
-                setBulkOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Bulk Import</span>
-            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkResult(null);
+                  setBulkOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Bulk Import</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -707,7 +728,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
                   }}
                   options={departmentOptions}
                   loading={optionsLoading}
-                  placeholder="Select active department..."
+                  placeholder="Select Department"
                   searchPlaceholder="Search departments..."
                   emptyMessage="No active departments available. Create one in Department Management."
                   error={fieldErrors.department_id}
@@ -745,7 +766,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !canManage}
                 className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white transition-colors flex items-center justify-center gap-2 disabled:opacity-60 ${
                   editingEmployee
                     ? 'bg-amber-600 hover:bg-amber-700'
@@ -760,7 +781,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
                 ) : (
                   <>
                     {editingEmployee ? <Edit3 className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
-                    <span>{editingEmployee ? 'Save Employee Changes' : 'Register Performance Employee'}</span>
+                    <span>{!canManage ? 'View Only (No Manage Permission)' : editingEmployee ? 'Save Employee Changes' : 'Register Performance Employee'}</span>
                   </>
                 )}
               </button>
@@ -939,14 +960,17 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
                               <History className="w-3 h-3" />
                               History
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(emp)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold transition-colors"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Edit
-                            </button>
+                            {canManage && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEdit(emp)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold transition-colors"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                Edit
+                              </button>
+                            )}
+                            {canManage && (
                             <button
                               type="button"
                               disabled={togglingId === emp.id}
@@ -969,6 +993,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
                                 </>
                               )}
                             </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1096,7 +1121,7 @@ export const EmployeeRegistrationPage: React.FC<EmployeeRegistrationPageProps> =
       )}
 
       {/* Bulk Employee Import / Update Modal */}
-      {bulkOpen && (
+      {bulkOpen && canManage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[90vh] flex flex-col">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">

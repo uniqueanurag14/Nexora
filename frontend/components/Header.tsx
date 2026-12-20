@@ -30,12 +30,18 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileSidebar,
   isMobileSidebarOpen = false,
 }) => {
-  const { user, isAuthenticated, logout, hasPermission } = useAuth();
+  const { user, isAuthenticated, activeRoles, hasActiveRole, isSuperAdmin, logout, hasAnyPermission, hasMenu } = useAuth();
   const { isDark, toggleTheme } = useTheme();
 
-  const canAccessSettings = hasPermission('settings.view') || hasPermission('settings.edit');
-  const canViewNotifications = hasPermission('dashboard.notifications.view') || hasPermission('dashboard.view');
-  const canViewStatus = hasPermission('settings.view') || hasPermission('security.view') || hasPermission('system.status.view');
+  const canAccessSettings =
+    hasActiveRole &&
+    (isSuperAdmin || (hasMenu('settings_general') && hasAnyPermission(['settings.general.view', 'settings.view', 'settings.edit'])));
+  const canViewNotifications =
+    hasActiveRole &&
+    (isSuperAdmin || (hasMenu('dashboard') && hasAnyPermission(['dashboard.notifications.view', 'dashboard.view'])));
+  const canViewStatus =
+    hasActiveRole &&
+    (isSuperAdmin || hasAnyPermission(['settings.view', 'security.view', 'system.status.view']));
 
   const handleOpenNotifications = () => {
     if (currentRoute !== '/dashboard') {
@@ -149,7 +155,9 @@ export const Header: React.FC<HeaderProps> = ({
                     {getDisplayName(user)}
                   </div>
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">
-                    {user.role.replace(/_/g, ' ')}
+                    {hasActiveRole
+                      ? activeRoles.map((r) => r.replace(/_/g, ' ')).join(', ')
+                      : 'No Role Assigned'}
                   </div>
                 </div>
               </button>

@@ -3493,9 +3493,623 @@ export const NEXORA_MIGRATIONS: MigrationDefinition[] = [
       END $$`,
     ],
   },
+  {
+    version: '016_rbac_menus_actions_and_audit',
+    name: 'RBAC Menus, Actions & Audit History',
+    description:
+      'Allow unassigned users (nullable/empty role), provision rbac_menus, role_menus, and rbac_permission_audit_logs tables cleanly without auto-creating roles or permissions.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'role'
+        ) THEN
+          ALTER TABLE users ALTER COLUMN role DROP NOT NULL;
+          ALTER TABLE users ALTER COLUMN role SET DEFAULT '';
+        END IF;
+      END $$`,
+
+      `CREATE TABLE IF NOT EXISTS rbac_menus (
+        id SERIAL PRIMARY KEY,
+        menu_key VARCHAR(120) UNIQUE NOT NULL,
+        parent_key VARCHAR(120),
+        section_key VARCHAR(80),
+        level INT NOT NULL DEFAULT 1,
+        label VARCHAR(160) NOT NULL,
+        route VARCHAR(255) NOT NULL,
+        icon VARCHAR(80),
+        display_order INT NOT NULL DEFAULT 0,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_rbac_menus_parent_key ON rbac_menus (parent_key)`,
+      `CREATE INDEX IF NOT EXISTS idx_rbac_menus_section_key ON rbac_menus (section_key)`,
+
+      `CREATE TABLE IF NOT EXISTS role_menus (
+        id SERIAL PRIMARY KEY,
+        role_id INT REFERENCES roles(id) ON DELETE CASCADE,
+        role_code VARCHAR(80) NOT NULL,
+        menu_key VARCHAR(120) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (role_code, menu_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_role_menus_role_id ON role_menus (role_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_role_menus_menu_key ON role_menus (menu_key)`,
+
+      `CREATE TABLE IF NOT EXISTS rbac_permission_audit_logs (
+        id BIGSERIAL PRIMARY KEY,
+        actor_user_id INT,
+        actor_email VARCHAR(255) NOT NULL,
+        target_type VARCHAR(40) NOT NULL,
+        target_id INT,
+        target_code VARCHAR(120),
+        action VARCHAR(80) NOT NULL,
+        previous_state JSONB,
+        new_state JSONB,
+        ip_address VARCHAR(64),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_rbac_perm_audit_target ON rbac_permission_audit_logs (target_type, target_code, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_rbac_perm_audit_created ON rbac_permission_audit_logs (created_at DESC)`,
+    ],
+  },
+  {
+    version: '017_user_activation_dynamic_access_and_scopes',
+    name: 'User Activation Lifecycle & Dynamic Per-User Access Control',
+    description:
+      'Add account_status, activated_at, and activation_email_sent_at columns to users (safely backfilling existing accounts), add optional role metadata columns, and provision user_permissions, user_menus, and user_data_scopes for granular per-user access and scoping without altering existing roles or data.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'users'
+        ) THEN
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status VARCHAR(32) NOT NULL DEFAULT 'active';
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS activation_email_sent_at TIMESTAMPTZ;
+
+          UPDATE users
+          SET account_status = CASE
+            WHEN COALESCE(is_locked, FALSE) = TRUE THEN 'locked'
+            WHEN COALESCE(is_active, TRUE) = FALSE AND COALESCE(is_verified, FALSE) = FALSE THEN 'pending_activation'
+            WHEN COALESCE(is_active, TRUE) = FALSE THEN 'disabled'
+            WHEN COALESCE(is_verified, FALSE) = FALSE THEN 'pending_activation'
+            ELSE 'active'
+          END,
+          activated_at = COALESCE(
+            activated_at,
+            CASE WHEN COALESCE(is_verified, FALSE) = TRUE AND COALESCE(is_active, TRUE) = TRUE THEN COALESCE(updated_at, created_at, NOW()) ELSE NULL END
+          )
+          WHERE activated_at IS NULL OR account_status = 'active';
+        END IF;
+      END $$`,
+      `CREATE INDEX IF NOT EXISTS idx_users_account_status ON users (account_status)`,
+
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'roles'
+        ) THEN
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS department VARCHAR(120);
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS role_type VARCHAR(80);
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS reports_to VARCHAR(120);
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS work_scope TEXT;
+        END IF;
+      END $$`,
+
+      `CREATE TABLE IF NOT EXISTS user_permissions (
+        id SERIAL PRIMARY KEY,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        permission_code VARCHAR(120) NOT NULL,
+        effect VARCHAR(10) NOT NULL CHECK (effect IN ('allow', 'deny')),
+        granted_by INT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, permission_code)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_user_permissions_user_id ON user_permissions (user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_user_permissions_code ON user_permissions (permission_code)`,
+
+      `CREATE TABLE IF NOT EXISTS user_menus (
+        id SERIAL PRIMARY KEY,
+        user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        menu_key VARCHAR(120) NOT NULL,
+        effect VARCHAR(10) NOT NULL CHECK (effect IN ('allow', 'deny')),
+        granted_by INT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, menu_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_user_menus_user_id ON user_menus (user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_user_menus_key ON user_menus (menu_key)`,
+
+      `CREATE TABLE IF NOT EXISTS user_data_scopes (
+        user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        scope_mode VARCHAR(24) NOT NULL DEFAULT 'department' CHECK (scope_mode IN ('company', 'department', 'team', 'line', 'employees', 'self')),
+        department_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        department_names JSONB NOT NULL DEFAULT '[]'::jsonb,
+        team_names JSONB NOT NULL DEFAULT '[]'::jsonb,
+        line_names JSONB NOT NULL DEFAULT '[]'::jsonb,
+        employee_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        operation_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_user_data_scopes_mode ON user_data_scopes (scope_mode)`,
+    ],
+  },
+  {
+    version: '018_department_contact_details_and_auto_codes',
+    name: 'Department Contact Details & Automatic Code Backfill',
+    description:
+      'Add email and mobile_no columns to departments, safely backfill missing department codes as DPT-0 + id without overwriting existing codes, and align departments_id_seq with the highest existing id.',
+    statements: [
+      `DO $$
+      DECLARE
+        seq_name TEXT;
+        cur_last BIGINT := 0;
+        cur_called BOOLEAN := FALSE;
+        max_id BIGINT := 0;
+        effective_cur BIGINT := 0;
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'departments'
+        ) THEN
+          ALTER TABLE departments ADD COLUMN IF NOT EXISTS email VARCHAR(255) NOT NULL DEFAULT '';
+          ALTER TABLE departments ADD COLUMN IF NOT EXISTS mobile_no VARCHAR(30) NOT NULL DEFAULT '';
+
+          UPDATE departments d
+          SET code = 'DPT-0' || d.id::text,
+              updated_at = NOW()
+          WHERE (d.code IS NULL OR TRIM(d.code) = '')
+            AND NOT EXISTS (
+              SELECT 1 FROM departments d2
+              WHERE d2.id <> d.id
+                AND UPPER(TRIM(d2.code)) = UPPER('DPT-0' || d.id::text)
+            );
+
+          seq_name := pg_get_serial_sequence('public.departments', 'id');
+          IF seq_name IS NOT NULL THEN
+            SELECT COALESCE(MAX(id), 0) INTO max_id FROM departments;
+            EXECUTE format('SELECT last_value, is_called FROM %s', seq_name) INTO cur_last, cur_called;
+            effective_cur := CASE WHEN cur_called THEN cur_last ELSE GREATEST(cur_last - 1, 0) END;
+            -- Advance sequence forward only; never rewind below last_value so deleted IDs/codes are never reused
+            IF max_id > effective_cur THEN
+              PERFORM setval(seq_name::regclass, max_id, TRUE);
+            END IF;
+          END IF;
+        END IF;
+      END $$`,
+    ],
+  },
+  {
+    version: '019_form_fields_role_type_and_reports_to',
+    name: 'User Role Type & Structured Reports-To User References',
+    description:
+      'Add role_type and reports_to_user_id to users and reports_to_user_id to roles with safe ON DELETE SET NULL foreign keys, lookup indexes, and non-destructive missing-only role_type backfill.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'users'
+        ) THEN
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS role_type VARCHAR(80);
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS reports_to_user_id INT REFERENCES users(id) ON DELETE SET NULL;
+        END IF;
+      END $$`,
+      `CREATE INDEX IF NOT EXISTS idx_users_reports_to_user_id ON users (reports_to_user_id)`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'roles'
+        ) THEN
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS reports_to_user_id INT REFERENCES users(id) ON DELETE SET NULL;
+
+          UPDATE roles
+          SET role_type = 'System Administrator', updated_at = NOW()
+          WHERE code = 'super_admin' AND (role_type IS NULL OR TRIM(role_type) = '');
+
+          UPDATE roles
+          SET role_type = 'Department Supervisor', updated_at = NOW()
+          WHERE code = 'stitching_supervisor' AND (role_type IS NULL OR TRIM(role_type) = '');
+        END IF;
+      END $$`,
+      `CREATE INDEX IF NOT EXISTS idx_roles_reports_to_user_id ON roles (reports_to_user_id)`,
+    ],
+  },
+  {
+    version: '020_operation_standard_time_phase1',
+    name: 'Operation Standard Time Management Phase 1 Precision & Effective Dates',
+    description:
+      'Add standard_time_seconds and effective_from to manufacturing_operations, standard_time_seconds to operation_standard_history, widen minute precision to NUMERIC(14, 6), backfill safely, and enforce case-insensitive uniqueness on operation_code.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'manufacturing_operations'
+        ) THEN
+          ALTER TABLE manufacturing_operations ADD COLUMN IF NOT EXISTS effective_from TIMESTAMPTZ NOT NULL DEFAULT NOW();
+          ALTER TABLE manufacturing_operations ADD COLUMN IF NOT EXISTS standard_time_seconds NUMERIC(14, 4);
+          ALTER TABLE manufacturing_operations ALTER COLUMN standard_time_minutes TYPE NUMERIC(14, 6);
+          ALTER TABLE manufacturing_operations ALTER COLUMN standard_time_value TYPE NUMERIC(14, 6);
+
+          UPDATE manufacturing_operations mo
+          SET standard_time_seconds = CASE
+                WHEN LOWER(COALESCE(mo.time_unit, 'Minutes')) = 'seconds' AND mo.standard_time_value IS NOT NULL AND mo.standard_time_value > 0
+                  THEN ROUND(mo.standard_time_value, 4)
+                WHEN mo.standard_time_value IS NOT NULL AND mo.standard_time_value > 0
+                  THEN ROUND(mo.standard_time_value * 60, 4)
+                ELSE ROUND(mo.standard_time_minutes * 60, 4)
+              END
+          WHERE mo.standard_time_seconds IS NULL;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = 'operation_standard_history'
+          ) THEN
+            UPDATE manufacturing_operations mo
+            SET effective_from = sub.effective_from
+            FROM (
+              SELECT DISTINCT ON (operation_id) operation_id, effective_from
+              FROM operation_standard_history
+              WHERE product_id IS NULL
+              ORDER BY operation_id, effective_from DESC, id DESC
+            ) sub
+            WHERE mo.id = sub.operation_id
+              AND sub.effective_from IS NOT NULL;
+          END IF;
+
+          BEGIN
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_manufacturing_operations_code_ci
+              ON manufacturing_operations (LOWER(TRIM(operation_code)));
+          EXCEPTION WHEN unique_violation THEN
+            CREATE INDEX IF NOT EXISTS idx_manufacturing_operations_code_ci
+              ON manufacturing_operations (LOWER(TRIM(operation_code)));
+          END;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'operation_standard_history'
+        ) THEN
+          ALTER TABLE operation_standard_history ADD COLUMN IF NOT EXISTS standard_time_seconds NUMERIC(14, 4);
+          ALTER TABLE operation_standard_history ALTER COLUMN standard_time_minutes TYPE NUMERIC(14, 6);
+          ALTER TABLE operation_standard_history ALTER COLUMN standard_time_value TYPE NUMERIC(14, 6);
+
+          UPDATE operation_standard_history osh
+          SET standard_time_seconds = CASE
+                WHEN LOWER(COALESCE(osh.time_unit, 'Minutes')) = 'seconds' AND osh.standard_time_value IS NOT NULL AND osh.standard_time_value > 0
+                  THEN ROUND(osh.standard_time_value, 4)
+                WHEN osh.standard_time_value IS NOT NULL AND osh.standard_time_value > 0
+                  THEN ROUND(osh.standard_time_value * 60, 4)
+                ELSE ROUND(osh.standard_time_minutes * 60, 4)
+              END
+          WHERE osh.standard_time_seconds IS NULL;
+        END IF;
+      END $$`,
+    ],
+  },
+  {
+    version: '021_hardware_button_work_completion_phase3',
+    name: 'Hardware Button Integration & Work Completion Recording Phase 3',
+    description:
+      'Add Phase 3 completion quantity tracking on assignments, sequential work-cycle timing audit fields on task_time_sessions, LED & test isolation fields on hardware_production_events, device metadata on hardware_device_mappings, and configurable 30s double-touch protection on performance_scoring_policies.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'employee_operation_assignments'
+        ) THEN
+          ALTER TABLE employee_operation_assignments ADD COLUMN IF NOT EXISTS assigned_qty NUMERIC(12, 4);
+          ALTER TABLE employee_operation_assignments ADD COLUMN IF NOT EXISTS completed_qty NUMERIC(12, 4) NOT NULL DEFAULT 0;
+          ALTER TABLE employee_operation_assignments ADD COLUMN IF NOT EXISTS remaining_qty NUMERIC(12, 4);
+          ALTER TABLE employee_operation_assignments ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+
+          UPDATE employee_operation_assignments
+          SET assigned_qty = daily_target
+          WHERE assigned_qty IS NULL AND daily_target IS NOT NULL AND daily_target > 0;
+
+          UPDATE employee_operation_assignments
+          SET remaining_qty = GREATEST(0, COALESCE(assigned_qty, 0) - COALESCE(completed_qty, 0))
+          WHERE assigned_qty IS NOT NULL AND remaining_qty IS NULL;
+        END IF;
+      END $$`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'task_time_sessions'
+        ) THEN
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS assignment_id BIGINT REFERENCES employee_operation_assignments(id) ON DELETE SET NULL;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS cycle_number INT NOT NULL DEFAULT 1;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS excluded_pause_seconds INT NOT NULL DEFAULT 0;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS actual_productive_seconds NUMERIC(12, 3);
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS completion_event_id BIGINT;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS auto_started_from_session_id BIGINT;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS pause_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+          ALTER TABLE task_time_sessions ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+
+          BEGIN
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_task_sessions_one_running_per_emp
+              ON task_time_sessions (employee_id)
+              WHERE status = 'running';
+          EXCEPTION WHEN unique_violation THEN
+            CREATE INDEX IF NOT EXISTS idx_task_sessions_running_emp
+              ON task_time_sessions (employee_id, status)
+              WHERE status = 'running';
+          END;
+
+          CREATE INDEX IF NOT EXISTS idx_task_sessions_assignment_status
+            ON task_time_sessions (assignment_id, status, started_at DESC);
+        END IF;
+      END $$`,
+      `DO $$
+      DECLARE
+        con_name TEXT;
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'hardware_production_events'
+        ) THEN
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS device_id VARCHAR(120);
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS sequence_number BIGINT;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS work_cycle_id BIGINT REFERENCES task_time_sessions(id) ON DELETE SET NULL;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS cycle_started_at TIMESTAMPTZ;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS cycle_completed_at TIMESTAMPTZ;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS excluded_pause_seconds INT NOT NULL DEFAULT 0;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS actual_duration_seconds NUMERIC(12, 3);
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS led_indicator VARCHAR(20);
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS led_reason TEXT;
+          ALTER TABLE hardware_production_events ADD COLUMN IF NOT EXISTS is_test_event BOOLEAN NOT NULL DEFAULT FALSE;
+
+          SELECT conname INTO con_name
+          FROM pg_constraint
+          WHERE conrelid = 'hardware_production_events'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%processing_status%'
+          LIMIT 1;
+          IF con_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE hardware_production_events DROP CONSTRAINT %I', con_name);
+          END IF;
+
+          ALTER TABLE hardware_production_events
+            ADD CONSTRAINT chk_hw_events_processing_status CHECK (
+              processing_status IN (
+                'accepted',
+                'duplicate_idempotent',
+                'duplicate_debounce',
+                'exception_unassigned',
+                'exception_ambiguous',
+                'invalid_hardware',
+                'inactive_hardware',
+                'rejected_inactive',
+                'rejected_no_active_cycle',
+                'rejected_paused_cycle',
+                'rejected_cancelled_cycle',
+                'rejected_assignment_completed',
+                'rejected_inconsistent_timing',
+                'test_event',
+                'exception_expired_assignment',
+                'exception_invalid_operation',
+                'exception_invalid_timestamp',
+                'exception_missing_reference',
+                'exception_validation_error',
+                'resolved_accepted',
+                'resolved_discarded'
+              )
+            );
+
+          CREATE INDEX IF NOT EXISTS idx_hw_prod_events_assignment_id
+            ON hardware_production_events (assignment_id, id DESC);
+          CREATE INDEX IF NOT EXISTS idx_hw_prod_events_hw_seq
+            ON hardware_production_events (UPPER(TRIM(hardware_id)), sequence_number);
+          CREATE INDEX IF NOT EXISTS idx_hw_prod_events_is_test
+            ON hardware_production_events (is_test_event, event_timestamp DESC);
+        END IF;
+      END $$`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'hardware_device_mappings'
+        ) THEN
+          ALTER TABLE hardware_device_mappings ADD COLUMN IF NOT EXISTS device_type VARCHAR(60) DEFAULT 'http_button';
+          ALTER TABLE hardware_device_mappings ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+          ALTER TABLE hardware_device_mappings ADD COLUMN IF NOT EXISTS last_sequence_number BIGINT;
+
+          BEGIN
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_hw_device_mappings_active_emp
+              ON hardware_device_mappings (employee_id)
+              WHERE is_active = TRUE AND employee_id IS NOT NULL;
+          EXCEPTION WHEN unique_violation THEN
+            NULL;
+          END;
+        END IF;
+      END $$`,
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'performance_scoring_policies'
+        ) THEN
+          ALTER TABLE performance_scoring_policies
+            ADD COLUMN IF NOT EXISTS double_touch_protection_seconds INT NOT NULL DEFAULT 30;
+        END IF;
+      END $$`,
+    ],
+  },
+  {
+    version: '022_performance_calculation_engine_phase4',
+    name: 'Employee Performance Calculation Engine Phase 4',
+    description:
+      'Extend performance_scoring_policies & history with Phase 4 minimum data thresholds, pause approval policies, outlier detection thresholds, and configurable efficiency categories; add auditable performance_calculation_runs, performance_calculation_results, and performance_calculation_flags tables.',
+    statements: [
+      `DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'performance_scoring_policies'
+        ) THEN
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS min_completed_units INT NOT NULL DEFAULT 1;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS min_productive_minutes NUMERIC(8, 2) NOT NULL DEFAULT 0;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS min_completed_cycles INT NOT NULL DEFAULT 1;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS only_exclude_approved_pauses BOOLEAN NOT NULL DEFAULT TRUE;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS approved_pause_categories JSONB NOT NULL DEFAULT '["approved_break","machine_breakdown","material_changeover","supervisor_approved"]'::jsonb;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS efficiency_categories JSONB NOT NULL DEFAULT '[{"label":"Excellent","min_pct":120,"max_pct":null,"color":"emerald"},{"label":"Very Good","min_pct":110,"max_pct":119.99,"color":"sky"},{"label":"Meeting Standard","min_pct":100,"max_pct":109.99,"color":"indigo"},{"label":"Needs Improvement","min_pct":90,"max_pct":99.99,"color":"amber"},{"label":"Attention Required","min_pct":0,"max_pct":89.99,"color":"rose"}]'::jsonb;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS fast_cycle_threshold_ratio NUMERIC(5, 2) NOT NULL DEFAULT 0.35;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS slow_cycle_threshold_ratio NUMERIC(5, 2) NOT NULL DEFAULT 3.00;
+          ALTER TABLE performance_scoring_policies ADD COLUMN IF NOT EXISTS repeated_fast_cycle_count INT NOT NULL DEFAULT 3;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'performance_scoring_policy_history'
+        ) THEN
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS min_completed_units INT NOT NULL DEFAULT 1;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS min_productive_minutes NUMERIC(8, 2) NOT NULL DEFAULT 0;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS min_completed_cycles INT NOT NULL DEFAULT 1;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS only_exclude_approved_pauses BOOLEAN NOT NULL DEFAULT TRUE;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS approved_pause_categories JSONB NOT NULL DEFAULT '["approved_break","machine_breakdown","material_changeover","supervisor_approved"]'::jsonb;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS efficiency_categories JSONB NOT NULL DEFAULT '[{"label":"Excellent","min_pct":120,"max_pct":null,"color":"emerald"},{"label":"Very Good","min_pct":110,"max_pct":119.99,"color":"sky"},{"label":"Meeting Standard","min_pct":100,"max_pct":109.99,"color":"indigo"},{"label":"Needs Improvement","min_pct":90,"max_pct":99.99,"color":"amber"},{"label":"Attention Required","min_pct":0,"max_pct":89.99,"color":"rose"}]'::jsonb;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS fast_cycle_threshold_ratio NUMERIC(5, 2) NOT NULL DEFAULT 0.35;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS slow_cycle_threshold_ratio NUMERIC(5, 2) NOT NULL DEFAULT 3.00;
+          ALTER TABLE performance_scoring_policy_history ADD COLUMN IF NOT EXISTS repeated_fast_cycle_count INT NOT NULL DEFAULT 3;
+        END IF;
+      END $$`,
+
+      `CREATE TABLE IF NOT EXISTS performance_calculation_runs (
+        id BIGSERIAL PRIMARY KEY,
+        run_uid VARCHAR(80) UNIQUE NOT NULL,
+        period_type VARCHAR(20) NOT NULL CHECK (period_type IN ('daily', 'weekly', 'monthly', 'shift', 'custom')),
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        shift_id INT REFERENCES manufacturing_shifts(id) ON DELETE SET NULL,
+        department_id INT REFERENCES departments(id) ON DELETE SET NULL,
+        team_name VARCHAR(150),
+        line_name VARCHAR(150),
+        policy_id INT REFERENCES performance_scoring_policies(id) ON DELETE SET NULL,
+        policy_version INT NOT NULL DEFAULT 1,
+        policy_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+        triggered_by VARCHAR(255) NOT NULL,
+        trigger_source VARCHAR(30) NOT NULL DEFAULT 'manual' CHECK (trigger_source IN ('manual', 'recalculation', 'api')),
+        notes TEXT DEFAULT '',
+        employee_count INT NOT NULL DEFAULT 0,
+        flagged_count INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_calc_runs_period
+        ON performance_calculation_runs (period_type, period_start DESC, period_end DESC, id DESC)`,
+
+      `CREATE TABLE IF NOT EXISTS performance_calculation_results (
+        id BIGSERIAL PRIMARY KEY,
+        run_id BIGINT NOT NULL REFERENCES performance_calculation_runs(id) ON DELETE CASCADE,
+        employee_id INT NOT NULL REFERENCES performance_employees(id) ON DELETE RESTRICT,
+        emp_id VARCHAR(50) NOT NULL,
+        employee_name VARCHAR(200) NOT NULL,
+        department_id INT REFERENCES departments(id) ON DELETE SET NULL,
+        department_name VARCHAR(150),
+        team_name VARCHAR(150),
+        line_name VARCHAR(150),
+        hardware_id VARCHAR(100),
+        employee_status VARCHAR(30),
+        completed_units NUMERIC(14, 4) NOT NULL DEFAULT 0,
+        completed_cycles INT NOT NULL DEFAULT 0,
+        incomplete_cycles INT NOT NULL DEFAULT 0,
+        excluded_events_count INT NOT NULL DEFAULT 0,
+        standard_time_earned_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        actual_work_duration_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        approved_pause_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        unapproved_pause_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        approved_downtime_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        actual_productive_seconds NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        efficiency_pct NUMERIC(8, 2),
+        has_sufficient_data BOOLEAN NOT NULL DEFAULT FALSE,
+        insufficient_data_reason TEXT DEFAULT '',
+        performance_category VARCHAR(120),
+        operation_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
+        shift_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
+        flag_count INT NOT NULL DEFAULT 0,
+        has_critical_flags BOOLEAN NOT NULL DEFAULT FALSE,
+        calculation_status VARCHAR(40) NOT NULL DEFAULT 'calculated' CHECK (calculation_status IN ('calculated', 'insufficient_data', 'incomplete_or_invalid', 'no_work')),
+        generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_calc_results_run_emp
+        ON performance_calculation_results (run_id, employee_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_calc_results_dept
+        ON performance_calculation_results (department_id, generated_at DESC)`,
+
+      `CREATE TABLE IF NOT EXISTS performance_calculation_flags (
+        id BIGSERIAL PRIMARY KEY,
+        run_id BIGINT REFERENCES performance_calculation_runs(id) ON DELETE SET NULL,
+        employee_id INT REFERENCES performance_employees(id) ON DELETE CASCADE,
+        emp_id VARCHAR(50),
+        operation_id INT REFERENCES manufacturing_operations(id) ON DELETE SET NULL,
+        assignment_id BIGINT REFERENCES employee_operation_assignments(id) ON DELETE SET NULL,
+        work_cycle_id BIGINT REFERENCES task_time_sessions(id) ON DELETE SET NULL,
+        hardware_event_id BIGINT REFERENCES hardware_production_events(id) ON DELETE SET NULL,
+        flag_code VARCHAR(60) NOT NULL,
+        severity VARCHAR(20) NOT NULL DEFAULT 'warning' CHECK (severity IN ('warning', 'critical')),
+        flag_category VARCHAR(30) NOT NULL DEFAULT 'timing' CHECK (flag_category IN ('timing', 'pause', 'hardware', 'mapping', 'outlier', 'incomplete')),
+        description TEXT NOT NULL,
+        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+        review_status VARCHAR(30) NOT NULL DEFAULT 'open' CHECK (review_status IN ('open', 'acknowledged', 'corrected', 'dismissed')),
+        reviewed_by VARCHAR(255),
+        reviewed_at TIMESTAMPTZ,
+        resolution_notes TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_calc_flags_status
+        ON performance_calculation_flags (review_status, severity, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_calc_flags_emp
+        ON performance_calculation_flags (employee_id, review_status, created_at DESC)`,
+    ],
+  },
+  {
+    version: '023_performance_report_history_phase6',
+    name: 'Performance Report Generation History Phase 6',
+    description:
+      'Add additive metadata-only performance_report_history table to track generated employee, operation, department, and shift performance reports (screen/xlsx/csv/pdf/print) with department scoping and zero personal record duplication.',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS performance_report_history (
+        id BIGSERIAL PRIMARY KEY,
+        report_name VARCHAR(200) NOT NULL,
+        report_type VARCHAR(40) NOT NULL CHECK (
+          report_type IN ('employees', 'operations', 'departments', 'shifts')
+        ),
+        period_preset VARCHAR(30) NOT NULL DEFAULT 'custom',
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        department_id INT REFERENCES departments(id) ON DELETE SET NULL,
+        department_name VARCHAR(150),
+        format VARCHAR(16) NOT NULL CHECK (format IN ('screen', 'xlsx', 'csv', 'pdf', 'print')),
+        row_count INT NOT NULL DEFAULT 0,
+        evaluated_employee_count INT NOT NULL DEFAULT 0,
+        total_completed_units NUMERIC(14, 3) NOT NULL DEFAULT 0,
+        overall_efficiency_pct NUMERIC(8, 2),
+        filter_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+        generated_by_user_id INT,
+        generated_by_email VARCHAR(255) NOT NULL,
+        generation_status VARCHAR(24) NOT NULL DEFAULT 'completed' CHECK (
+          generation_status IN ('completed', 'failed')
+        ),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_report_history_dept_created
+        ON performance_report_history (department_id, created_at DESC, id DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_perf_report_history_user_created
+        ON performance_report_history (generated_by_user_id, created_at DESC, id DESC)`,
+    ],
+  },
 ];
-
-
-
 
 

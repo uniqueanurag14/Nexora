@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmDialogContext';
 import { ProductRecord, InventoryItem } from '../types';
 import {
   Layers,
@@ -17,6 +19,10 @@ const formatInr = (val: number | string) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(val) || 0);
 
 export const ProductManagementPage: React.FC = () => {
+  const { hasAnyPermission } = useAuth();
+  const { confirm } = useConfirm();
+  const canCreate = hasAnyPermission(['inventory.create', 'production.manage']);
+  const canEdit = hasAnyPermission(['inventory.edit', 'production.manage']);
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
@@ -146,6 +152,15 @@ export const ProductManagementPage: React.FC = () => {
 
   const handleDeleteComponent = async (componentId: number) => {
     if (!selectedProduct) return;
+    const confirmed = await confirm({
+      title: 'Delete Component?',
+      message: `Are you sure you want to remove this component from "${selectedProduct.name}"?`,
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await api.erp.deleteProductComponent(selectedProduct.id, componentId);
       await loadProductDetail(selectedProduct.id);
@@ -205,13 +220,15 @@ export const ProductManagementPage: React.FC = () => {
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          <button
-            onClick={() => setIsProductModalOpen(true)}
-            className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            New Product
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setIsProductModalOpen(true)}
+              className="px-3.5 py-2 text-sm font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              New Product
+            </button>
+          )}
         </div>
       </div>
 
@@ -303,18 +320,21 @@ export const ProductManagementPage: React.FC = () => {
                     {formatInr(selectedProduct.standard_cost)}
                   </p>
                 </div>
-                <button
-                  onClick={() => setIsBomModalOpen(true)}
-                  className="px-3.5 py-2 text-xs font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5 self-start"
-                >
-                  <Plus className="w-4 h-4" />
-                  Build New BOM
-                </button>
+                {canEdit && (
+                  <button
+                    onClick={() => setIsBomModalOpen(true)}
+                    className="px-3.5 py-2 text-xs font-semibold bg-[#0084CC] text-white rounded-lg hover:bg-[#0073b3] flex items-center gap-1.5 self-start"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Build New BOM
+                  </button>
+                )}
               </div>
 
               {/* Components Panel */}
               <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
                 <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Product Components ({selectedProduct.components?.length || 0})</h3>
+                {canEdit && (
                 <form onSubmit={handleAddComponent} className="grid grid-cols-12 gap-2">
                   <input
                     required
@@ -354,6 +374,7 @@ export const ProductManagementPage: React.FC = () => {
                     Add
                   </button>
                 </form>
+                )}
 
                 {!selectedProduct.components || selectedProduct.components.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">No components registered for this product yet.</p>
@@ -376,9 +397,11 @@ export const ProductManagementPage: React.FC = () => {
                           <td className="py-2 text-right">{c.quantity_per_unit} {c.uom}</td>
                           <td className="py-2 text-right">{formatInr(c.unit_cost)}</td>
                           <td className="py-2 text-right">
-                            <button onClick={() => void handleDeleteComponent(c.id)} className="text-red-500 hover:text-red-700 dark:hover:text-red-300">
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {canEdit && (
+                              <button onClick={() => void handleDeleteComponent(c.id)} className="text-red-500 hover:text-red-700 dark:hover:text-red-300">
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -435,9 +458,9 @@ export const ProductManagementPage: React.FC = () => {
       </div>
 
       {/* Create Product Modal */}
-      {isProductModalOpen && (
+      {isProductModalOpen && canCreate && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">Register New Product</h2>
               <button onClick={() => setIsProductModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
@@ -519,7 +542,7 @@ export const ProductManagementPage: React.FC = () => {
       )}
 
       {/* Build BOM Modal */}
-      {isBomModalOpen && selectedProduct && (
+      {isBomModalOpen && selectedProduct && canEdit && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">

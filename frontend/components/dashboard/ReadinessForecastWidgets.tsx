@@ -88,7 +88,7 @@ export const ReadinessForecastWidgets: React.FC<ReadinessForecastWidgetsProps> =
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('/workforce/operations-engine/readiness')}
+              onClick={() => onNavigate('/workforce/operations-engine/forecasting')}
               className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 inline-flex items-center gap-1 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0084CC] rounded-lg px-1.5 py-1"
             >
               Details <ArrowRight className="w-3.5 h-3.5" />

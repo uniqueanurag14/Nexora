@@ -13,13 +13,22 @@ import {
   MenuItem,
   OperationalStatus,
   Permission,
+  RbacAuditLogEntry,
+  RbacMenuCatalogItem,
   Role,
   RoleCreateDTO,
   RoleUpdateDTO,
+  ReportingUserOption,
   SummaryCardData,
   SystemHealthData,
+  AccessControlOptions,
+  SupervisorEvaluationWeights,
   User,
+  UserAccessDetails,
   UserCreateDTO,
+  UserDataScope,
+  UserMenuOverride,
+  UserPermissionOverride,
   UserSessionItem,
   UserUpdateDTO,
   Supplier,
@@ -291,14 +300,18 @@ export const api = {
     }),
 
   verifyResetToken: (token: string) =>
-    request<{ email?: string; expires_at?: string }>(`/auth/verify-reset-token?token=${encodeURIComponent(token)}`, {
+    request<{ email?: string; generated_at?: string; expires_at?: string; is_activation?: boolean }>(`/auth/verify-reset-token?token=${encodeURIComponent(token)}`, {
       method: 'GET',
     }),
 
-  resetPassword: (token: string, new_password: string) =>
-    request<null>('/auth/reset-password', {
+  resetPassword: (token: string, new_password: string, confirm_password?: string) =>
+    request<{ is_activation?: boolean }>('/auth/reset-password', {
       method: 'POST',
-      body: JSON.stringify({ token, new_password }),
+      body: JSON.stringify({
+        token,
+        new_password,
+        ...(confirm_password !== undefined ? { confirm_password } : {}),
+      }),
     }),
 
   changePassword: (current_password: string, new_password: string) =>
@@ -323,14 +336,15 @@ export const api = {
     first_name?: string;
     last_name?: string;
     phone?: string;
-    department?: string;
     profile_picture?: string;
     theme_preference?: string;
-  }) =>
-    request<User>('/users/profile', {
+  }) => {
+    const { first_name, last_name, phone, profile_picture, theme_preference } = data;
+    return request<User>('/users/profile', {
       method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+      body: JSON.stringify({ first_name, last_name, phone, profile_picture, theme_preference }),
+    });
+  },
 
   uploadProfilePicture: (data: {
     image_data?: string;
@@ -369,10 +383,27 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listUsers: () =>
-    request<User[]>('/users', {
+  listUsers: (params?: { status?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.search) qs.set('search', params.search);
+    const q = qs.toString();
+    return request<User[]>(`/users${q ? `?${q}` : ''}`, {
       method: 'GET',
-    }),
+    });
+  },
+
+  listReportingUsers: (params?: { search?: string; exclude_id?: number | null }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.exclude_id !== undefined && params?.exclude_id !== null) {
+      qs.set('exclude_id', String(params.exclude_id));
+    }
+    const q = qs.toString();
+    return request<ReportingUserOption[]>(`/users/reporting-options${q ? `?${q}` : ''}`, {
+      method: 'GET',
+    });
+  },
 
   getUser: (id: number) =>
     request<User>(`/users/${id}`, {
@@ -408,8 +439,54 @@ export const api = {
     }),
 
   resendUserActivation: (id: number) =>
-    request<null>(`/users/${id}/resend-activation`, {
+    request<{ activation_link_sent?: boolean; email_delivered?: boolean; email_error?: string | null; missing_email_settings?: string[] }>(`/users/${id}/resend-activation`, {
       method: 'POST',
+    }),
+
+  generateActivationLink: (id: number) =>
+    request<{ activation_link_sent?: boolean; email_delivered?: boolean; email_error?: string | null; missing_email_settings?: string[]; expires_at?: string }>(`/users/${id}/generate-activation-link`, {
+      method: 'POST',
+    }),
+
+  getUserAccess: (id: number) =>
+    request<UserAccessDetails>(`/users/${id}/access`, {
+      method: 'GET',
+    }),
+
+  updateUserAccess: (
+    id: number,
+    payload: {
+      roles?: string[];
+      department?: string;
+      permission_overrides?: UserPermissionOverride[];
+      menu_overrides?: UserMenuOverride[];
+      data_scope?: Partial<UserDataScope> | null;
+    }
+  ) =>
+    request<any>(`/users/${id}/access`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  getAccessControlOptions: () =>
+    request<AccessControlOptions>('/access-control/options', {
+      method: 'GET',
+    }),
+
+  getSupervisorDashboard: () =>
+    request<any>('/operations-engine/supervisor-dashboard', {
+      method: 'GET',
+    }),
+
+  getSupervisorEvaluation: (days = 30) =>
+    request<any>(`/operations-engine/supervisor-evaluation?days=${encodeURIComponent(String(days))}`, {
+      method: 'GET',
+    }),
+
+  updateSupervisorEvaluationWeights: (weights: SupervisorEvaluationWeights) =>
+    request<SupervisorEvaluationWeights>('/operations-engine/supervisor-evaluation/weights', {
+      method: 'PUT',
+      body: JSON.stringify(weights),
     }),
 
   // Department Management
@@ -457,6 +534,11 @@ export const api = {
       method: 'GET',
     }),
 
+  listRoleTypes: () =>
+    request<string[]>('/roles/types', {
+      method: 'GET',
+    }),
+
   getRole: (id: number) =>
     request<Role>(`/roles/${id}`, {
       method: 'GET',
@@ -490,11 +572,29 @@ export const api = {
       method: 'GET',
     }),
 
-  updateRolePermissions: (roleCode: string, permissions: string[]) =>
-    request<Role>(`/roles/${roleCode}/permissions`, {
+  updateRolePermissions: (roleCode: string, permissions: string[], menus?: string[]) =>
+    request<Role>(`/roles/${encodeURIComponent(roleCode)}/permissions`, {
       method: 'PUT',
-      body: JSON.stringify({ permissions }),
+      body: JSON.stringify(menus !== undefined ? { permissions, menus } : { permissions }),
     }),
+
+  updateRoleMenus: (roleIdOrCode: number | string, menus: string[]) =>
+    request<{ role: string; menus: string[] }>(`/roles/${encodeURIComponent(String(roleIdOrCode))}/menus`, {
+      method: 'PUT',
+      body: JSON.stringify({ menus }),
+    }),
+
+  getRbacMenuCatalog: () =>
+    request<{ tree: RbacMenuCatalogItem[]; flat: RbacMenuCatalogItem[] }>('/rbac/menus', {
+      method: 'GET',
+    }),
+
+  getRbacAuditHistory: (roleCode?: string) => {
+    const qs = roleCode ? `?role_code=${encodeURIComponent(roleCode)}` : '';
+    return request<RbacAuditLogEntry[]>(`/rbac/audit-history${qs}`, {
+      method: 'GET',
+    });
+  },
 
   // Role-Specific Dashboard (Section 2)
   getDashboardWidgets: () =>
@@ -1351,8 +1451,14 @@ export const api = {
   getPerformanceSummary: () =>
     request<PerformanceSummary>('/performance/summary', { method: 'GET' }),
 
-  simulatePerformanceEvent: (data: { employee_id?: number | string; emp_id?: string; idempotency_key?: string; notes?: string }) =>
-    request<WorkCompletionEvent>('/performance/events/simulate', {
+  simulatePerformanceEvent: (data: {
+    employee_id?: number | string;
+    emp_id?: string;
+    idempotency_key?: string;
+    notes?: string;
+    test_mode?: boolean;
+  }) =>
+    request<any>('/performance/events/simulate', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -1386,7 +1492,42 @@ export const api = {
     if (params.start_date) q.set('start_date', params.start_date);
     if (params.end_date) q.set('end_date', params.end_date);
     if (params.include_simulated !== undefined) q.set('include_simulated', String(params.include_simulated));
-    return `/api/performance/reports/export?${q.toString()}`;
+    return buildApiUrl(`/performance/reports/export?${q.toString()}`);
+  },
+
+  downloadPerformanceExportCsv: async (params: {
+    period?: string;
+    start_date?: string;
+    end_date?: string;
+    include_simulated?: boolean;
+  }): Promise<void> => {
+    const q = new URLSearchParams();
+    if (params.period) q.set('period', params.period);
+    if (params.start_date) q.set('start_date', params.start_date);
+    if (params.end_date) q.set('end_date', params.end_date);
+    if (params.include_simulated !== undefined) q.set('include_simulated', String(params.include_simulated));
+    const token = getAuthToken();
+    const res = await fetch(buildApiUrl(`/performance/reports/export?${q.toString()}`), {
+      method: 'GET',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ message: `Export failed (${res.status}).` }));
+      throw new Error(errBody.message || `Export failed (${res.status}).`);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1] || `performance-report-${params.period || 'custom'}.csv`;
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objectUrl);
   },
 
   // ==========================================
@@ -1766,21 +1907,36 @@ export const api = {
       request<any>('/operations-engine/dashboard/summary', { method: 'GET' }),
 
     // Operations Master & Standard Time History
-    listOperations: (params?: { status?: string; department_id?: number; search?: string }) => {
+    listOperations: (params?: { status?: string; department_id?: number; search?: string; sort?: string }) => {
       const q = new URLSearchParams();
       if (params?.status && params.status !== 'all') q.set('status', params.status);
       if (params?.department_id) q.set('department_id', String(params.department_id));
       if (params?.search) q.set('search', params.search);
+      if (params?.sort) q.set('sort', params.sort);
       const qs = q.toString();
-      return request<any[]>(`/operations-engine/operations${qs ? `?${qs}` : ''}`, { method: 'GET' });
+      return request<any[]>(`/operations-engine/operations${qs ? `?${qs}` : ''}`, { method: 'GET' }) as Promise<
+        APIResponse<any[]> & {
+          summary?: {
+            total_operations: number;
+            active_operations: number;
+            inactive_operations: number;
+            departments_with_operations: number;
+          };
+        }
+      >;
     },
 
+    getOperation: (id: number) => request<any>(`/operations-engine/operations/${id}`, { method: 'GET' }),
+
     createOperation: (payload: {
+      operation_code: string;
       name: string;
-      department_id?: number | null;
+      department_id: number;
       standard_time_minutes?: number;
-      standard_time_value?: number;
-      time_unit?: 'Minutes' | 'Seconds';
+      standard_time_value: number;
+      time_unit: 'Minutes' | 'Seconds';
+      effective_from: string;
+      status?: 'active' | 'inactive';
       uom?: string;
       quality_requirements?: string;
       is_assembly_operation?: boolean;
@@ -1798,6 +1954,17 @@ export const api = {
         body: JSON.stringify(payload),
       }),
 
+    updateOperationStatus: (id: number, payload: { status: 'active' | 'inactive'; reason?: string }) =>
+      request<any>(`/operations-engine/operations/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+
+    deleteOperation: (id: number) =>
+      request<any>(`/operations-engine/operations/${id}`, {
+        method: 'DELETE',
+      }),
+
     updateOperationStandardTime: (
       id: number,
       payload: {
@@ -1806,9 +1973,9 @@ export const api = {
         time_unit?: 'Minutes' | 'Seconds';
         product_id?: number | null;
         uom?: string;
-        effective_from?: string;
+        effective_from: string;
         approved_by?: string;
-        change_reason: string;
+        change_reason?: string;
       }
     ) =>
       request<any>(`/operations-engine/operations/${id}/standard-time`, {
@@ -1901,6 +2068,7 @@ export const api = {
       shift_id?: number | null;
       workstation?: string;
       daily_target?: number | null;
+      assigned_qty?: number | null;
       priority?: string;
       assignment_date?: string;
       start_at?: string;
@@ -1913,6 +2081,30 @@ export const api = {
       request<any>('/operations-engine/assignments', {
         method: 'POST',
         body: JSON.stringify(payload),
+      }),
+
+    startAssignmentWork: (id: number, payload?: { start_at?: string; notes?: string }) =>
+      request<any>(`/operations-engine/assignments/${id}/start-work`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+
+    pauseAssignmentWork: (id: number, payload?: { pause_reason?: string; pause_category?: string; pause_at?: string }) =>
+      request<any>(`/operations-engine/assignments/${id}/pause-work`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+
+    resumeAssignmentWork: (id: number, payload?: { resume_at?: string; notes?: string }) =>
+      request<any>(`/operations-engine/assignments/${id}/resume-work`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+
+    cancelAssignmentWork: (id: number, payload?: { reason?: string; cancel_at?: string }) =>
+      request<any>(`/operations-engine/assignments/${id}/cancel-work`, {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
       }),
 
     transferAssignment: (
@@ -2501,6 +2693,7 @@ export const api = {
     createHardwareMapping: (payload: {
       hardware_id: string;
       device_label?: string;
+      device_type?: string;
       employee_id?: number | null;
       operation_id?: number | null;
       product_id?: number | null;
@@ -2532,6 +2725,9 @@ export const api = {
       event_timestamp?: string;
       production_order_id?: number | null;
       event_uid?: string;
+      sequence_number?: number;
+      test_mode?: boolean;
+      enforce_work_cycle?: boolean;
       notes?: string;
     }) =>
       request<any>('/operations-engine/hardware/simulate', {
@@ -2731,6 +2927,342 @@ export const api = {
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
+    },
+
+    phase4: {
+      calculate: (params?: {
+        period?: 'daily' | 'weekly' | 'monthly' | 'shift' | 'custom';
+        start_date?: string;
+        end_date?: string;
+        department_id?: number;
+        employee_id?: number;
+        operation_id?: number;
+        shift_id?: number;
+        team_name?: string;
+        line_name?: string;
+      }) => {
+        const q = new URLSearchParams();
+        if (params?.period) q.set('period', params.period);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        if (params?.team_name) q.set('team_name', params.team_name);
+        if (params?.line_name) q.set('line_name', params.line_name);
+        const qs = q.toString();
+        return request<any>(`/operations-engine/phase4/calculate${qs ? `?${qs}` : ''}`, { method: 'GET' });
+      },
+
+      recalculate: (payload: {
+        period?: 'daily' | 'weekly' | 'monthly' | 'shift' | 'custom';
+        start_date?: string;
+        end_date?: string;
+        department_id?: number;
+        employee_id?: number;
+        operation_id?: number;
+        shift_id?: number;
+        team_name?: string;
+        line_name?: string;
+        notes?: string;
+      }) =>
+        request<any>('/operations-engine/phase4/recalculate', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+      listRuns: (departmentId?: number) =>
+        request<any[]>(`/operations-engine/phase4/runs${departmentId ? `?department_id=${departmentId}` : ''}`, {
+          method: 'GET',
+        }),
+
+      getRun: (runId: number) =>
+        request<any>(`/operations-engine/phase4/runs/${runId}`, { method: 'GET' }),
+
+      listFlags: (params?: { review_status?: string; severity?: string; employee_id?: number; department_id?: number }) => {
+        const q = new URLSearchParams();
+        if (params?.review_status && params.review_status !== 'all') q.set('review_status', params.review_status);
+        if (params?.severity && params.severity !== 'all') q.set('severity', params.severity);
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        const qs = q.toString();
+        return request<any[]>(`/operations-engine/phase4/flags${qs ? `?${qs}` : ''}`, { method: 'GET' });
+      },
+
+      reviewFlag: (flagId: number, payload: { review_status: 'open' | 'acknowledged' | 'corrected' | 'dismissed'; resolution_notes?: string }) =>
+        request<any>(`/operations-engine/phase4/flags/${flagId}/review`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+      reviewSessionPause: (
+        sessionId: number,
+        payload: { pause_index?: number; paused_at?: string; decision: 'approve' | 'reject'; category?: string; review_notes?: string }
+      ) =>
+        request<any>(`/operations-engine/task-sessions/${sessionId}/pause-review`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+      getPolicy: () =>
+        request<any>('/operations-engine/phase4/policy', { method: 'GET' }),
+
+      savePolicy: (payload: any) =>
+        request<any>('/operations-engine/phase4/policy', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }),
+    },
+
+    phase5: {
+      getDashboard: (params?: {
+        period_preset?: string;
+        start_date?: string;
+        end_date?: string;
+        department_id?: number;
+        employee_id?: number;
+        team_name?: string;
+        line_name?: string;
+        operation_id?: number;
+        shift_id?: number;
+        category?: string;
+        search?: string;
+      }) => {
+        const q = new URLSearchParams();
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.team_name) q.set('team_name', params.team_name);
+        if (params?.line_name) q.set('line_name', params.line_name);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        if (params?.category && params.category !== 'all') q.set('category', params.category);
+        if (params?.search) q.set('search', params.search);
+        const qs = q.toString();
+        return request<any>(`/operations-engine/phase5/dashboard${qs ? `?${qs}` : ''}`, { method: 'GET' });
+      },
+
+      getEmployeeDetail: (
+        employeeId: number,
+        params?: {
+          period_preset?: string;
+          start_date?: string;
+          end_date?: string;
+          operation_id?: number;
+          shift_id?: number;
+        }
+      ) => {
+        const q = new URLSearchParams();
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        const qs = q.toString();
+        return request<any>(`/operations-engine/phase5/employees/${employeeId}${qs ? `?${qs}` : ''}`, {
+          method: 'GET',
+        });
+      },
+
+      compareEmployees: (
+        employeeIds: number[],
+        params?: {
+          period_preset?: string;
+          start_date?: string;
+          end_date?: string;
+          operation_id?: number;
+          shift_id?: number;
+        }
+      ) => {
+        const q = new URLSearchParams();
+        q.set('employee_ids', employeeIds.join(','));
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        return request<any>(`/operations-engine/phase5/compare?${q.toString()}`, { method: 'GET' });
+      },
+
+      exportReport: async (
+        format: 'xlsx' | 'csv' | 'pdf',
+        reportType: 'employees' | 'operations' | 'departments' = 'employees',
+        params?: {
+          period_preset?: string;
+          start_date?: string;
+          end_date?: string;
+          department_id?: number;
+          employee_id?: number;
+          team_name?: string;
+          line_name?: string;
+          operation_id?: number;
+          shift_id?: number;
+          category?: string;
+          search?: string;
+        }
+      ) => {
+        const q = new URLSearchParams({ format, report_type: reportType });
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.team_name) q.set('team_name', params.team_name);
+        if (params?.line_name) q.set('line_name', params.line_name);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        if (params?.category && params.category !== 'all') q.set('category', params.category);
+        if (params?.search) q.set('search', params.search);
+
+        const token = getAuthToken();
+        const res = await fetch(buildApiUrl(`/operations-engine/phase5/export?${q.toString()}`), {
+          headers: {
+            'X-Nexora-Device-Id': getClientDeviceId(),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ message: 'Export failed' }));
+          throw new Error(err.message || 'Export failed');
+        }
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `nexora_employee_performance_${reportType}_${new Date().toISOString().slice(0, 10)}.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      },
+    },
+
+    phase6: {
+      getReport: (params?: {
+        report_type?: 'employees' | 'operations' | 'departments' | 'shifts';
+        period_preset?: string;
+        start_date?: string;
+        end_date?: string;
+        department_id?: number;
+        employee_id?: number;
+        team_name?: string;
+        line_name?: string;
+        operation_id?: number;
+        shift_id?: number;
+        category?: string;
+        data_status?: string;
+        search?: string;
+        record_history?: boolean;
+      }) => {
+        const q = new URLSearchParams();
+        if (params?.report_type) q.set('report_type', params.report_type);
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.team_name) q.set('team_name', params.team_name);
+        if (params?.line_name) q.set('line_name', params.line_name);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        if (params?.category && params.category !== 'all') q.set('category', params.category);
+        if (params?.data_status && params.data_status !== 'all') q.set('data_status', params.data_status);
+        if (params?.search) q.set('search', params.search);
+        if (params?.record_history) q.set('record_history', '1');
+        const qs = q.toString();
+        return request<any>(`/operations-engine/phase6/reports${qs ? `?${qs}` : ''}`, { method: 'GET' });
+      },
+
+      exportReport: async (
+        format: 'xlsx' | 'csv' | 'pdf',
+        params?: {
+          report_type?: 'employees' | 'operations' | 'departments' | 'shifts';
+          period_preset?: string;
+          start_date?: string;
+          end_date?: string;
+          department_id?: number;
+          employee_id?: number;
+          team_name?: string;
+          line_name?: string;
+          operation_id?: number;
+          shift_id?: number;
+          category?: string;
+          data_status?: string;
+          search?: string;
+        }
+      ) => {
+        const q = new URLSearchParams({ format });
+        if (params?.report_type) q.set('report_type', params.report_type);
+        if (params?.period_preset) q.set('period_preset', params.period_preset);
+        if (params?.start_date) q.set('start_date', params.start_date);
+        if (params?.end_date) q.set('end_date', params.end_date);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+        if (params?.team_name) q.set('team_name', params.team_name);
+        if (params?.line_name) q.set('line_name', params.line_name);
+        if (params?.operation_id) q.set('operation_id', String(params.operation_id));
+        if (params?.shift_id) q.set('shift_id', String(params.shift_id));
+        if (params?.category && params.category !== 'all') q.set('category', params.category);
+        if (params?.data_status && params.data_status !== 'all') q.set('data_status', params.data_status);
+        if (params?.search) q.set('search', params.search);
+
+        const token = getAuthToken();
+        const res = await fetch(buildApiUrl(`/operations-engine/phase6/reports/export?${q.toString()}`), {
+          headers: {
+            'X-Nexora-Device-Id': getClientDeviceId(),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ message: 'Export failed' }));
+          throw new Error(err.message || 'Export failed');
+        }
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `nexora_performance_report_${params?.report_type || 'employees'}_${new Date().toISOString().slice(0, 10)}.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      },
+
+      logPrint: (payload: {
+        report_type?: 'employees' | 'operations' | 'departments' | 'shifts';
+        period_preset?: string;
+        start_date?: string;
+        end_date?: string;
+        department_id?: number;
+        employee_id?: number;
+        team_name?: string;
+        line_name?: string;
+        operation_id?: number;
+        shift_id?: number;
+        category?: string;
+        data_status?: string;
+        search?: string;
+      }) =>
+        request<any>('/operations-engine/phase6/reports/print-log', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+      getReportHistory: (params?: { report_type?: string; format?: string; department_id?: number }) => {
+        const q = new URLSearchParams();
+        if (params?.report_type && params.report_type !== 'all') q.set('report_type', params.report_type);
+        if (params?.format && params.format !== 'all') q.set('format', params.format);
+        if (params?.department_id) q.set('department_id', String(params.department_id));
+        const qs = q.toString();
+        return request<any[]>(`/operations-engine/phase6/reports/history${qs ? `?${qs}` : ''}`, {
+          method: 'GET',
+        });
+      },
     },
   },
 

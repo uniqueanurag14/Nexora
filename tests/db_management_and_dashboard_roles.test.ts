@@ -316,7 +316,7 @@ describe('Database CLI Lifecycle, Diagnostics, One-Time Super Admin Bootstrap & 
         }
         if (sql.includes('FROM nexora_schema_migrations')) {
           return {
-            rows: NEXORA_MIGRATIONS.slice(0, -2).map((m) => ({
+            rows: NEXORA_MIGRATIONS.filter((m) => m.version < '016_').map((m) => ({
               version: m.version,
               checksum: computeMigrationChecksum(m),
             })),
@@ -335,8 +335,10 @@ describe('Database CLI Lifecycle, Diagnostics, One-Time Super Admin Bootstrap & 
     const report = await runDatabaseDiagnostics(diagPool, NEXORA_MIGRATIONS);
     assert.equal(report.databaseName, 'nexora_diag');
     assert.equal(report.healthy, false);
-    assert.ok(report.migrations.pendingVersions.includes('014_rbac_permissions_and_settings_schema_reconciliation'));
-    assert.ok(report.migrations.pendingVersions.includes('015_comprehensive_schema_parity_and_index_cleanup'));
+    assert.ok(report.migrations.pendingVersions.includes('016_rbac_menus_actions_and_audit'));
+    assert.ok(report.migrations.pendingVersions.includes('017_user_activation_dynamic_access_and_scopes'));
+    assert.ok(report.migrations.pendingVersions.includes('018_department_contact_details_and_auto_codes'));
+    assert.ok(report.migrations.pendingVersions.includes('019_form_fields_role_type_and_reports_to'));
     assert.ok(report.tables.missingTables.includes('system_bootstrap_state'));
     assert.ok(report.columns.missingCriticalColumns.includes('users.failed_login_count'));
     assert.ok(report.columns.missingCriticalColumns.includes('permissions.description'));
@@ -570,6 +572,54 @@ describe('Database CLI Lifecycle, Diagnostics, One-Time Super Admin Bootstrap & 
       });
     };
 
+    const createdRoleCodes: string[] = [];
+    const savedRoleStates = new Map<string, { perms: string[]; menus: string[] }>();
+    const ensureTestRole = (code: string, name: string, permissions: string[], menus: string[]) => {
+      const existing = store.getRoleByCode(code);
+      if (!existing) {
+        store.createRole({ code, name, description: `Test ${name}`, is_system: false, is_active: true }, permissions);
+        createdRoleCodes.push(code);
+      } else {
+        savedRoleStates.set(code, {
+          perms: [...store.getRolePermissions(code)],
+          menus: [...store.getRoleMenus(code)],
+        });
+        store.setRolePermissions(code, permissions);
+      }
+      store.setRoleMenus(code, menus);
+    };
+
+    ensureTestRole(
+      'admin',
+      'Administrator',
+      ['dashboard.view', 'roles.view', 'users.view', 'operations.performance.view', 'operations.quality.view'],
+      ['dashboard', 'roles_permissions', 'users_employees', 'analytics_fair_performance', 'production_quality_inspection']
+    );
+    ensureTestRole(
+      'production_manager',
+      'Production Manager',
+      ['dashboard.view', 'operations.performance.view', 'operations.quality.view', 'operations.readiness.view'],
+      ['dashboard', 'analytics_fair_performance', 'production_quality_inspection', 'production_readiness_wip']
+    );
+    ensureTestRole(
+      'department_supervisor',
+      'Department Supervisor',
+      ['dashboard.view', 'performance.view_department', 'operations.quality.view', 'operations.assignments.manage'],
+      ['dashboard', 'workforce_assign_operations', 'production_quality_inspection']
+    );
+    ensureTestRole(
+      'quality_inspector',
+      'Quality Inspector',
+      ['dashboard.view', 'operations.quality.view', 'operations.quality.inspect'],
+      ['dashboard', 'production_quality_inspection']
+    );
+    ensureTestRole(
+      'user',
+      'Standard User',
+      ['dashboard.view', 'dashboard.notifications.view'],
+      ['dashboard']
+    );
+
     try {
       const rolesToCheck = [
         { role: 'super_admin', expectedPersona: 'super_admin', expectRolesOverview: true, expectSysHealth: true, expectDeptPerf: true, expectQcQueue: true },
@@ -608,6 +658,18 @@ describe('Database CLI Lifecycle, Diagnostics, One-Time Super Admin Bootstrap & 
         }
       }
     } finally {
+      for (const code of createdRoleCodes) {
+        try {
+          store.setRolePermissions(code, []);
+          store.setRoleMenus(code, []);
+          const r = store.getRoleByCode(code);
+          if (r && typeof (store as any).deleteRole === 'function') (store as any).deleteRole(r.id);
+        } catch {}
+      }
+      for (const [code, prev] of savedRoleStates.entries()) {
+        store.setRolePermissions(code, prev.perms);
+        store.setRoleMenus(code, prev.menus);
+      }
       setTestDbProvider(null);
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }

@@ -16,6 +16,7 @@ import {
   PRIORITY_MENU_SPECS,
   buildPrioritizedNavigationTree,
   buildFlattenedMenuCatalog,
+  getAllMenuCatalogEntries,
   isRouteAuthorizedForPermissions,
   resolveDashboardPersona,
 } from '../shared/rbacNavigation';
@@ -40,38 +41,72 @@ test('Logo assets exist in WebP & PNG variants with compact web-optimized file s
   }
 });
 
-test('Priority Menu Sections A–E strictly match items 1–16 order with zero duplicates', () => {
+function collectLeafRoutes(nodes: ReturnType<typeof buildPrioritizedNavigationTree>): string[] {
+  const routes: string[] = [];
+  const walk = (list: typeof nodes) => {
+    for (const item of list) {
+      if (Array.isArray(item.children) && item.children.length > 0) {
+        walk(item.children);
+      } else {
+        routes.push(item.route);
+      }
+    }
+  };
+  walk(nodes);
+  return routes;
+}
+
+test('Priority Menu Sections promote Workforce, Standards, and Performance menus to independent level-1 main menus with zero duplicate keys, IDs, or leaf routes', () => {
   const superAdminTree = buildPrioritizedNavigationTree(
     store.getNavigationMenus(),
     ['*'],
     true
   );
 
-  const corePriorityItems = superAdminTree
-    .filter((item) => item.priority_rank !== undefined)
-    .sort((a, b) => (a.priority_rank ?? 999) - (b.priority_rank ?? 999));
+  const topKeys = superAdminTree.map((i) => i.menu_key);
+  assert.deepEqual(topKeys, [
+    'dashboard',
+    'users_employees',
+    'departments',
+    'roles_permissions',
+    'permissions_catalog',
+    'access_management',
+    'ops_workforce',
+    'ops_production',
+    'ops_analytics',
+    'ops_inventory',
+    'ops_suppliers',
+    'ops_warehouses',
+    'ops_procurement',
+    'settings',
+    'security_center',
+    'my_profile',
+    'change_password',
+  ]);
+  assert.equal(topKeys.includes('ops_supply_chain'), false, 'Operations & Supply Chain parent menu must be removed');
 
-  assert.deepEqual(
-    corePriorityItems.map((i) => ({ rank: i.priority_rank, label: i.label, route: i.route })),
-    [
-      { rank: 1, label: 'Dashboard', route: '/dashboard' },
-      { rank: 2, label: 'Users & Employees', route: '/users' },
-      { rank: 3, label: 'Departments', route: '/administration/departments' },
-      { rank: 4, label: 'Roles & Permissions', route: '/roles' },
-      { rank: 5, label: 'Permissions Catalog', route: '/permissions' },
-      { rank: 6, label: 'Access Management', route: '/access-management' },
-      { rank: 7, label: 'Performance Employee Registration', route: '/workforce/performance/registration' },
-      { rank: 8, label: 'Assign Operations', route: '/workforce/operations-engine/assignments' },
-      { rank: 9, label: 'Live Workforce Performance', route: '/workforce/performance/live' },
-      { rank: 10, label: 'Quality Inspection', route: '/workforce/operations-engine/quality' },
-      { rank: 11, label: 'Production Readiness & WIP', route: '/workforce/operations-engine/readiness' },
-      { rank: 12, label: 'Fair Performance & Reports', route: '/workforce/operations-engine' },
-      { rank: 13, label: 'Best Employee & Rewards', route: '/workforce/operations-engine/rewards' },
-      { rank: 14, label: 'Forecasting & Bottlenecks', route: '/workforce/operations-engine/forecasting' },
-      { rank: 15, label: 'Settings', route: '/settings/general' },
-      { rank: 16, label: 'Security & Audit Logs', route: '/security-center' },
-    ]
-  );
+  for (const key of [
+    'ops_workforce',
+    'ops_production',
+    'ops_analytics',
+    'ops_inventory',
+    'ops_suppliers',
+    'ops_warehouses',
+    'ops_procurement',
+  ]) {
+    const node = superAdminTree.find((i) => i.menu_key === key);
+    assert.ok(node, `Expected top-level menu ${key}`);
+    assert.equal(node.level, 1, `${key} must be level 1`);
+    assert.ok(Array.isArray(node.children) && node.children.length > 0, `${key} must contain level-2 child pages`);
+    assert.ok(node.children.every((child) => child.level === 2), `${key} children must be level 2`);
+  }
+
+  const catalog = getAllMenuCatalogEntries();
+  const seenKeys = new Set<string>();
+  for (const entry of catalog) {
+    assert.equal(seenKeys.has(entry.menu_key), false, `Duplicate menu_key ${entry.menu_key}`);
+    seenKeys.add(entry.menu_key);
+  }
 
   const flat = buildFlattenedMenuCatalog();
   const seenIds = new Set<number>();
@@ -80,43 +115,70 @@ test('Priority Menu Sections A–E strictly match items 1–16 order with zero d
     seenIds.add(m.id);
   }
 
-  const topRoutes = superAdminTree.map((item) => item.route);
-  assert.equal(new Set(topRoutes).size, topRoutes.length, 'Top-level sidebar routes must be unique');
+  const leafRoutes = collectLeafRoutes(superAdminTree);
+  assert.equal(new Set(leafRoutes).size, leafRoutes.length, 'Leaf sidebar routes must be unique');
 });
 
-test('Role-based navigation strictly isolates admin menus across Super Admin, Manager, Supervisor, QC Inspector & Employee', () => {
+test('Role-based navigation strictly isolates admin menus and enforces deny-by-default & menu assignment', () => {
   const allMenus = store.getNavigationMenus();
 
-  const qcPerms = store.getRolePermissions('quality_inspector');
-  const qcTree = buildPrioritizedNavigationTree(allMenus, qcPerms, false);
-  const qcRoutes = qcTree.map((m) => m.route);
-  assert.ok(qcRoutes.includes('/dashboard'), 'QC Inspector should see Dashboard');
-  assert.ok(qcRoutes.includes('/workforce/operations-engine/quality'), 'QC Inspector should see Quality Inspection');
-  assert.equal(qcRoutes.includes('/roles'), false, 'QC Inspector must NOT see Roles & Permissions');
-  assert.equal(qcRoutes.includes('/access-management'), false, 'QC Inspector must NOT see Access Management');
-  assert.equal(qcRoutes.includes('/settings/general'), false, 'QC Inspector must NOT see Settings');
-  assert.equal(qcRoutes.includes('/security-center'), false, 'QC Inspector must NOT see Security & Audit Logs');
+  // Unassigned user (0 active roles) -> ONLY My Account items
+  const unassignedTree = buildPrioritizedNavigationTree(allMenus, [], false, {
+    hasActiveRole: false,
+    assignedMenuKeys: [],
+  });
+  assert.deepEqual(collectLeafRoutes(unassignedTree), ['/profile', '/change-password']);
 
-  const supPerms = store.getRolePermissions('department_supervisor');
-  const supTree = buildPrioritizedNavigationTree(allMenus, supPerms, false);
-  const supRoutes = supTree.map((m) => m.route);
+  // Permission without assigned menu -> hidden
+  const noMenuTree = buildPrioritizedNavigationTree(allMenus, ['dashboard.view', 'roles.view'], false, {
+    hasActiveRole: true,
+    assignedMenuKeys: [],
+  });
+  assert.deepEqual(collectLeafRoutes(noMenuTree), ['/profile', '/change-password']);
+
+  const opsPerms = ['dashboard.view', 'operations.view', 'operations.standard_time.manage'];
+  const opsTree = buildPrioritizedNavigationTree(allMenus, opsPerms, false, {
+    hasActiveRole: true,
+    assignedMenuKeys: ['dashboard', 'production_operations_bom', 'production_quality_inspection'],
+  });
+  const opsRoutes = collectLeafRoutes(opsTree);
+  assert.ok(opsRoutes.includes('/dashboard'), 'Ops user should see Dashboard');
+  assert.ok(opsRoutes.includes('/workforce/operations-engine/operations'), 'Ops user should see Operation & Standard Time Management');
+  assert.equal(opsRoutes.includes('/workforce/operations-engine/quality'), false, 'Quality Inspection menu must be removed');
+  assert.equal(opsRoutes.includes('/roles'), false, 'Ops user must NOT see Roles & Permissions');
+  assert.equal(opsRoutes.includes('/access-management'), false, 'Ops user must NOT see Access Management');
+  assert.equal(opsRoutes.includes('/settings/general'), false, 'Ops user must NOT see Settings');
+  assert.equal(opsRoutes.includes('/security-center'), false, 'Ops user must NOT see Security & Audit Logs');
+
+  const supPerms = ['dashboard.view', 'operations.assignments.manage', 'performance.view_department'];
+  const supTree = buildPrioritizedNavigationTree(allMenus, supPerms, false, {
+    hasActiveRole: true,
+    assignedMenuKeys: ['dashboard', 'workforce_assign_operations', 'workforce_live_performance'],
+  });
+  const supRoutes = collectLeafRoutes(supTree);
   assert.ok(supRoutes.includes('/dashboard'));
   assert.ok(supRoutes.includes('/workforce/operations-engine/assignments'), 'Supervisor can assign operations');
   assert.ok(supRoutes.includes('/workforce/performance/live'), 'Supervisor can view Live Workforce Performance');
   assert.equal(supRoutes.includes('/roles'), false, 'Supervisor must NOT see Roles & Permissions');
   assert.equal(supRoutes.includes('/settings/general'), false, 'Supervisor must NOT see Settings');
 
-  const mgrPerms = store.getRolePermissions('production_manager');
-  const mgrTree = buildPrioritizedNavigationTree(allMenus, mgrPerms, false);
-  const mgrRoutes = mgrTree.map((m) => m.route);
-  assert.ok(mgrRoutes.includes('/workforce/operations-engine/readiness'));
+  const mgrPerms = ['dashboard.view', 'operations.forecasts.view', 'operations.rewards.view'];
+  const mgrTree = buildPrioritizedNavigationTree(allMenus, mgrPerms, false, {
+    hasActiveRole: true,
+    assignedMenuKeys: ['dashboard', 'production_readiness_wip', 'analytics_forecasting_bottlenecks', 'analytics_best_employee_rewards'],
+  });
+  const mgrRoutes = collectLeafRoutes(mgrTree);
+  assert.equal(mgrRoutes.includes('/workforce/operations-engine/readiness'), false, 'Readiness & WIP menu must be removed');
   assert.ok(mgrRoutes.includes('/workforce/operations-engine/forecasting'));
   assert.ok(mgrRoutes.includes('/workforce/operations-engine/rewards'));
   assert.equal(mgrRoutes.includes('/access-management'), false, 'Production Manager must NOT see Access Management');
 
-  const empPerms = store.getRolePermissions('user');
-  const empTree = buildPrioritizedNavigationTree(allMenus, empPerms, false);
-  const empRoutes = empTree.map((m) => m.route);
+  const empPerms = ['dashboard.view'];
+  const empTree = buildPrioritizedNavigationTree(allMenus, empPerms, false, {
+    hasActiveRole: true,
+    assignedMenuKeys: ['dashboard'],
+  });
+  const empRoutes = collectLeafRoutes(empTree);
   assert.ok(empRoutes.includes('/dashboard'));
   assert.ok(empRoutes.includes('/profile'));
   assert.ok(empRoutes.includes('/change-password'));
@@ -126,31 +188,39 @@ test('Role-based navigation strictly isolates admin menus across Super Admin, Ma
   assert.equal(empRoutes.includes('/workforce/operations-engine/quality'), false, 'Employee must NOT see Quality Inspection');
 });
 
-test('Direct-URL route guard blocks unauthorized access and permits authorized routes', () => {
-  const empPerms = new Set(store.getRolePermissions('user'));
+test('Direct-URL route guard blocks unauthorized access, unassigned roles, and missing menu assignments', () => {
+  const empPerms = new Set(['dashboard.view']);
   const empCheck = (codes: string[]) => codes.some((c) => empPerms.has(c));
 
-  assert.equal(isRouteAuthorizedForPermissions('/dashboard', empCheck), true);
-  assert.equal(isRouteAuthorizedForPermissions('/profile', empCheck), true);
-  assert.equal(isRouteAuthorizedForPermissions('/users', empCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/roles', empCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/access-management', empCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/security-center', empCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/settings/general', empCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/quality', empCheck), false);
+  assert.equal(isRouteAuthorizedForPermissions('/dashboard', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), true);
+  assert.equal(isRouteAuthorizedForPermissions('/dashboard', empCheck, { hasActiveRole: true, assignedMenuKeys: [] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/dashboard', empCheck, { hasActiveRole: false, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/profile', () => false, { hasActiveRole: false, assignedMenuKeys: [] }), true);
+  assert.equal(isRouteAuthorizedForPermissions('/change-password', () => false, { hasActiveRole: false, assignedMenuKeys: [] }), true);
+  assert.equal(isRouteAuthorizedForPermissions('/users', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/roles', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/access-management', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/security-center', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/settings/general', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/quality', empCheck, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/unknown/secret-route', () => true, { hasActiveRole: true, assignedMenuKeys: ['dashboard'] }), false);
 
-  const qcPerms = new Set(store.getRolePermissions('quality_inspector'));
-  const qcCheck = (codes: string[]) => codes.some((c) => qcPerms.has(c));
-  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/quality', qcCheck), true);
-  assert.equal(isRouteAuthorizedForPermissions('/roles', qcCheck), false);
-  assert.equal(isRouteAuthorizedForPermissions('/settings/general', qcCheck), false);
+  const opsPerms = new Set(['dashboard.view', 'operations.view', 'operations.standard_time.manage']);
+  const opsCheck = (codes: string[]) => codes.some((c) => opsPerms.has(c));
+  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/operations', opsCheck, { hasActiveRole: true, assignedMenuKeys: ['production_operations_bom'] }), true);
+  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/quality', () => true, { hasActiveRole: true, assignedMenuKeys: ['production_quality_inspection'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/workforce/operations-engine/readiness', () => true, { hasActiveRole: true, assignedMenuKeys: ['production_readiness_wip'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/products', () => true, { hasActiveRole: true, assignedMenuKeys: ['production_products'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/production', () => true, { hasActiveRole: true, assignedMenuKeys: ['production_work_orders'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/roles', opsCheck, { hasActiveRole: true, assignedMenuKeys: ['production_operations_bom'] }), false);
+  assert.equal(isRouteAuthorizedForPermissions('/settings/general', opsCheck, { hasActiveRole: true, assignedMenuKeys: ['production_operations_bom'] }), false);
 
   const superCheck = () => true;
-  assert.equal(isRouteAuthorizedForPermissions('/access-management', superCheck), true);
-  assert.equal(isRouteAuthorizedForPermissions('/security-center', superCheck), true);
+  assert.equal(isRouteAuthorizedForPermissions('/access-management', superCheck, { isSuperAdmin: true }), true);
+  assert.equal(isRouteAuthorizedForPermissions('/security-center', superCheck, { isSuperAdmin: true }), true);
 });
 
-test('Dashboard Persona resolution maps all 6 enterprise roles accurately', () => {
+test('Dashboard Persona resolution maps all 6 enterprise roles accurately and preserves full ERP menu catalog', () => {
   assert.equal(resolveDashboardPersona('super_admin').persona, 'super_admin');
   assert.equal(resolveDashboardPersona('admin').persona, 'admin');
   assert.equal(resolveDashboardPersona('production_manager').persona, 'manager');
@@ -158,7 +228,8 @@ test('Dashboard Persona resolution maps all 6 enterprise roles accurately', () =
   assert.equal(resolveDashboardPersona('quality_inspector').persona, 'quality_inspector');
   assert.equal(resolveDashboardPersona('user').persona, 'employee');
 
-  assert.ok(PRIORITY_MENU_SPECS.length >= 20, 'PRIORITY_MENU_SPECS preserves primary + ERP modules');
+  assert.ok(PRIORITY_MENU_SPECS.length >= 10, 'PRIORITY_MENU_SPECS defines top-level sections');
+  assert.ok(getAllMenuCatalogEntries().length >= 50, 'Full hierarchical ERP menu catalog preserves primary + nested modules');
 });
 
 test('HTTP API /api/dashboard/widgets & /api/navigation/menu respond 200 without crashing and enforce 403 on admin routes', async () => {
@@ -246,6 +317,25 @@ test('HTTP API /api/dashboard/widgets & /api/navigation/menu respond 200 without
     assert.equal(itemsRes.status, 200);
 
     // Verify quality_inspector role isolation via live HTTP token
+    const qcRoleExisted = Boolean(store.getRoleByCode('quality_inspector'));
+    const prevQcPerms = qcRoleExisted ? [...store.getRolePermissions('quality_inspector')] : [];
+    const prevQcMenus = qcRoleExisted ? [...store.getRoleMenus('quality_inspector')] : [];
+    if (!qcRoleExisted) {
+      store.createRole(
+        {
+          code: 'quality_inspector',
+          name: 'Quality Inspector',
+          description: 'Test QC role',
+          is_system: false,
+          is_active: true,
+        },
+        ['dashboard.view', 'operations.quality.view', 'operations.quality.inspect']
+      );
+    } else {
+      store.setRolePermissions('quality_inspector', ['dashboard.view', 'operations.quality.view', 'operations.quality.inspect']);
+    }
+    store.setRoleMenus('quality_inspector', ['dashboard', 'production_quality_inspection']);
+
     const qcEmail = `qc_test_${Date.now()}@nexora.local`;
     const qcUser = store.createUser({
       first_name: 'Quality',
@@ -253,6 +343,7 @@ test('HTTP API /api/dashboard/widgets & /api/navigation/menu respond 200 without
       email: qcEmail,
       username: `qc_${Date.now()}`,
       role: 'quality_inspector',
+      roles: ['quality_inspector'],
       password_hash: 'unused',
       is_active: true,
       is_verified: true,
@@ -301,6 +392,16 @@ test('HTTP API /api/dashboard/widgets & /api/navigation/menu respond 200 without
       headers: { Authorization: `Bearer ${qcToken}` },
     });
     assert.equal(qcRolesRes.status, 403);
+
+    if (qcRoleExisted) {
+      store.setRolePermissions('quality_inspector', prevQcPerms);
+      store.setRoleMenus('quality_inspector', prevQcMenus);
+    } else {
+      store.setRolePermissions('quality_inspector', []);
+      store.setRoleMenus('quality_inspector', []);
+      const r = store.getRoleByCode('quality_inspector');
+      if (r) store.deleteRole(r.id);
+    }
   } finally {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }

@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Building2, Plus, Mail, Phone, MapPin, Search, Edit2, Trash2 } from 'lucide-react';
 import { Supplier } from '../types';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmDialogContext';
 
 export const SupplierManagementPage: React.FC = () => {
+  const { notify } = useAuth();
+  const { confirm } = useConfirm();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,17 +97,27 @@ export const SupplierManagementPage: React.FC = () => {
       setShowModal(false);
       await loadSuppliers();
     } catch (err: any) {
-      alert(err.message || 'Failed to save supplier');
+      notify('error', err.message || 'Failed to save supplier.');
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm('Are you sure you want to remove this supplier record?')) return;
+    const target = suppliers.find((s) => s.id === id);
+    const confirmed = await confirm({
+      title: 'Delete Supplier?',
+      message: `Are you sure you want to delete ${target ? `"${target.name}"` : 'this supplier record'}?`,
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await api.deleteSupplier(id);
+      notify('success', 'Supplier deleted successfully.');
       await loadSuppliers();
     } catch (err: any) {
-      alert(err.message || 'Cannot delete supplier with active items or reorders');
+      notify('error', err.message || 'Cannot delete supplier with active items or reorders.');
     }
   };
 
@@ -237,7 +251,7 @@ export const SupplierManagementPage: React.FC = () => {
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 dark:bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+          <div className="bg-slate-900 dark:bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-indigo-400" />

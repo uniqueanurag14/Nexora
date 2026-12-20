@@ -1,0 +1,873 @@
+# NEXORA – User Activation, Authentication, Role Management, Stitching Supervisor & Dynamic Access Control
+
+## PROJECT INSTRUCTIONS
+
+Work on the existing NEXORA application and preserve all existing working functionality.
+
+Do not rebuild the application, replace its existing architecture or create duplicate modules.
+
+Before making changes, inspect the existing application to understand:
+- User and Employee Management.
+- Login and logout.
+- Database and existing saved information.
+- Role and Menu Permission Management.
+- Permissions Catalog & Directory.
+- Department Management.
+- Dashboard and navigation.
+- Assign Operations.
+- Live Workforce Performance.
+- Quality Inspection.
+- Production Readiness & WIP.
+- Existing email configuration.
+
+Reuse existing functionality wherever possible.
+
+### Application design and language requirements
+
+1. Use simple, professional and easy-to-understand language.
+2. Show a small description below each menu and page title, explaining what the page does.
+3. Never display internal page addresses, technical names or database information on application screens.
+4. Use clear button names, meaningful messages and simple notifications.
+5. Maintain the existing NEXORA design and responsive layout.
+6. Avoid unnecessarily complicated pages and unnecessary features.
+7. Show information and actions according to the user's actual permissions.
+
+---
+
+# 1. USER CREATION AND ACCOUNT ACTIVATION
+
+## 1.1 When Super Admin Creates a User
+
+When Super Admin creates a new user through the existing User & Employee Management module:
+
+1. Save the user's information in the existing PostgreSQL database.
+2. Set the initial account status to **Pending Activation**.
+3. Send an email to the user's registered email address.
+4. Include a secure password setup and account activation link in the email.
+5. Do not allow the user to log in before successful activation.
+6. Do not send passwords through email.
+7. Do not automatically assign roles, departments or permissions unless Super Admin explicitly selects them during user creation.
+
+## 1.2 Activation Email
+
+The email should contain:
+
+- NEXORA name and branding.
+- Welcome message.
+- Registered email address.
+- Set Password & Activate Account link.
+- Activation link expiry information.
+- Instructions to contact the administrator if the user did not request the account.
+
+Use the existing email configuration.
+
+If email settings are missing, identify the required settings and report them. Never show that an email was successfully sent unless delivery has actually been confirmed.
+
+## 1.3 Password Setup and Account Activation
+
+When the user opens the activation link:
+
+1. Open the NEXORA Password Setup screen.
+2. Check that the activation link is valid, unused and not expired.
+3. Allow the user to enter a new password.
+4. Ask the user to confirm the password.
+5. Check that both passwords match.
+6. Apply the existing password security requirements.
+7. Save the password securely.
+8. Mark the activation link as used.
+9. Change the account status from Pending Activation to Active only after successful password setup.
+10. Display:
+
+   **Your account has been activated successfully. You can now log in.**
+
+11. Redirect the user to the Login page.
+
+**Important:** Sending an email or opening the activation link must not activate an account. Activation happens only after successful password setup.
+
+## 1.4 Account Status
+
+Maintain these account statuses:
+
+| Status | Meaning |
+|---|---|
+| Pending Activation | User created but password not yet set |
+| Active | User successfully activated the account |
+| Disabled | Account disabled by an authorized administrator |
+| Locked | Account temporarily locked |
+
+Only Active users can log in.
+
+## 1.5 Super Admin Account Management
+
+Super Admin should be able to:
+
+- View account activation status.
+- Identify users waiting for activation.
+- View Active, Disabled and Locked accounts.
+- Resend activation emails.
+- Generate replacement activation links.
+- View account activation dates.
+- Disable or enable accounts according to existing permissions.
+
+Previous activation links must become invalid when a replacement link is generated.
+
+## 1.6 Account Security
+
+- Activation links must be secure and usable only once.
+- Links must expire after a configurable period.
+- Save activation tokens securely in the database.
+- Do not expose passwords or activation tokens.
+- Prevent expired or reused links from activating accounts.
+- Apply limits to repeated activation email requests.
+- Prevent Pending Activation, Disabled and Locked users from logging in.
+
+---
+
+# 2. LOGIN, AUTHENTICATION AND DASHBOARD REDIRECTION
+
+## 2.1 Login Process
+
+When a user logs in successfully:
+
+1. Check that their account is Active.
+2. Identify their assigned role.
+3. Identify their assigned department, team and employee scope, where applicable.
+4. Check their assigned menus and permissions.
+5. Redirect them to their own Dashboard or permitted landing page.
+
+Every user should see information according to their responsibilities and actual permissions.
+
+Examples:
+
+| User | Expected Dashboard |
+|---|---|
+| Super Admin | Administrative and overall operational Dashboard |
+| Admin | Dashboard for assigned management and operations |
+| Stitching Supervisor | Stitching Department Dashboard, when assigned |
+| Cutting Supervisor | Cutting Department Dashboard, when assigned |
+| Technical Staff | Dashboard based on assigned responsibilities |
+| Standard User | Dashboard based on assigned permissions |
+
+These are examples, not automatic permission assignments.
+
+If a user has no assigned Dashboard or permitted landing page, display a clear message asking them to contact the administrator. Do not grant additional permissions automatically.
+
+## 2.2 Login and Application Security
+
+- No unauthenticated person should access protected application pages.
+- Redirect users who are not logged in to the Login page.
+- Prevent access to protected pages through manually entered addresses.
+- Apply the same restrictions when the application requests or saves information.
+- Prevent access to other departments' information.
+- After logout, prevent users from returning to protected information through browser history.
+- Expired or invalid login sessions must no longer work.
+- Show a clear Access Denied message when a logged-in user does not have permission.
+- Preserve the existing NEXORA login and session management functionality.
+
+---
+
+# 3. STITCHING SUPERVISOR – ROLE DEFINITION
+
+## 3.1 Role Details
+
+Use the existing Role & Menu Permission Management system to create or manage this role.
+
+| Field | Value |
+|---|---|
+| Role Name | Stitching Supervisor |
+| Department | Stitching |
+| Role Type | Department Supervisor |
+| Reports To | Production Manager |
+| Normal Work Scope | Stitching operations |
+| Administrative Access | None by default |
+
+Do not automatically assign the role to any user.
+
+Super Admin/Admin will manually assign the role and permissions.
+
+## 3.2 Purpose of the Role
+
+The Stitching Supervisor is responsible for managing daily stitching-floor operations, allocating work, monitoring employees, tracking production, checking quality and identifying operational delays.
+
+The role describes the employee's responsibilities. It does not automatically grant access to every NEXORA feature.
+
+## 3.3 Responsibilities
+
+| Area | Responsibility |
+|---|---|
+| Work Allocation | Assign stitching tasks to employees |
+| Production | Monitor daily production targets |
+| Workforce | Monitor employee availability and workload |
+| Performance | Track employee productivity |
+| Quality | Monitor stitching defects and rework |
+| Operations | Ensure smooth production flow |
+| Bottlenecks | Identify delays and workload imbalance |
+| Reporting | Prepare daily stitching reports |
+| Training | Identify employees requiring additional training |
+| Escalation | Report machine, material and quality issues to management |
+
+The Supervisor normally manages stitching operators, helpers and trainees and reports to the Production Manager or Stitching Department Manager.
+
+---
+
+# 4. STITCHING SUPERVISOR DASHBOARD
+
+## 4.1 Dashboard Information
+
+When Super Admin assigns Dashboard access, the Stitching Supervisor should see stitching-related information such as:
+
+1. Total assigned employees.
+2. Active employees.
+3. Today's production target.
+4. Completed production.
+5. Remaining production.
+6. Production target achievement.
+7. Employee-wise productivity.
+8. Live employee activity.
+9. Operation-wise production progress.
+10. Quality defects and rework.
+11. Pending stitching work.
+12. Delayed operations.
+13. Daily production summary.
+
+## 4.2 Dashboard Behaviour
+
+- Display actual information saved in the database.
+- Do not use hardcoded figures or dummy business records.
+- Show Stitching Department information only when the user has the necessary department access.
+- Display only widgets corresponding to assigned permissions.
+- If the user does not have Live Workforce Performance permission, do not display its restricted information.
+- If the user does not have Quality Inspection permission, do not display restricted quality information.
+- Show useful alerts and notifications for assigned responsibilities.
+- Keep the Dashboard simple, professional and easy to understand.
+
+---
+
+# 5. RESPONSIBILITIES AND AVAILABLE OPERATIONAL MENUS
+
+The following are the recommended operational menus for a Stitching Supervisor. They are a list of available permissions, not automatic access grants.
+
+| Menu | Purpose |
+|---|---|
+| Dashboard | View assigned department performance and daily activities |
+| Assign Operations | Allocate work and monitor employee assignments |
+| Live Workforce Performance | Monitor employee activity and productivity |
+| Quality Inspection | Record and monitor stitching quality |
+| Production Readiness & WIP | Monitor production readiness and pending work |
+| My Account | Manage personal account information |
+
+Super Admin must decide which of these menus each individual Stitching Supervisor can access.
+
+## 5.1 Assign Operations
+
+When assigned by Super Admin, the Supervisor may receive the following permissions:
+
+- View stitching employees.
+- View available stitching operations.
+- Assign stitching work.
+- Change permitted assignments.
+- View assigned and pending tasks.
+- View completed operations.
+- Monitor employee task progress.
+- View operation-wise production status.
+
+Employee selection must be restricted to the department, team or employees assigned by Super Admin.
+
+## 5.2 Live Workforce Performance
+
+When assigned by Super Admin, the Supervisor may receive permission to:
+
+- View employee activity.
+- View employee button activity.
+- Monitor completed tasks.
+- View productivity and task timings.
+- Identify low productivity.
+- Identify inactive employees.
+- Monitor delayed operations.
+- View department performance reports.
+
+Hardware registration, hardware configuration and Test Hardware Button must remain separately controlled administrative functions.
+
+## 5.3 Quality Inspection
+
+When assigned by Super Admin, the Supervisor may receive permission to:
+
+- View inspection records.
+- Create new inspection records.
+- Edit permitted inspections.
+- Record defects.
+- Record rework.
+- Monitor quality issues.
+- View quality summaries.
+
+The ability to edit, approve, close, reopen, export or delete inspections must be separately assigned.
+
+Closed inspection history must not be deleted by default.
+
+## 5.4 Production Readiness & WIP
+
+When assigned by Super Admin, the Supervisor may receive permission to:
+
+- View production readiness.
+- Monitor work in progress.
+- View pending stitching operations.
+- Update permitted production status.
+- Track production completion.
+- Identify production delays.
+
+The ability to create, edit, approve, close or delete production records must be separately assigned.
+
+---
+
+# 6. MOST IMPORTANT – DYNAMIC PERMISSIONS CONTROLLED BY SUPER ADMIN
+
+## 6.1 No Automatic Permissions Based on Role Name
+
+This is a mandatory requirement.
+
+**Do not automatically grant access simply because a user has the Stitching Supervisor role.**
+
+The role identifies the user's job responsibility. Super Admin decides what the individual user can actually access.
+
+Two users with the same role may have completely different permissions.
+
+For example:
+
+- One Stitching Supervisor may access only Dashboard and Assign Operations.
+- Another may access Quality Inspection and Live Workforce Performance.
+- Another may access all assigned stitching operational menus but only have view permissions on some of them.
+
+All access must follow the actual assignments made by Super Admin.
+
+## 6.2 What Super Admin Must Be Able to Assign
+
+Super Admin should control access at five levels.
+
+**A. Role Assignment**
+
+Super Admin can assign, change or remove the user's role using the existing system.
+
+**B. Menu Assignment**
+
+Super Admin selects which menus the individual user can open.
+
+**C. Page and Submenu Assignment**
+
+Where a menu has multiple pages or submenus, Super Admin decides which ones are available.
+
+**D. Action Permissions**
+
+For each permitted page, Super Admin separately decides which actions the user can perform.
+
+**E. Department and Employee Scope**
+
+Super Admin decides which departments, teams, employees and operational records the user can access.
+
+Only functions supported by the existing permission system should be extended where necessary. Do not create an unnecessary duplicate permission structure.
+
+---
+
+# 7. INDIVIDUAL ACTION PERMISSIONS
+
+Super Admin must be able to control each applicable action separately.
+
+| Action | Meaning |
+|---|---|
+| View | Open and see information |
+| Create / Add New | Add a new record |
+| Edit | Change an existing record |
+| Update | Save permitted changes |
+| Delete | Remove a record |
+| Disable / Enable | Change a record's active status |
+| Approve | Approve a record |
+| Reject | Reject a record |
+| Close | Close an operation or inspection |
+| Reopen | Reopen a closed record |
+| Export | Export information |
+| Print | Print permitted information |
+
+Not every action needs to be available on every page.
+
+Do not automatically give all actions when a menu is assigned.
+
+### Example: Quality Inspection Permissions
+
+| Action | Assigned by Super Admin |
+|---|---|
+| View | Yes |
+| Create | Yes |
+| Edit | Yes |
+| Update | Yes |
+| Delete | No |
+| Approve | No |
+| Export | No |
+
+Expected result: The Supervisor can view, create and edit permitted stitching inspections but cannot delete, approve or export them.
+
+---
+
+# 8. EXAMPLES – HOW DIFFERENT STITCHING SUPERVISORS SHOULD WORK
+
+These examples demonstrate how Super Admin's assignments determine actual access. They are sample configurations, not fixed permissions.
+
+## Example A – Limited Stitching Supervisor
+
+Super Admin assigns:
+
+| Menu | Assigned Permissions |
+|---|---|
+| Dashboard | View |
+| Assign Operations | View, Create |
+| Live Workforce Performance | Not Assigned |
+| Quality Inspection | Not Assigned |
+| Production Readiness & WIP | Not Assigned |
+| My Account | View, Edit Own Profile |
+
+Expected result:
+
+The Supervisor can open the Dashboard and Assign Operations.
+
+They can view and create permitted assignments but cannot access Live Workforce Performance, Quality Inspection or Production Readiness & WIP.
+
+## Example B – Quality-Focused Stitching Supervisor
+
+Super Admin assigns:
+
+| Menu | Assigned Permissions |
+|---|---|
+| Dashboard | View |
+| Assign Operations | Not Assigned |
+| Live Workforce Performance | View |
+| Quality Inspection | View, Create, Edit |
+| Production Readiness & WIP | Not Assigned |
+| My Account | View, Edit Own Profile |
+
+Expected result:
+
+The Supervisor can monitor permitted employee performance and manage permitted stitching inspection records.
+
+They cannot access Assign Operations or Production Readiness & WIP.
+
+They cannot delete or approve inspection records because those actions were not assigned.
+
+## Example C – Full Operational Stitching Supervisor
+
+Super Admin assigns:
+
+| Menu | Assigned Permissions |
+|---|---|
+| Dashboard | View |
+| Assign Operations | View, Create, Edit |
+| Live Workforce Performance | View |
+| Quality Inspection | View, Create, Edit |
+| Production Readiness & WIP | View, Update |
+| My Account | View, Edit Own Profile |
+
+Expected result:
+
+The Supervisor can perform the listed stitching operational activities.
+
+They cannot automatically access employee administration, role management, hardware configuration or other administrative functions.
+
+## Expected System Behaviour
+
+The system must support all three configurations without changing application code each time.
+
+Super Admin should be able to change permissions through the existing permission management screen.
+
+---
+
+# 9. DEPARTMENT, TEAM AND EMPLOYEE RESTRICTIONS
+
+## 9.1 Data Access Assignment
+
+Super Admin must be able to assign the user's permitted information scope, where supported by the existing application.
+
+Examples:
+
+- Entire Stitching Department.
+- Selected stitching team.
+- Selected stitching line.
+- Selected employees.
+- Specific stitching operations.
+
+## 9.2 Expected Behaviour
+
+Suppose Super Admin assigns:
+
+- Role: Stitching Supervisor.
+- Department: Stitching.
+- Team: Stitching Team A.
+- Employee Scope: Team A employees.
+- Menu: Assign Operations.
+- Actions: View, Create and Edit.
+
+The Supervisor can assign work to Team A employees only.
+
+They cannot access Team B employees, Cutting Department employees, Finishing Department employees or Packing Department employees unless those scopes are separately assigned.
+
+Changing employee IDs, record numbers or department selections must not bypass these restrictions.
+
+---
+
+# 10. RESTRICTED ADMINISTRATIVE FUNCTIONS
+
+These functions must not automatically be included in the Stitching Supervisor role:
+
+| Menu / Function | Default Access |
+|---|---|
+| User & Employee Management | Not Assigned |
+| Department Management | Not Assigned |
+| Role & Menu Permission Management | Not Assigned |
+| Permissions Catalog & Directory | Not Assigned |
+| Performance Employee Registration | Not Assigned |
+| Fair Performance & Reports | Not Assigned |
+| Best Employee & Rewards | Not Assigned |
+| Forecasting & Bottlenecks | Not Assigned |
+| System Administration | Restricted |
+| Test Hardware Button | Restricted |
+| Hardware Configuration | Restricted |
+| Database Management | Restricted |
+| System Security Settings | Restricted |
+
+The first group consists of menus that are not automatically available to the Supervisor. Super Admin may assign permitted functions only where the existing access rules allow it.
+
+Functions designated Super Admin-only must remain Super Admin-only and must never be granted to an ordinary Supervisor.
+
+For example, a Supervisor might be allowed to view selected workforce performance reports if Super Admin assigns the permission, but cannot change system-wide performance settings.
+
+---
+
+# 11. HOW PERMISSION CHANGES SHOULD WORK
+
+Permission changes made by Super Admin must take effect without requiring code changes or manual database editing.
+
+Examples:
+
+1. When Super Admin removes Assign Operations, the user must lose access to the menu and its actions.
+2. When Super Admin removes Create from Quality Inspection, the user can still view inspection records but cannot create new ones.
+3. When Super Admin assigns Live Workforce Performance, the menu becomes available according to its other assigned restrictions.
+4. When Super Admin changes the user's department or employee scope, access to records must follow the new assignment.
+5. When Super Admin disables an account, the user must lose application access.
+6. When Super Admin removes the user's role, permissions obtained through that role must stop applying, unless separately granted through another valid assignment.
+7. When an action is removed, an already-open page must not allow the action to continue.
+
+Do not cache permissions in a way that allows users to continue using removed permissions.
+
+---
+
+# 12. SUPER ADMIN PERMISSION MANAGEMENT SCREEN
+
+Use the existing Role & Menu Permission Management and Permissions Catalog & Directory.
+
+Super Admin should be able to select an individual user and manage:
+
+- User Name.
+- Assigned Role.
+- Assigned Department.
+- Assigned Team or Line.
+- Selected Employees, where supported.
+- Assigned Menus.
+- Assigned Submenus and Pages.
+- Individual Action Permissions.
+- Account Status.
+
+Show clear permission labels:
+
+- Assigned.
+- Not Assigned.
+- View Only.
+- Create Allowed.
+- Edit Allowed.
+- Delete Allowed.
+- Approval Allowed.
+
+Super Admin should be able to save, update and remove assignments.
+
+Show a small description below menu and action names to explain their purpose.
+
+Do not display technical permission codes or internal page addresses to users.
+
+---
+
+# 13. STITCHING SUPERVISOR PERFORMANCE EVALUATION
+
+Use the following proposed performance measures:
+
+| Performance Area | Weight |
+|---|---:|
+| Production Target Achievement | 30% |
+| Stitching Quality | 25% |
+| Employee Productivity | 20% |
+| On-Time Task Completion | 15% |
+| Workforce Management | 10% |
+| **Total** | **100%** |
+
+Requirements:
+
+- Calculate results using actual NEXORA operational records.
+- Do not use hardcoded scores or invented results.
+- Keep evaluation settings under authorized administrator control.
+- Do not allow the Stitching Supervisor to change evaluation formulas or fairness settings without explicit authorization.
+- Follow the actual data access permissions when displaying performance information.
+
+---
+
+# 14. TECHNICAL AND DATABASE REQUIREMENTS
+
+## 14.1 Preserve Existing Technology
+
+Continue using the existing NEXORA application technology:
+
+| Area | Existing Technology |
+|---|---|
+| Frontend | React 19, TypeScript, Vite and Tailwind CSS |
+| Backend | Node.js and Express |
+| Database | PostgreSQL |
+
+Do not replace the existing architecture or introduce an unnecessary new technology.
+
+## 14.2 Data Storage
+
+First identify where the application currently saves information.
+
+The following information must be stored in the existing PostgreSQL database:
+
+- User details.
+- Account activation status.
+- Password information.
+- Activation token details and expiry.
+- Activation history, where supported.
+- Roles.
+- Menu and page permissions.
+- Individual action permissions.
+- Department and employee assignments.
+- Stitching operations.
+- Production assignments.
+- Quality inspection records.
+- Performance information.
+
+Requirements:
+
+1. Reuse existing tables wherever possible.
+2. Do not create duplicate tables unnecessarily.
+3. Do not create a separate database for these features.
+4. Do not save application records in JSON, CSV or ordinary local files.
+5. If a new table or change is necessary, explain why.
+6. Preserve all existing records.
+7. Never reset or delete existing production information.
+8. Make database changes safely without damaging existing functionality.
+
+---
+
+# 15. TESTING AND VERIFICATION
+
+## 15.1 User Creation and Activation
+
+Test that:
+
+1. Super Admin can create a new user.
+2. User receives the activation email.
+3. Account remains Pending Activation.
+4. User cannot log in before setting a password.
+5. Valid activation link opens Password Setup.
+6. User can set and confirm a password.
+7. Account becomes Active after successful password setup.
+8. User can log in after activation.
+9. Expired and reused activation links are rejected.
+10. Disabled and Locked users cannot log in.
+11. Super Admin can resend activation emails.
+12. Previously generated links stop working after replacement.
+
+## 15.2 Login and Authentication
+
+Test that:
+
+1. Users cannot access protected pages without logging in.
+2. Users cannot access protected information without logging in.
+3. Users are redirected to their correct landing Dashboard after login.
+4. Restricted pages cannot be opened manually.
+5. Logout prevents access to protected information.
+6. Expired sessions are rejected.
+7. Unauthorized users see Access Denied.
+
+## 15.3 Stitching Supervisor Permissions
+
+Create at least three test users with different assignments:
+
+- User A: Limited access.
+- User B: Quality-focused access.
+- User C: Full operational access.
+
+Verify that each user sees only their assigned menus and can perform only their assigned actions.
+
+Also verify:
+
+- Removing a menu stops access.
+- Removing an action prevents that action.
+- Changing department or team scope changes accessible records.
+- Direct access to an unassigned page is rejected.
+- Unauthorized information cannot be retrieved or changed.
+- Users cannot change their own permissions.
+- Super Admin's existing access remains unaffected.
+
+## 15.4 Existing Role Testing
+
+Check that all existing roles continue working correctly:
+
+| Role | Expected Behaviour |
+|---|---|
+| Super Admin | All authorized administrative and operational access |
+| Admin | Access according to assigned responsibilities |
+| Supervisor | Access according to individually assigned permissions |
+| Technical Staff | Access according to assigned technical responsibilities |
+| Standard User | Only assigned menus and actions |
+| Stitching Supervisor | Only individually assigned menus, actions and stitching data |
+
+Do not automatically change existing assignments.
+
+Do not break existing working menus, reports, pages or functionality.
+
+---
+
+# 16. FINAL IMPLEMENTATION REPORT
+
+After completing the work, provide a detailed but easy-to-understand report.
+
+Do not simply say "Completed" or "Implemented".
+
+## A. User Creation and Activation
+
+Report:
+
+- Where new user information is saved.
+- Which database and tables are used.
+- Where account activation status is saved.
+- How the activation email works.
+- Which page opens when the user clicks the email link.
+- Which page opens after successful password setup.
+- How Super Admin can resend the email.
+
+## B. Login and Redirection
+
+Show the actual page names and internal page addresses used for:
+
+| Situation | Destination |
+|---|---|
+| User opens activation link | Password Setup |
+| Password successfully saved | Login |
+| User logs in successfully | Assigned Dashboard |
+| User is not logged in | Login |
+| User has no permission | Access Denied |
+| User logs out | Login |
+
+Do not guess or invent page addresses. Read the actual application configuration and routing.
+
+## C. Stitching Supervisor
+
+Report:
+
+- Available menus and their descriptions.
+- How Super Admin assigns access.
+- How individual action permissions work.
+- Department and employee restrictions.
+- Where stitching assignments and production information are saved.
+- Which database tables are used.
+
+## D. Database Information
+
+Report:
+
+- Actual PostgreSQL database name.
+- Existing tables reused.
+- New tables created, if any.
+- Existing tables modified, if any.
+- New information added to existing tables.
+- Database changes still required.
+
+Do not report assumed database names or table names.
+
+## E. Page Information
+
+Provide the actual internal page addresses for:
+
+- Login.
+- Password Setup.
+- Dashboard.
+- Assign Operations.
+- Live Workforce Performance.
+- Quality Inspection.
+- Production Readiness & WIP.
+- My Account.
+- Access Denied.
+
+These addresses are for the implementation report only. Never display them on application screens.
+
+## F. Testing Results
+
+Show:
+
+- Tests passed.
+- Tests failed.
+- Problems found.
+- Problems fixed.
+- Tests still pending.
+
+## G. Remaining Configuration
+
+Report any remaining:
+
+- Email settings.
+- Database changes.
+- Permission assignments.
+- Other required configuration.
+- Incomplete functionality.
+
+Do not claim successful email delivery, working functionality or passing tests unless actually verified.
+
+---
+
+# FINAL EXPECTED USER JOURNEY
+
+The complete NEXORA process should work as follows:
+
+1. Super Admin creates a new user.
+2. User receives an email containing a secure password setup link.
+3. User opens the link and sets a new password.
+4. Account becomes Active only after successful password setup.
+5. User logs in using their registered credentials.
+6. NEXORA opens the user's assigned Dashboard.
+7. User sees only menus assigned by Super Admin.
+8. User opens only assigned pages and submenus.
+9. User performs only individually assigned actions.
+10. User sees only information within their assigned department, team and employee scope.
+11. Super Admin can change access at any time.
+12. Removed permissions stop working.
+13. Logout prevents further access to protected application information.
+
+# FINAL DEVELOPMENT RULES
+
+1. Preserve the existing NEXORA codebase and working functionality.
+2. Do not rebuild or duplicate existing modules.
+3. Keep application language simple and user-friendly.
+4. Add small descriptions under menu and page titles.
+5. Never show internal page addresses on application screens.
+6. Use the existing PostgreSQL database.
+7. Use the existing role and permission management system.
+8. Do not automatically grant permissions based on role names.
+9. Super Admin must control individual user access.
+10. Separate menu, page, action and department permissions.
+11. Do not allow users to change their own permissions.
+12. Do not use dummy business data or hardcoded production results.
+13. Do not delete or reset existing records.
+14. Verify every permission in the actual application.
+15. Report real database names, tables, page addresses and redirects.
+16. Report tests honestly and identify unfinished work.
+
+**FINAL OBJECTIVE**
+
+Deliver a secure, simple and flexible NEXORA application where Super Admin manages user creation, email activation, role assignments and individual permissions.
+
+A Stitching Supervisor should receive access only to those menus, pages, actions, employees and department records that Super Admin specifically assigns.
+
+Two users with the same role must be able to have different access without requiring any changes to the application code.

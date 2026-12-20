@@ -8,6 +8,11 @@
  * - Historical accuracy preserved via effective-dated standard time resolution.
  */
 
+import {
+  convertStandardTimeToMinutes as sharedConvertStandardTimeToMinutes,
+  convertStandardTimeToSeconds as sharedConvertStandardTimeToSeconds,
+} from '../../shared/standardTime';
+
 export interface StandardTimeHistoryEntry {
   operation_id: number;
   product_id: number | null;
@@ -113,6 +118,7 @@ export interface ScoringPolicyConfig {
   min_reward_productivity_pct: number;
   min_reward_quality_pct: number;
   hardware_debounce_seconds: number;
+  double_touch_protection_seconds?: number;
   scoring_bands: ScoringBand[];
 }
 
@@ -315,12 +321,11 @@ export function round4(value: number): number {
 }
 
 export function convertStandardTimeToMinutes(value: number, timeUnit: 'Minutes' | 'Seconds' | string = 'Minutes'): number {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0) return 0;
-  if (String(timeUnit).toLowerCase() === 'seconds') {
-    return round4(num / 60);
-  }
-  return round4(num);
+  return sharedConvertStandardTimeToMinutes(value, timeUnit);
+}
+
+export function convertStandardTimeToSeconds(value: number, timeUnit: 'Minutes' | 'Seconds' | string = 'Minutes'): number {
+  return sharedConvertStandardTimeToSeconds(value, timeUnit);
 }
 
 /**
@@ -380,6 +385,7 @@ export const DEFAULT_SCORING_POLICY: ScoringPolicyConfig = {
   min_reward_productivity_pct: 90,
   min_reward_quality_pct: 95,
   hardware_debounce_seconds: 2,
+  double_touch_protection_seconds: 30,
   scoring_bands: [
     { label: 'Outstanding', min_score: 95, max_score: 200 },
     { label: 'Exceeds Target', min_score: 85, max_score: 94.99 },

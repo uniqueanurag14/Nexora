@@ -19,7 +19,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   currentRoute = '/settings/general',
   onNavigate,
 }) => {
-  const { notify, user } = useAuth();
+  const { notify, hasActiveRole, hasPermission, hasAnyPermission, isSuperAdmin } = useAuth();
   const [categories, setCategories] = useState<CategorySummary[]>([]);
   const [isLoadingSummaries, setIsLoadingSummaries] = useState(true);
 
@@ -98,9 +98,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }
 
   // Permission Verification
-  const userPerms = user?.permissions || [];
-  const isSuper = user?.role === 'super_admin' || userPerms.includes('*');
-
   const requiredPermMap: Record<string, string[]> = {
     general: ['settings.general.view', 'settings.view'],
     regional: ['settings.regional.view', 'settings.view'],
@@ -117,7 +114,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   const requiredPerms = requiredPermMap[activeSlug] || ['settings.view'];
-  const hasAccess = isSuper || requiredPerms.some(p => userPerms.includes(p));
+  const hasAccess = hasActiveRole && (isSuperAdmin || hasAnyPermission(requiredPerms));
+  const canResetAll = hasActiveRole && (isSuperAdmin || hasPermission('settings.reset.all'));
+  const canReturnDashboard = hasActiveRole && hasAnyPermission(['dashboard.view', 'menu.dashboard']);
 
   const activeCategorySummary = categories.find(
     c => c.slug === activeSlug || c.id === activeSlug || c.route === normalizedRoute
@@ -128,7 +127,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       currentCategorySlug={activeSlug}
       categorySummaries={categories}
       onSelectCategory={handleNavigate}
-      onResetAll={isSuper || userPerms.includes('settings.reset.all') || userPerms.includes('settings.edit') ? handleResetAllSettings : undefined}
+      onResetAll={canResetAll ? handleResetAllSettings : undefined}
       showCategorySidebar={false}
     >
       {!hasAccess ? (
@@ -143,10 +142,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </p>
           <button
             type="button"
-            onClick={() => handleNavigate('/dashboard')}
+            onClick={() => handleNavigate(canReturnDashboard ? '/dashboard' : '/profile')}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors"
           >
-            <span>Return to Dashboard</span>
+            <span>{canReturnDashboard ? 'Return to Dashboard' : 'Return to My Profile'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

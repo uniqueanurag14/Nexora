@@ -1,8 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../services/api';
 import { OvertimeSection } from './OvertimeSection';
 import { SearchableSelect } from '../SearchableSelect';
 import { ConfirmationDialog } from '../ConfirmationDialog';
+import { useConfirm } from '../../context/ConfirmDialogContext';
+import {
+  validateOperationInput,
+  formatStandardTimeDisplay,
+  convertStandardTimeToSeconds,
+  convertStandardTimeToMinutes,
+  OperationTimeUnit,
+} from '../../../shared/standardTime';
 import {
   Plus,
   Clock,
@@ -20,6 +28,12 @@ import {
   Moon,
   ChevronDown,
   ChevronUp,
+  Eye,
+  Search,
+  Building2,
+  Activity,
+  PauseCircle,
+  Check,
 } from 'lucide-react';
 
 interface ShiftBreakDraft {
@@ -50,8 +64,13 @@ interface OperationsMasterSectionProps {
     shifts: any[];
   };
   canManage: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
   canManageShifts?: boolean;
   canManageStandards: boolean;
+  canViewStandardHistory?: boolean;
+  canToggleStatus?: boolean;
+  canDelete?: boolean;
   canManageOvertime?: boolean;
   canRequestOvertime?: boolean;
   canApproveOvertime?: boolean;
@@ -59,50 +78,112 @@ interface OperationsMasterSectionProps {
   onRefreshOptions: () => Promise<void>;
 }
 
+const todayDateInput = () => new Date().toISOString().slice(0, 10);
+
+const toDateInput = (val?: string | null) => {
+  if (!val) return todayDateInput();
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const dt = new Date(s);
+  return Number.isNaN(dt.getTime()) ? todayDateInput() : dt.toISOString().slice(0, 10);
+};
+
+const formatReadableDate = (val?: string | null) => {
+  if (!val) return '—';
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return String(val);
+  return dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+};
+
+const formatReadableDateTime = (val?: string | null) => {
+  if (!val) return '—';
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return String(val);
+  return dt.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
 export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = ({
   options,
   canManage,
+  canCreate = canManage,
+  canEdit = canManage,
   canManageShifts = canManage,
   canManageStandards,
+  canViewStandardHistory = canManageStandards,
+  canToggleStatus = canManage,
+  canDelete = false,
   canManageOvertime = canManage,
   canRequestOvertime = canManage,
   canApproveOvertime = canManage,
   canExport = false,
   onRefreshOptions,
 }) => {
+  const { confirm } = useConfirm();
   const [subView, setSubView] = useState<'operations' | 'structure' | 'shifts'>('operations');
   const [shiftsTab, setShiftsTab] = useState<'schedules' | 'overtime'>('schedules');
   const [operations, setOperations] = useState<any[]>([]);
+  const [opSummary, setOpSummary] = useState({
+    total_operations: 0,
+    active_operations: 0,
+    inactive_operations: 0,
+    departments_with_operations: 0,
+  });
+  const [opSearch, setOpSearch] = useState('');
+  const [opDepartmentFilter, setOpDepartmentFilter] = useState<string>('all');
+  const [opStatusFilter, setOpStatusFilter] = useState<string>('all');
+  const [opSort, setOpSort] = useState<string>('name_asc');
   const [shifts, setShifts] = useState<any[]>([]);
   const [wtSummary, setWtSummary] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [savingOp, setSavingOp] = useState(false);
+  const [savingStd, setSavingStd] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [showOpModal, setShowOpModal] = useState(false);
+  const [editingOp, setEditingOp] = useState<any | null>(null);
+  const [viewingOp, setViewingOp] = useState<any | null>(null);
   const [opForm, setOpForm] = useState({
+    operation_code: '',
     name: '',
     department_id: '',
-    standard_time_value: '',
-    time_unit: 'Minutes' as 'Minutes' | 'Seconds',
-    uom: 'Piece',
-    is_assembly_operation: false,
-    quality_requirements: '',
     description: '',
+    standard_time_value: '',
+    time_unit: 'Minutes' as OperationTimeUnit,
+    effective_from: todayDateInput(),
+    status: 'active' as 'active' | 'inactive',
+    change_reason: '',
     approved_by: '',
   });
+  const [opFieldErrors, setOpFieldErrors] = useState<Record<string, string>>({});
 
   const [selectedOpForStd, setSelectedOpForStd] = useState<any | null>(null);
   const [stdHistory, setStdHistory] = useState<any[]>([]);
   const [stdUpdateForm, setStdUpdateForm] = useState({
     standard_time_value: '',
-    time_unit: 'Minutes' as 'Minutes' | 'Seconds',
+    time_unit: 'Minutes' as OperationTimeUnit,
     product_id: '',
-    effective_from: '',
+    effective_from: todayDateInput(),
     approved_by: '',
     change_reason: '',
   });
+  const [stdFieldErrors, setStdFieldErrors] = useState<Record<string, string>>({});
 
-  const [editingOp, setEditingOp] = useState<any | null>(null);
+  const [confirmOpAction, setConfirmOpAction] = useState<{
+    title: string;
+    message: string;
+    secondaryMessage?: string;
+    confirmLabel: string;
+    isDestructive: boolean;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [stages, setStages] = useState<any[]>([]);
   const [bomHistory, setBomHistory] = useState<any[]>([]);
@@ -152,24 +233,46 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
     notes: '',
   });
 
-  const loadData = async () => {
+  const loadOperationsOnly = useCallback(async () => {
+    const opRes = await api.operationsEngine.listOperations({
+      status: opStatusFilter !== 'all' ? opStatusFilter : undefined,
+      department_id: opDepartmentFilter !== 'all' ? Number(opDepartmentFilter) : undefined,
+      search: opSearch.trim() || undefined,
+      sort: opSort,
+    });
+    if (opRes.success && Array.isArray(opRes.data)) {
+      setOperations(opRes.data);
+      if (opRes.summary) {
+        setOpSummary(opRes.summary);
+      } else {
+        setOpSummary({
+          total_operations: opRes.data.length,
+          active_operations: opRes.data.filter((r: any) => r.status === 'active').length,
+          inactive_operations: opRes.data.filter((r: any) => r.status === 'inactive').length,
+          departments_with_operations: new Set(opRes.data.map((r: any) => r.department_id).filter(Boolean)).size,
+        });
+      }
+    } else if (!opRes.success) {
+      setError(opRes.message || 'Unable to load operations.');
+    }
+  }, [opStatusFilter, opDepartmentFilter, opSearch, opSort]);
+
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const [opRes, shRes, wtRes] = await Promise.all([
-      api.operationsEngine.listOperations(),
+    const [, shRes, wtRes] = await Promise.all([
+      loadOperationsOnly(),
       api.operationsEngine.listShifts(),
       api.operationsEngine.getWorkingTimeSummary(),
     ]);
-    if (opRes.success && Array.isArray(opRes.data)) setOperations(opRes.data);
-    else if (!opRes.success) setError(opRes.message || 'Unable to load operations from PostgreSQL.');
     if (shRes.success && Array.isArray(shRes.data)) setShifts(shRes.data);
     if (wtRes.success && wtRes.data) setWtSummary(wtRes.data);
     setLoading(false);
-  };
+  }, [loadOperationsOnly]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const loadStructure = async (pid: string) => {
     if (!pid) {
@@ -191,90 +294,243 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
     loadStructure(selectedProductId);
   }, [selectedProductId]);
 
-  const handleStartEditOp = (op: any) => {
-    setEditingOp(op);
+  const openAddOpModal = () => {
+    setEditingOp(null);
+    setOpFieldErrors({});
+    setError(null);
     setOpForm({
-      name: op.name || '',
-      department_id: op.department_id ? String(op.department_id) : '',
-      standard_time_value: String(op.standard_time_value ?? op.standard_time_minutes ?? ''),
-      time_unit: op.time_unit === 'Seconds' ? 'Seconds' : 'Minutes',
-      uom: op.uom || 'Piece',
-      is_assembly_operation: Boolean(op.is_assembly_operation),
-      quality_requirements: op.quality_requirements || '',
-      description: op.description || '',
+      operation_code: '',
+      name: '',
+      department_id: '',
+      description: '',
+      standard_time_value: '',
+      time_unit: 'Minutes',
+      effective_from: todayDateInput(),
+      status: 'active',
+      change_reason: '',
       approved_by: '',
     });
+    setShowOpModal(true);
   };
 
-  const handleCreateOperation = async (e: React.FormEvent) => {
+  const handleStartEditOp = (op: any) => {
+    setEditingOp(op);
+    setOpFieldErrors({});
+    setError(null);
+    setOpForm({
+      operation_code: op.operation_code || '',
+      name: op.name || '',
+      department_id: op.department_id ? String(op.department_id) : '',
+      description: op.description || '',
+      standard_time_value: String(op.standard_time_value ?? op.standard_time_minutes ?? ''),
+      time_unit: op.time_unit === 'Seconds' ? 'Seconds' : 'Minutes',
+      effective_from: toDateInput(op.effective_from || op.created_at),
+      status: op.status === 'inactive' ? 'inactive' : 'active',
+      change_reason: '',
+      approved_by: '',
+    });
+    setShowOpModal(true);
+  };
+
+  const handleOpenViewOp = async (op: any) => {
+    setViewingOp(op);
+    const res = await api.operationsEngine.getOperation(op.id);
+    if (res.success && res.data) {
+      setViewingOp(res.data);
+    }
+  };
+
+  const handleSaveOperation = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
-    const stdVal = Number(opForm.standard_time_value);
-    if (!opForm.name.trim() || (!editingOp && (!Number.isFinite(stdVal) || stdVal <= 0))) {
-      setError('Operation name and a positive standard time are required.');
+
+    const validation = validateOperationInput(
+      {
+        operation_code: opForm.operation_code,
+        name: opForm.name,
+        department_id: opForm.department_id,
+        description: opForm.description,
+        standard_time_value: opForm.standard_time_value,
+        time_unit: opForm.time_unit,
+        effective_from: opForm.effective_from,
+        status: opForm.status,
+      },
+      editingOp ? 'edit' : 'create'
+    );
+
+    if (!validation.valid) {
+      setOpFieldErrors(validation.errors);
       return;
     }
-    const stdMins = opForm.time_unit === 'Seconds' ? Number((stdVal / 60).toFixed(4)) : stdVal;
-    const res = editingOp
-      ? await api.operationsEngine.updateOperation(editingOp.id, {
-          name: opForm.name.trim(),
-          department_id: opForm.department_id ? Number(opForm.department_id) : null,
-          uom: opForm.uom.trim() || 'Piece',
-          is_assembly_operation: opForm.is_assembly_operation,
-          quality_requirements: opForm.quality_requirements.trim(),
-          description: opForm.description.trim(),
-        })
-      : await api.operationsEngine.createOperation({
-          name: opForm.name.trim(),
-          department_id: opForm.department_id ? Number(opForm.department_id) : null,
-          standard_time_minutes: stdMins,
-          standard_time_value: stdVal,
-          time_unit: opForm.time_unit,
-          uom: opForm.uom.trim() || 'Piece',
-          is_assembly_operation: opForm.is_assembly_operation,
-          quality_requirements: opForm.quality_requirements.trim(),
-          description: opForm.description.trim(),
+    setOpFieldErrors({});
+    setSavingOp(true);
+
+    try {
+      let res: any;
+      if (editingOp) {
+        const payload: Record<string, any> = {
+          operation_code: validation.normalized.operation_code,
+          name: validation.normalized.name,
+          department_id: validation.normalized.department_id,
+          description: validation.normalized.description,
+        };
+        if (canToggleStatus) {
+          payload.status = validation.normalized.status;
+        }
+        if (canManageStandards) {
+          const prevVal = Number(editingOp.standard_time_value ?? editingOp.standard_time_minutes ?? 0);
+          const prevUnit = editingOp.time_unit === 'Seconds' ? 'Seconds' : 'Minutes';
+          const prevDate = toDateInput(editingOp.effective_from || editingOp.created_at);
+          const stdModified =
+            Math.abs(validation.normalized.standard_time_value - prevVal) > 0.0001 ||
+            validation.normalized.time_unit !== prevUnit ||
+            opForm.effective_from !== prevDate;
+          if (stdModified) {
+            payload.standard_time_value = validation.normalized.standard_time_value;
+            payload.time_unit = validation.normalized.time_unit;
+            payload.effective_from = new Date(`${opForm.effective_from}T00:00:00`).toISOString();
+            payload.change_reason = opForm.change_reason.trim() || 'Updated from Operation Management';
+            payload.approved_by = opForm.approved_by.trim() || undefined;
+          }
+        }
+        res = await api.operationsEngine.updateOperation(editingOp.id, payload);
+      } else {
+        res = await api.operationsEngine.createOperation({
+          operation_code: validation.normalized.operation_code,
+          name: validation.normalized.name,
+          department_id: validation.normalized.department_id as number,
+          description: validation.normalized.description,
+          standard_time_minutes: validation.normalized.standard_time_minutes,
+          standard_time_value: validation.normalized.standard_time_value,
+          time_unit: validation.normalized.time_unit,
+          effective_from: new Date(`${opForm.effective_from}T00:00:00`).toISOString(),
+          status: validation.normalized.status,
           approved_by: opForm.approved_by.trim() || undefined,
         });
-    if (!res.success) {
-      setError(res.message || 'Failed to save operation.');
-      return;
+      }
+
+      if (!res.success) {
+        if (Array.isArray(res.errors)) {
+          const mapped: Record<string, string> = {};
+          res.errors.forEach((item: any) => {
+            if (item?.field) mapped[String(item.field)] = String(item.message || 'Invalid value.');
+          });
+          setOpFieldErrors(mapped);
+        } else if (res.errors && typeof res.errors === 'object') {
+          setOpFieldErrors(res.errors as Record<string, string>);
+        }
+        setError(res.message || 'Unable to save operation.');
+        return;
+      }
+
+      setNotice(
+        editingOp
+          ? `Operation ${res.data?.operation_code || validation.normalized.operation_code} updated successfully.`
+          : `Operation ${res.data?.operation_code || validation.normalized.operation_code} created.`
+      );
+      setShowOpModal(false);
+      setEditingOp(null);
+      setOpFieldErrors({});
+      await loadOperationsOnly();
+      await onRefreshOptions();
+    } finally {
+      setSavingOp(false);
     }
-    setNotice(
-      editingOp
-        ? `Operation ${editingOp.operation_code} updated successfully.`
-        : `Operation ${res.data?.operation_code || ''} saved with Version 1 standard time.`
-    );
-    setEditingOp(null);
-    setOpForm({
-      name: '',
-      department_id: '',
-      standard_time_value: '',
-      time_unit: 'Minutes',
-      uom: 'Piece',
-      is_assembly_operation: false,
-      quality_requirements: '',
-      description: '',
-      approved_by: '',
+  };
+
+  const handleRequestToggleStatus = (op: any) => {
+    const isCurrentlyActive = op.status !== 'inactive';
+    if (isCurrentlyActive) {
+      const activeCount = Number(op.active_assignment_count || 0);
+      setConfirmOpAction({
+        title: 'Deactivate Operation?',
+        message: `Are you sure you want to deactivate ${op.name}? This operation will no longer be available for new assignments after the applicable effective date.`,
+        secondaryMessage:
+          activeCount > 0
+            ? `${activeCount} active assignment(s) currently reference this operation and will retain their approved historical standard time.`
+            : undefined,
+        confirmLabel: 'Yes, Deactivate',
+        isDestructive: true,
+        onConfirm: async () => {
+          setError(null);
+          setNotice(null);
+          const res = await api.operationsEngine.updateOperationStatus(op.id, { status: 'inactive' });
+          if (!res.success) {
+            setError(res.message || 'Unable to deactivate operation.');
+            return;
+          }
+          setNotice(res.message || `${op.name} deactivated.`);
+          await loadOperationsOnly();
+          await onRefreshOptions();
+        },
+      });
+    } else {
+      setConfirmOpAction({
+        title: 'Activate Operation?',
+        message: `Activate ${op.name} (${op.operation_code}) so it can be used for new assignments?`,
+        confirmLabel: 'Yes, Activate',
+        isDestructive: false,
+        onConfirm: async () => {
+          setError(null);
+          setNotice(null);
+          const res = await api.operationsEngine.updateOperationStatus(op.id, { status: 'active' });
+          if (!res.success) {
+            setError(res.message || 'Unable to activate operation.');
+            return;
+          }
+          setNotice(res.message || `${op.name} activated.`);
+          await loadOperationsOnly();
+          await onRefreshOptions();
+        },
+      });
+    }
+  };
+
+  const handleRequestDeleteOp = (op: any) => {
+    setConfirmOpAction({
+      title: 'Delete Operation?',
+      message: `Are you sure you want to delete ${op.name} (${op.operation_code})?`,
+      secondaryMessage: 'Operations with existing assignments, production records, or standard time history cannot be deleted and should be deactivated instead.',
+      confirmLabel: 'Yes, Delete',
+      isDestructive: true,
+      onConfirm: async () => {
+        setError(null);
+        setNotice(null);
+        const res = await api.operationsEngine.deleteOperation(op.id);
+        if (!res.success) {
+          setError(res.message || 'Unable to delete operation.');
+          return;
+        }
+        setNotice(res.message || `Operation ${op.operation_code} deleted.`);
+        if (selectedOpForStd?.id === op.id) setSelectedOpForStd(null);
+        if (viewingOp?.id === op.id) setViewingOp(null);
+        await loadOperationsOnly();
+        await onRefreshOptions();
+      },
     });
-    await loadData();
-    await onRefreshOptions();
   };
 
   const openStandardHistory = async (op: any) => {
     setSelectedOpForStd(op);
+    setStdFieldErrors({});
     setStdUpdateForm({
       standard_time_value: String(op.standard_time_value ?? op.standard_time_minutes ?? ''),
       time_unit: op.time_unit === 'Seconds' ? 'Seconds' : 'Minutes',
       product_id: '',
-      effective_from: '',
+      effective_from: todayDateInput(),
       approved_by: '',
       change_reason: '',
     });
     const res = await api.operationsEngine.getOperationStandardHistory(op.id);
-    if (res.success && Array.isArray(res.data)) setStdHistory(res.data);
-    else setStdHistory([]);
+    if (res.success && Array.isArray(res.data)) {
+      setStdHistory(res.data);
+    } else {
+      setStdHistory([]);
+      if (!res.success && res.message) {
+        setError(res.message);
+      }
+    }
   };
 
   const handleUpdateStandardTime = async (e: React.FormEvent) => {
@@ -282,33 +538,61 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
     if (!selectedOpForStd) return;
     setError(null);
     setNotice(null);
+    const errs: Record<string, string> = {};
     const stdVal = Number(stdUpdateForm.standard_time_value);
-    if (!Number.isFinite(stdVal) || stdVal <= 0 || !stdUpdateForm.change_reason.trim()) {
-      setError('Enter a positive standard time and documented change reason.');
+    if (!stdUpdateForm.standard_time_value.trim()) {
+      errs.standard_time_value = 'Standard time is required.';
+    } else if (!Number.isFinite(stdVal) || stdVal <= 0) {
+      errs.standard_time_value = `Standard time must be greater than zero ${stdUpdateForm.time_unit.toLowerCase()}.`;
+    }
+    if (!stdUpdateForm.effective_from.trim()) {
+      errs.effective_from = 'Effective From date is required.';
+    } else if (Number.isNaN(new Date(`${stdUpdateForm.effective_from}T00:00:00`).getTime())) {
+      errs.effective_from = 'Enter a valid Effective From date.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setStdFieldErrors(errs);
       return;
     }
-    const stdMins = stdUpdateForm.time_unit === 'Seconds' ? Number((stdVal / 60).toFixed(4)) : stdVal;
-    const res = await api.operationsEngine.updateOperationStandardTime(selectedOpForStd.id, {
-      standard_time_minutes: stdMins,
-      standard_time_value: stdVal,
-      time_unit: stdUpdateForm.time_unit,
-      product_id: stdUpdateForm.product_id ? Number(stdUpdateForm.product_id) : null,
-      effective_from: stdUpdateForm.effective_from ? new Date(stdUpdateForm.effective_from).toISOString() : undefined,
-      approved_by: stdUpdateForm.approved_by.trim() || undefined,
-      change_reason: stdUpdateForm.change_reason.trim(),
-    });
-    if (!res.success) {
-      setError(res.message || 'Failed to update standard time.');
-      return;
+    setStdFieldErrors({});
+    setSavingStd(true);
+
+    try {
+      const stdMins = convertStandardTimeToMinutes(stdVal, stdUpdateForm.time_unit);
+      const res = await api.operationsEngine.updateOperationStandardTime(selectedOpForStd.id, {
+        standard_time_minutes: stdMins,
+        standard_time_value: stdVal,
+        time_unit: stdUpdateForm.time_unit,
+        product_id: stdUpdateForm.product_id ? Number(stdUpdateForm.product_id) : null,
+        effective_from: new Date(`${stdUpdateForm.effective_from}T00:00:00`).toISOString(),
+        approved_by: stdUpdateForm.approved_by.trim() || undefined,
+        change_reason: stdUpdateForm.change_reason.trim() || 'Approved standard time update',
+      });
+      if (!res.success) {
+        if (Array.isArray(res.errors)) {
+          const mapped: Record<string, string> = {};
+          res.errors.forEach((item: any) => {
+            if (item?.field) mapped[String(item.field)] = String(item.message || 'Invalid value.');
+          });
+          setStdFieldErrors(mapped);
+        } else if (res.errors && typeof res.errors === 'object') {
+          setStdFieldErrors(res.errors as Record<string, string>);
+        }
+        setError(res.message || 'Unable to update standard time.');
+        return;
+      }
+      setNotice(
+        stdUpdateForm.product_id
+          ? 'Product-specific standard time saved. Existing assignments and historical performance records remain unchanged.'
+          : 'New standard time saved with its effective date. Previous history and past performance remain preserved.'
+      );
+      const refreshedOp = res.data?.operation || selectedOpForStd;
+      await openStandardHistory(refreshedOp);
+      await loadOperationsOnly();
+      await onRefreshOptions();
+    } finally {
+      setSavingStd(false);
     }
-    setNotice(
-      stdUpdateForm.product_id
-        ? 'Product-specific standard time override published. Historical output retains its prior standard.'
-        : 'Standard time updated. Previously recorded production retains its historical standard.'
-    );
-    await openStandardHistory(selectedOpForStd);
-    await loadData();
-    await onRefreshOptions();
   };
 
   const handleAddStage = async (e: React.FormEvent) => {
@@ -352,6 +636,15 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
   };
 
   const handleDeleteStage = async (id: number) => {
+    const confirmed = await confirm({
+      title: 'Delete Stage?',
+      message: 'Are you sure you want to remove this production stage?',
+      secondaryMessage: 'This action cannot be undone.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setError(null);
     const res = await api.operationsEngine.deleteProductStructureStage(id);
     if (!res.success) {
@@ -480,9 +773,9 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
   const handleToggleShiftStatus = async (s: any) => {
     if (s.is_active !== false) {
       setConfirmShiftAction({
-        title: `Deactivate Shift "${s.name}"?`,
-        message: 'Deactivating this shift prevents new assignments to it while preserving historical working-time records.',
-        confirmText: 'Deactivate Shift',
+        title: `Disable Shift "${s.name}"?`,
+        message: 'Disabling this shift prevents new assignments to it while preserving historical working-time records.',
+        confirmText: 'Yes, Disable',
         type: 'warning',
         onConfirm: async () => {
           setError(null);
@@ -564,7 +857,6 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
         <div className="flex items-center gap-6">
           {[
             { id: 'operations', label: 'Operation Master & Standards' },
-            { id: 'structure', label: 'Product Operation Structure' },
             { id: 'shifts', label: 'Shifts & Working Time' },
           ].map((tab) => (
             <button
@@ -603,366 +895,910 @@ export const OperationsMasterSection: React.FC<OperationsMasterSectionProps> = (
       )}
 
       {subView === 'operations' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          {canManage && (
-            <form
-              onSubmit={handleCreateOperation}
-              className="xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4 h-fit"
-            >
-              <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {editingOp ? `Edit Operation (${editingOp.operation_code})` : 'Register Manufacturing Operation'}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {editingOp ? 'Update operation metadata (use Versions for standard time revisions).' : 'Auto-generates OP-XXXX code and Version 1 effective standard time.'}
-                  </p>
+        <div className="space-y-6">
+          {/* Summary KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Operations</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {opSummary.total_operations}
                 </div>
-                {editingOp && (
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300">
+                <Layers className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Active Operations</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {opSummary.active_operations}
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                <Activity className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Inactive Operations</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                  {opSummary.inactive_operations}
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400">
+                <PauseCircle className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between">
+              <div>
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Departments with Operations</div>
+                <div className="mt-1 font-mono text-2xl font-bold text-[#0084CC] dark:text-sky-400 tabular-nums">
+                  {opSummary.departments_with_operations}
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-lg bg-sky-50 dark:bg-sky-950/50 flex items-center justify-center text-[#0084CC] dark:text-sky-400">
+                <Building2 className="w-5 h-5" />
+              </div>
+            </div>
+          </div>
+
+          {/* Search, Filter, Sort & Prominent Add Operation Action */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={opSearch}
+                  onChange={(e) => setOpSearch(e.target.value)}
+                  placeholder="Search by Operation Code or Name..."
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <select
+                aria-label="Filter by Department"
+                value={opDepartmentFilter}
+                onChange={(e) => setOpDepartmentFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+              >
+                <option value="all">All Departments</option>
+                {options.departments.map((d) => (
+                  <option key={d.id} value={String(d.id)}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by Status"
+                value={opStatusFilter}
+                onChange={(e) => setOpStatusFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+              <select
+                aria-label="Sort Operations"
+                value={opSort}
+                onChange={(e) => setOpSort(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+              >
+                <option value="name_asc">Sort: Name (A–Z)</option>
+                <option value="name_desc">Sort: Name (Z–A)</option>
+                <option value="code_asc">Sort: Code (A–Z)</option>
+                <option value="effective_desc">Sort: Effective Date</option>
+              </select>
+            </div>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={openAddOpModal}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded-lg shadow-sm transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                Add Operation
+              </button>
+            )}
+          </div>
+
+          {/* Operations Table */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Operations Directory</h3>
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                {operations.length} {operations.length === 1 ? 'operation' : 'operations'}
+              </span>
+            </div>
+            {operations.length === 0 ? (
+              <div className="p-12 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                  {opSearch || opDepartmentFilter !== 'all' || opStatusFilter !== 'all'
+                    ? 'No operations match your current search or filters.'
+                    : 'No operations have been added yet.'}
+                </p>
+                {canCreate && !opSearch && opDepartmentFilter === 'all' && opStatusFilter === 'all' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingOp(null);
-                      setOpForm({ name: '', department_id: '', standard_time_value: '', time_unit: 'Minutes', uom: 'Piece', is_assembly_operation: false, quality_requirements: '', description: '', approved_by: '' });
-                    }}
-                    className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    onClick={openAddOpModal}
+                    className="inline-flex items-center gap-1.5 mt-2 px-3.5 py-2 text-xs font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded-lg"
                   >
-                    <X className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Operation
                   </button>
                 )}
               </div>
-              <div className="space-y-3">
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">
+                      <th className="py-3 px-4">Operation Code</th>
+                      <th className="py-3 px-4">Operation Name</th>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-4">Standard Time</th>
+                      <th className="py-3 px-4">Effective From</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                    {operations.map((op) => {
+                      const formattedTime = formatStandardTimeDisplay(op);
+                      const isActive = op.status !== 'inactive';
+                      return (
+                        <tr key={op.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+                          <td className="py-3 px-4 font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
+                            {op.operation_code}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">{op.name}</div>
+                            {op.description && (
+                              <div className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 max-w-xs">
+                                {op.description}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
+                            {op.department_label || op.department_name || '—'}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                              {formattedTime.primary}
+                            </div>
+                            <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                              {formattedTime.secondary}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300">
+                            {formatReadableDate(op.effective_from || op.created_at)}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold ${
+                                isActive
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+                              }`}
+                            >
+                              {isActive ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenViewOp(op)}
+                                title="View Operation Details"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 rounded-md"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View
+                              </button>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditOp(op)}
+                                  title="Edit Operation"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0084CC] border border-slate-200 dark:border-slate-700 rounded-md"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  Edit
+                                </button>
+                              )}
+                              {(canViewStandardHistory || canManageStandards) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openStandardHistory(op)}
+                                  title="Standard Time History"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 border border-sky-200 dark:border-sky-800 rounded-md"
+                                >
+                                  <History className="w-3.5 h-3.5" />
+                                  History
+                                </button>
+                              )}
+                              {canToggleStatus && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestToggleStatus(op)}
+                                  title={isActive ? 'Deactivate Operation' : 'Activate Operation'}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold border rounded-md ${
+                                    isActive
+                                      ? 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                                      : 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                                  }`}
+                                >
+                                  {isActive ? <ToggleRight className="w-3.5 h-3.5" /> : <ToggleLeft className="w-3.5 h-3.5" />}
+                                  {isActive ? 'Deactivate' : 'Activate'}
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestDeleteOp(op)}
+                                  title="Delete Operation"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-md"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Standard Time History & Revision Panel */}
+          {selectedOpForStd && (canViewStandardHistory || canManageStandards) && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Operation Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={opForm.name}
-                    onChange={(e) => setOpForm({ ...opForm, name: e.target.value })}
-                    placeholder="e.g., Head Making"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
-                  />
+                  <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Standard Time History — {selectedOpForStd.name} ({selectedOpForStd.operation_code})
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Every approved change is saved with its effective date. Previous standard times and historical performance records are never overwritten.
+                  </p>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedOpForStd(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 rounded-md"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Close
+                </button>
+              </div>
+
+              {canManageStandards && (
+                <form
+                  onSubmit={handleUpdateStandardTime}
+                  noValidate
+                  className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-950/60 p-4 rounded-lg border border-slate-200 dark:border-slate-800"
+                >
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Standard Time *</label>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      New Standard Time *
+                    </label>
                     <input
                       type="number"
-                      step="0.01"
-                      min="0.01"
-                      required
-                      value={opForm.standard_time_value}
-                      onChange={(e) => setOpForm({ ...opForm, standard_time_value: e.target.value })}
-                      placeholder={opForm.time_unit === 'Seconds' ? 'e.g., 120' : 'e.g., 2.00'}
-                      className="w-full px-2.5 py-2 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+                      step="any"
+                      min="0.0001"
+                      value={stdUpdateForm.standard_time_value}
+                      onChange={(e) => {
+                        setStdUpdateForm({ ...stdUpdateForm, standard_time_value: e.target.value });
+                        if (stdFieldErrors.standard_time_value) {
+                          setStdFieldErrors({ ...stdFieldErrors, standard_time_value: '' });
+                        }
+                      }}
+                      className={`w-full px-3 py-2 text-sm font-mono border rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 ${
+                        stdFieldErrors.standard_time_value ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                      }`}
                     />
+                    {stdFieldErrors.standard_time_value && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{stdFieldErrors.standard_time_value}</p>
+                    )}
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Time Unit *</label>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Time Unit *
+                    </label>
                     <select
-                      value={opForm.time_unit}
-                      onChange={(e) => setOpForm({ ...opForm, time_unit: e.target.value as 'Minutes' | 'Seconds' })}
-                      className="w-full px-2.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      value={stdUpdateForm.time_unit}
+                      onChange={(e) =>
+                        setStdUpdateForm({ ...stdUpdateForm, time_unit: e.target.value as OperationTimeUnit })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     >
                       <option value="Minutes">Minutes</option>
                       <option value="Seconds">Seconds</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Unit (UOM)</label>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Effective From *
+                    </label>
+                    <input
+                      type="date"
+                      value={stdUpdateForm.effective_from}
+                      onChange={(e) => {
+                        setStdUpdateForm({ ...stdUpdateForm, effective_from: e.target.value });
+                        if (stdFieldErrors.effective_from) {
+                          setStdFieldErrors({ ...stdFieldErrors, effective_from: '' });
+                        }
+                      }}
+                      className={`w-full px-3 py-2 text-sm font-mono border rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 ${
+                        stdFieldErrors.effective_from ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                      }`}
+                    />
+                    {stdFieldErrors.effective_from && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{stdFieldErrors.effective_from}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Reason (Optional)
+                    </label>
                     <input
                       type="text"
-                      value={opForm.uom}
-                      onChange={(e) => setOpForm({ ...opForm, uom: e.target.value })}
-                      className="w-full px-2.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+                      placeholder="Method or complexity update"
+                      value={stdUpdateForm.change_reason}
+                      onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, change_reason: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     />
                   </div>
-                </div>
-                {opForm.time_unit === 'Seconds' && Number(opForm.standard_time_value) > 0 && (
-                  <p className="text-[11px] font-mono text-[#0084CC] dark:text-sky-400">
-                    Equivalent: {(Number(opForm.standard_time_value) / 60).toFixed(4)} min / {opForm.uom || 'Piece'} (8h expected:{' '}
-                    {(480 / (Number(opForm.standard_time_value) / 60)).toFixed(2)})
-                  </p>
-                )}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Department</label>
-                  <select
-                    value={opForm.department_id}
-                    onChange={(e) => setOpForm({ ...opForm, department_id: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="">Shared / Any Department</option>
-                    {options.departments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-1">
-                  <input
-                    type="checkbox"
-                    checked={opForm.is_assembly_operation}
-                    onChange={(e) => setOpForm({ ...opForm, is_assembly_operation: e.target.checked })}
-                  />
-                  Mark as Final Assembly Operation
-                </label>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Quality Requirements</label>
-                  <input
-                    type="text"
-                    value={opForm.quality_requirements}
-                    onChange={(e) => setOpForm({ ...opForm, quality_requirements: e.target.value })}
-                    placeholder="Stitching integrity, symmetry check"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Approved By (Optional)</label>
-                  <input
-                    type="text"
-                    value={opForm.approved_by}
-                    onChange={(e) => setOpForm({ ...opForm, approved_by: e.target.value })}
-                    placeholder="Industrial Engineer / Manager"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded-md"
-              >
-                <Plus className="w-4 h-4" />
-                Save Operation
-              </button>
-            </form>
-          )}
+                  <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-xs font-mono text-slate-600 dark:text-slate-300">
+                      {Number(stdUpdateForm.standard_time_value) > 0
+                        ? `Equivalent: ${formatStandardTimeDisplay({
+                            standard_time_value: stdUpdateForm.standard_time_value,
+                            time_unit: stdUpdateForm.time_unit,
+                          }).combined}`
+                        : 'Enter a positive decimal or whole number.'}
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={savingStd}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] disabled:opacity-50 rounded-md"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      {savingStd ? 'Saving...' : 'Save Approved Standard Time'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
-          <div className={`${canManage ? 'xl:col-span-8' : 'xl:col-span-12'} space-y-6`}>
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Configured Manufacturing Operations</h3>
-                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{operations.length} records</span>
-              </div>
-              {operations.length === 0 ? (
-                <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                  No manufacturing operations configured in PostgreSQL yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">
-                        <th className="py-2.5 px-4">Code</th>
-                        <th className="py-2.5 px-4">Operation</th>
-                        <th className="py-2.5 px-4">Department</th>
-                        <th className="py-2.5 px-4 text-right">Std Time</th>
-                        <th className="py-2.5 px-4 text-right">8h Expected</th>
-                        <th className="py-2.5 px-4 text-right">History</th>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
+                      <th className="py-2.5 pr-3">Version</th>
+                      <th className="py-2.5 pr-3">Standard Time</th>
+                      <th className="py-2.5 pr-3">Effective From</th>
+                      <th className="py-2.5 pr-3">Effective To</th>
+                      <th className="py-2.5 pr-3">Changed By</th>
+                      <th className="py-2.5 pr-3">Changed On</th>
+                      <th className="py-2.5 pr-3">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {stdHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                          No standard time history entries recorded yet.
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                      {operations.map((op) => {
-                        const std = Number(op.standard_time_minutes || 0);
-                        const expected8h = std > 0 ? (480 / std).toFixed(2) : '0.00';
+                    ) : (
+                      stdHistory.map((h) => {
+                        const fmt = formatStandardTimeDisplay(h);
                         return (
-                          <tr key={op.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
-                            <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">{op.operation_code}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
-                              {op.name}
-                              {op.is_assembly_operation && (
-                                <span className="ml-2 text-[11px] font-semibold text-[#0084CC] dark:text-sky-400">Assembly</span>
-                              )}
+                          <tr key={h.id}>
+                            <td className="py-2.5 pr-3 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                              v{h.version_number}
                             </td>
-                            <td className="py-3 px-4 text-slate-600 dark:text-slate-300">{op.department_name || 'Shared'}</td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                              <div>{std.toFixed(2)} min / {op.uom || 'Piece'}</div>
-                              {op.time_unit === 'Seconds' && op.standard_time_value && (
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  ({Number(op.standard_time_value).toFixed(0)} sec)
-                                </div>
-                              )}
+                            <td className="py-2.5 pr-3 font-mono">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">{fmt.primary}</span>
+                              <span className="ml-1.5 text-slate-500 dark:text-slate-400">({fmt.secondary})</span>
                             </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{expected8h}</td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                              {canManage && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartEditOp(op)}
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0084CC]"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  Edit
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openStandardHistory(op)}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0084CC] dark:text-sky-400 hover:underline"
-                              >
-                                <History className="w-3.5 h-3.5" />
-                                Versions
-                              </button>
+                            <td className="py-2.5 pr-3 font-mono text-slate-700 dark:text-slate-300">
+                              {formatReadableDate(h.effective_from)}
                             </td>
+                            <td className="py-2.5 pr-3 font-mono text-slate-500 dark:text-slate-400">
+                              {h.effective_to ? formatReadableDate(h.effective_to) : 'Current'}
+                            </td>
+                            <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300">
+                              {h.changed_by || h.approved_by || '—'}
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono text-slate-500 dark:text-slate-400">
+                              {formatReadableDateTime(h.created_at)}
+                            </td>
+                            <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">{h.change_reason || '—'}</td>
                           </tr>
                         );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
+          )}
 
-            {selectedOpForStd && (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          {/* Add / Edit Operation 3-Section Modal */}
+          {showOpModal && (
+            <div className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveOperation}
+                noValidate
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl"
+              >
+                <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Standard Time Versions — {selectedOpForStd.operation_code} ({selectedOpForStd.name})
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Revisions apply prospectively from the effective timestamp; historical output retains its prior standard.
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      {editingOp ? `Edit Operation — ${editingOp.operation_code}` : 'Add Operation'}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {editingOp
+                        ? 'Update operation information or publish a new effective-dated standard time.'
+                        : 'Define an operation and its approved completion time.'}
                     </p>
                   </div>
                   <button
-                    onClick={() => setSelectedOpForStd(null)}
-                    className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    type="button"
+                    onClick={() => {
+                      setShowOpModal(false);
+                      setEditingOp(null);
+                      setOpFieldErrors({});
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-6">
+                  {/* Section 1 – Operation Information */}
+                  <div className="space-y-4">
+                    <div className="border-b border-slate-100 dark:border-slate-800 pb-2">
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Section 1 – Operation Information
+                      </h4>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Operation Code *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Unique code used to identify the operation (for example, A, B, or OP-101).
+                        </p>
+                        <input
+                          type="text"
+                          value={opForm.operation_code}
+                          onChange={(e) => {
+                            setOpForm({ ...opForm, operation_code: e.target.value });
+                            if (opFieldErrors.operation_code) setOpFieldErrors({ ...opFieldErrors, operation_code: '' });
+                          }}
+                          placeholder="e.g., A"
+                          className={`w-full px-3 py-2 text-sm font-mono border rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 ${
+                            opFieldErrors.operation_code ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        />
+                        {opFieldErrors.operation_code && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{opFieldErrors.operation_code}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Operation Name *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Clear name describing the production task.
+                        </p>
+                        <input
+                          type="text"
+                          value={opForm.name}
+                          onChange={(e) => {
+                            setOpForm({ ...opForm, name: e.target.value });
+                            if (opFieldErrors.name) setOpFieldErrors({ ...opFieldErrors, name: '' });
+                          }}
+                          placeholder="e.g., Work A"
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 ${
+                            opFieldErrors.name ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        />
+                        {opFieldErrors.name && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{opFieldErrors.name}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Department *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Select an active department responsible for this operation.
+                        </p>
+                        <select
+                          value={opForm.department_id}
+                          onChange={(e) => {
+                            setOpForm({ ...opForm, department_id: e.target.value });
+                            if (opFieldErrors.department_id) setOpFieldErrors({ ...opFieldErrors, department_id: '' });
+                          }}
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 ${
+                            opFieldErrors.department_id ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          <option value="">Select department...</option>
+                          {options.departments.map((d) => (
+                            <option key={d.id} value={String(d.id)}>
+                              {d.name} ({d.code})
+                            </option>
+                          ))}
+                        </select>
+                        {opFieldErrors.department_id && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{opFieldErrors.department_id}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Status *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Only active operations can be used for new work assignments.
+                        </p>
+                        <select
+                          disabled={Boolean(editingOp && !canToggleStatus)}
+                          value={opForm.status}
+                          onChange={(e) =>
+                            setOpForm({ ...opForm, status: e.target.value === 'inactive' ? 'inactive' : 'active' })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        >
+                          <option value="active">Active</option>
+                          <option value="inactive">Inactive</option>
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Description (Optional)
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Optional notes about work instructions or quality expectations.
+                        </p>
+                        <textarea
+                          rows={2}
+                          value={opForm.description}
+                          onChange={(e) => setOpForm({ ...opForm, description: e.target.value })}
+                          placeholder="Optional work details..."
+                          className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 2 – Standard Time */}
+                  <div className="space-y-4">
+                    <div className="border-b border-slate-100 dark:border-slate-800 pb-2 flex items-center justify-between">
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Section 2 – Standard Time
+                      </h4>
+                      {editingOp && !canManageStandards && (
+                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                          Standard time updates require administrator approval permission
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Standard Time *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Supports decimals like 1.5 or 2.25.
+                        </p>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          disabled={Boolean(editingOp && !canManageStandards)}
+                          value={opForm.standard_time_value}
+                          onChange={(e) => {
+                            setOpForm({ ...opForm, standard_time_value: e.target.value });
+                            if (opFieldErrors.standard_time_value) {
+                              setOpFieldErrors({ ...opFieldErrors, standard_time_value: '' });
+                            }
+                          }}
+                          placeholder={opForm.time_unit === 'Seconds' ? 'e.g., 90' : 'e.g., 1.5'}
+                          className={`w-full px-3 py-2 text-sm font-mono border rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 disabled:opacity-60 ${
+                            opFieldErrors.standard_time_value ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        />
+                        {opFieldErrors.standard_time_value && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{opFieldErrors.standard_time_value}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Time Unit *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Choose Minutes or Seconds.
+                        </p>
+                        <select
+                          disabled={Boolean(editingOp && !canManageStandards)}
+                          value={opForm.time_unit}
+                          onChange={(e) =>
+                            setOpForm({ ...opForm, time_unit: e.target.value as OperationTimeUnit })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        >
+                          <option value="Minutes">Minutes</option>
+                          <option value="Seconds">Seconds</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Effective From *
+                        </label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                          Date this approved time takes effect.
+                        </p>
+                        <input
+                          type="date"
+                          disabled={Boolean(editingOp && !canManageStandards)}
+                          value={opForm.effective_from}
+                          onChange={(e) => {
+                            setOpForm({ ...opForm, effective_from: e.target.value });
+                            if (opFieldErrors.effective_from) {
+                              setOpFieldErrors({ ...opFieldErrors, effective_from: '' });
+                            }
+                          }}
+                          className={`w-full px-3 py-2 text-sm font-mono border rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 disabled:opacity-60 ${
+                            opFieldErrors.effective_from ? 'border-rose-500' : 'border-slate-300 dark:border-slate-700'
+                          }`}
+                        />
+                        {opFieldErrors.effective_from && (
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{opFieldErrors.effective_from}</p>
+                        )}
+                      </div>
+                      {editingOp && canManageStandards && (
+                        <div className="md:col-span-3">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Change Reason (When revising standard time)
+                          </label>
+                          <input
+                            type="text"
+                            value={opForm.change_reason}
+                            onChange={(e) => setOpForm({ ...opForm, change_reason: e.target.value })}
+                            placeholder="Optional note explaining why the standard time changed"
+                            className="w-full mt-1 px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950/60 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section 3 – Review & Save */}
+                  <div className="space-y-3">
+                    <div className="border-b border-slate-100 dark:border-slate-800 pb-2">
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Section 3 – Review &amp; Save
+                      </h4>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Operation</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {opForm.operation_code ? `${opForm.operation_code} — ` : ''}
+                          {opForm.name || '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Department</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {options.departments.find((d) => String(d.id) === String(opForm.department_id))?.name || '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Converted Time</div>
+                        <div className="font-mono font-semibold text-[#0084CC] dark:text-sky-400 mt-0.5">
+                          {Number(opForm.standard_time_value) > 0
+                            ? formatStandardTimeDisplay({
+                                standard_time_value: opForm.standard_time_value,
+                                standard_time_seconds: convertStandardTimeToSeconds(
+                                  opForm.standard_time_value,
+                                  opForm.time_unit
+                                ),
+                                standard_time_minutes: convertStandardTimeToMinutes(
+                                  opForm.standard_time_value,
+                                  opForm.time_unit
+                                ),
+                                time_unit: opForm.time_unit,
+                              }).combined
+                            : '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Effective From</div>
+                        <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {opForm.effective_from ? formatReadableDate(opForm.effective_from) : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 bg-slate-50/70 dark:bg-slate-950/40 rounded-b-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOpModal(false);
+                      setEditingOp(null);
+                      setOpFieldErrors({});
+                    }}
+                    className="px-4 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingOp}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] disabled:opacity-50 rounded-lg"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {savingOp ? 'Saving...' : editingOp ? 'Save Changes' : 'Save Operation'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Operation Details Modal */}
+          {viewingOp && (
+            <div className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl">
+                <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      {viewingOp.name}
+                    </h3>
+                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                      Operation ID #{viewingOp.id} · Code {viewingOp.operation_code}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewingOp(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <div className="p-6 grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Operation Code</div>
+                    <div className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {viewingOp.operation_code}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Status</div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 capitalize">
+                      {viewingOp.status || 'active'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Department</div>
+                    <div className="text-slate-800 dark:text-slate-200 mt-0.5">
+                      {viewingOp.department_label || viewingOp.department_name || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Effective From</div>
+                    <div className="font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                      {formatReadableDate(viewingOp.effective_from || viewingOp.created_at)}
+                    </div>
+                  </div>
+                  <div className="col-span-2">
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Approved Standard Time</div>
+                    <div className="font-mono font-semibold text-[#0084CC] dark:text-sky-400 mt-0.5">
+                      {formatStandardTimeDisplay(viewingOp).combined}
+                    </div>
+                  </div>
+                  <div className="col-span-2">
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Description</div>
+                    <div className="text-slate-700 dark:text-slate-300 mt-0.5">
+                      {viewingOp.description || 'No description provided.'}
+                    </div>
+                  </div>
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Created Date</div>
+                    <div className="text-xs font-mono text-slate-700 dark:text-slate-300 mt-0.5">
+                      {formatReadableDateTime(viewingOp.created_at)}
+                    </div>
+                  </div>
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Created By</div>
+                    <div className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                      {viewingOp.created_by || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Updated Date</div>
+                    <div className="text-xs font-mono text-slate-700 dark:text-slate-300 mt-0.5">
+                      {formatReadableDateTime(viewingOp.updated_at)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Updated By</div>
+                    <div className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                      {viewingOp.updated_by || '—'}
+                    </div>
+                  </div>
+                </div>
+                <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-950/40">
+                  {(canViewStandardHistory || canManageStandards) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingOp;
+                        setViewingOp(null);
+                        openStandardHistory(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0084CC] dark:text-sky-400 border border-sky-200 dark:border-sky-800 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      Standard Time History
+                    </button>
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingOp;
+                        setViewingOp(null);
+                        handleStartEditOp(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded-lg"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Edit Operation
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setViewingOp(null)}
+                    className="px-3.5 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300"
                   >
                     Close
                   </button>
                 </div>
-
-                {canManageStandards && (
-                  <form onSubmit={handleUpdateStandardTime} className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-950/60 p-3.5 rounded-md border border-slate-200 dark:border-slate-800">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">New Standard Time *</label>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          required
-                          value={stdUpdateForm.standard_time_value}
-                          onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, standard_time_value: e.target.value })}
-                          className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                        />
-                        <select
-                          value={stdUpdateForm.time_unit}
-                          onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, time_unit: e.target.value as 'Minutes' | 'Seconds' })}
-                          className="px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                        >
-                          <option value="Minutes">Min</option>
-                          <option value="Seconds">Sec</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Product Scope (Optional Override)</label>
-                      <select
-                        value={stdUpdateForm.product_id}
-                        onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, product_id: e.target.value })}
-                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      >
-                        <option value="">All Products (Default Standard)</option>
-                        {options.products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.sku} — {p.product_name || p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Effective From (Optional)</label>
-                      <input
-                        type="datetime-local"
-                        value={stdUpdateForm.effective_from}
-                        onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, effective_from: e.target.value })}
-                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Approved By</label>
-                      <input
-                        type="text"
-                        placeholder="Supervisor / IE Lead"
-                        value={stdUpdateForm.approved_by}
-                        onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, approved_by: e.target.value })}
-                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Change Reason *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Approved time-study revision"
-                        value={stdUpdateForm.change_reason}
-                        onChange={(e) => setStdUpdateForm({ ...stdUpdateForm, change_reason: e.target.value })}
-                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div className="md:col-span-3 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                        {stdUpdateForm.time_unit === 'Seconds' && Number(stdUpdateForm.standard_time_value) > 0
-                          ? `Converted: ${(Number(stdUpdateForm.standard_time_value) / 60).toFixed(4)} min`
-                          : 'Historical periods retain their previously effective standard time.'}
-                      </span>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0084CC] hover:bg-[#006FA8] rounded"
-                      >
-                        <Clock className="w-3.5 h-3.5" />
-                        Publish New Effective Standard
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase">
-                        <th className="py-2 pr-3">Ver</th>
-                        <th className="py-2 pr-3">Product Scope</th>
-                        <th className="py-2 pr-3">Effective From</th>
-                        <th className="py-2 pr-3">Effective To</th>
-                        <th className="py-2 pr-3 text-right">Standard Time</th>
-                        <th className="py-2 pr-3">Approved By</th>
-                        <th className="py-2 pr-3">Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {stdHistory.map((h) => {
-                        const prodName = h.product_id
-                          ? options.products.find((p) => Number(p.id) === Number(h.product_id))?.product_name ||
-                            options.products.find((p) => Number(p.id) === Number(h.product_id))?.name ||
-                            `Product #${h.product_id}`
-                          : 'All Products';
-                        return (
-                          <tr key={h.id}>
-                            <td className="py-2 pr-3 font-mono font-semibold">v{h.version_number}</td>
-                            <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{prodName}</td>
-                            <td className="py-2 pr-3 font-mono">{new Date(h.effective_from).toLocaleString()}</td>
-                            <td className="py-2 pr-3 font-mono text-slate-500 dark:text-slate-400">
-                              {h.effective_to ? new Date(h.effective_to).toLocaleString() : 'Active'}
-                            </td>
-                            <td className="py-2 pr-3 text-right font-mono font-semibold">
-                              {Number(h.standard_time_minutes).toFixed(2)} min
-                              {h.time_unit === 'Seconds' && h.standard_time_value ? (
-                                <span className="ml-1 text-slate-400">({Number(h.standard_time_value).toFixed(0)}s)</span>
-                              ) : null}
-                            </td>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{h.approved_by || h.created_by || '—'}</td>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{h.change_reason || '—'}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* Centered Deactivate / Activate / Delete Confirmation Dialog */}
+          <ConfirmationDialog
+            isOpen={Boolean(confirmOpAction)}
+            title={confirmOpAction?.title || ''}
+            message={confirmOpAction?.message || ''}
+            secondaryMessage={confirmOpAction?.secondaryMessage}
+            confirmLabel={confirmOpAction?.confirmLabel || 'Confirm'}
+            cancelLabel="Cancel"
+            isDestructive={Boolean(confirmOpAction?.isDestructive)}
+            onClose={() => setConfirmOpAction(null)}
+            onConfirm={() => {
+              const fn = confirmOpAction?.onConfirm;
+              setConfirmOpAction(null);
+              if (fn) void fn();
+            }}
+          />
         </div>
       )}
 

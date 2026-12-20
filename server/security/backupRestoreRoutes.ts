@@ -23,11 +23,28 @@ function getActor(req: AuthenticatedRequest) {
   };
 }
 
+function resolveBackupUserAuth(req: AuthenticatedRequest) {
+  if (!req.user) {
+    return { activeRoles: [] as string[], perms: [] as string[], isSuper: false };
+  }
+  const user = store.findUserById(req.user.id);
+  const activeRoles = user
+    ? store.getUserActiveRoles(user)
+    : (req.user.role && store.getRoleByCode(req.user.role)?.is_active ? [req.user.role] : []);
+  const isSuper = activeRoles.includes('super_admin');
+  const perms = user
+    ? store.getUserEffectivePermissions(user)
+    : (activeRoles[0] ? store.getRolePermissions(activeRoles[0]) : []);
+  return { activeRoles, perms, isSuper };
+}
+
 export function hasAnyPermission(role: string | undefined, required: string[]): boolean {
   if (!role) return false;
+  const rObj = store.getRoleByCode(role);
+  if (rObj && !rObj.is_active) return false;
   if (role === 'super_admin') return true;
   const granted = store.getRolePermissions(role) || [];
-  return required.some((perm) => granted.includes(perm));
+  return granted.includes('*') || required.some((perm) => granted.includes(perm));
 }
 
 function requireAnyPerm(perms: string[]) {
@@ -35,13 +52,17 @@ function requireAnyPerm(perms: string[]) {
     if (!req.user) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
-    if (!hasAnyPermission(req.user.role, perms)) {
-      return res.status(403).json({
-        success: false,
-        message: `Access denied. Required permission: ${perms.join(' or ')}.`,
-      });
+    const auth = resolveBackupUserAuth(req);
+    if (auth.activeRoles.length === 0) {
+      return res.status(403).json({ success: false, message: 'Forbidden: No active role assigned.' });
     }
-    next();
+    if (auth.isSuper || auth.perms.includes('*') || perms.some((p) => auth.perms.includes(p))) {
+      return next();
+    }
+    return res.status(403).json({
+      success: false,
+      message: `Access denied. Required permission: ${perms.join(' or ')}.`,
+    });
   };
 }
 
@@ -49,9 +70,9 @@ function requireProductionRestoreAuth(req: AuthenticatedRequest, res: Response, 
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Authentication required.' });
   }
-  const granted = store.getRolePermissions(req.user.role) || [];
-  const hasProdPerm = granted.includes('*') || granted.includes('settings.backups.restore.production');
-  if (req.user.role !== 'super_admin' || !hasProdPerm) {
+  const auth = resolveBackupUserAuth(req);
+  const hasProdPerm = auth.perms.includes('*') || auth.perms.includes('settings.backups.restore.production');
+  if (!auth.isSuper || !hasProdPerm) {
     return res.status(403).json({
       success: false,
       message:

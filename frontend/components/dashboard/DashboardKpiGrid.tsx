@@ -150,7 +150,7 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
             ? 'warn'
             : 'critical',
         iconBg: 'bg-emerald-500/15 border-emerald-500/30',
-        route: '/workforce/operations-engine/quality',
+        route: '/workforce/operations-engine',
         icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
       }
     );
@@ -169,7 +169,7 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
         calloutText: prod.pending_quality_inspection_qty > 0 ? `${prod.pending_quality_inspection_qty} QC` : 'Cleared',
         calloutTone: prod.pending_quality_inspection_qty > 0 ? 'warn' : 'good',
         iconBg: 'bg-sky-50 dark:bg-sky-950/60 border-sky-200/80 dark:border-sky-800/60',
-        route: prod.drilldown_route || '/workforce/operations-engine/quality',
+        route: '/workforce/operations-engine',
         icon: <Factory className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
       },
       {
@@ -194,7 +194,7 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
             ? 'warn'
             : 'good',
         iconBg: 'bg-amber-500/15 border-amber-500/30',
-        route: '/workforce/operations-engine/quality',
+        route: '/workforce/operations-engine',
         icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
       }
     );
@@ -211,7 +211,7 @@ export const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = ({ summary, isL
       calloutText: `${fin.finished_product_readiness_pct}%`,
       calloutTone: fin.finished_product_readiness_pct >= 90 ? 'good' : fin.assembly_ready_sets_qty > 0 ? 'warn' : 'neutral',
       iconBg: 'bg-teal-500/15 border-teal-500/30',
-      route: fin.drilldown_route || '/workforce/operations-engine/readiness',
+      route: '/workforce/operations-engine/forecasting',
       icon: <PackageCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />,
     });
   }

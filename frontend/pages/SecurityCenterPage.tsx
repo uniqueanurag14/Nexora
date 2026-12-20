@@ -1559,7 +1559,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {/* ===================================================================== */}
       {confirmAction && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-xl">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{confirmAction.title}</h3>
             <p className="text-sm text-slate-600 dark:text-slate-300">{confirmAction.description}</p>
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -1599,7 +1599,7 @@ export const SecurityCenterPage: React.FC<SecurityCenterPageProps> = ({
       {/* ===================================================================== */}
       {restoreModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 shadow-xl">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Controlled Production Restoration</h3>
               <button type="button" onClick={() => setRestoreModal(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
